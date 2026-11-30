@@ -13,9 +13,13 @@ class Expr:
     __slots__ = ()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ServerNow(Expr):
     """The database's current time as a column's server default."""
+
+    # Slotted by hand: ``slots=True`` recreates the class, and on some CPython 3.14 patch
+    # releases the frozen ``__setattr__`` then calls ``super()`` with the old class (TypeError).
+    __slots__ = ()
 
 
 def server_now() -> Expr:
