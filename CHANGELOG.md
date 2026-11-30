@@ -254,6 +254,20 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `SealedRegistry` is placed in `app`, and the dialect port waits for #16. ADR-0001 is amended
   in place (pure checks and the mutable registry in `core/model`); design 10.3, 10.4, 10.8 and
   10.9, `docs/architecture.md` and the architecture rule describe it.
+- `platina.drivers` (#18, ADR-0013 accepted): the driver contract without psycopg -
+  capability-split Protocols, the statement shape, per-statement replies `Completed` /
+  `Failed(at)` / `Lost` and `database_error(fault, *, usecase)` mapping 23505 / 23514 / 23503 /
+  23001 / other SQLSTATEs onto the 10.12 hierarchy - and `platina.drivers.psycopg` with
+  `SyncPsycopgDriver` / `AsyncPsycopgDriver`: a pool of autocommit connections with a per-pool
+  adapters map, one pipeline round trip per call, COPY outside pipelines, connections returned
+  idle, rolled back or closed. `UniqueViolation` and `CheckViolation` fix their SQLSTATE (ADR-0006
+  amended). Runtime dependency `psycopg[pool]>=3.3` (no bundled libpq); a `binary` dependency
+  group for development, left out by `make test-unit-ft`; guard A102 narrowed to
+  `platina.drivers.psycopg`; the first `tests/integration` suite, one database per test.
+- `platina.ForeignKeyViolation` (#18, decided by ADR-0010): the `DatabaseError` for `23503` and
+  `23001`, not retried; `sqlstate: Literal["23503", "23001"]`; `database_error` adds a hint to
+  delete or re-point the referencing rows. Naming the referencing entity and field waits for
+  #25's constraint names; until then the `Table:` line names the table.
 
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
@@ -269,3 +283,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - Design sections 4, 8.2, 10.3, 10.8, 10.12 and 11.8 (with the observed error codes), ADR-0002,
   README, the `design-invariants` rule, the `type-reviewer` agent and the `type-tests` skill
   follow these decisions.
+- `UniqueViolation` and `CheckViolation` no longer take `sqlstate`: they fix it to `"23505"` /
+  `"23514"` (#18, ADR-0006 amended by ADR-0013). Guards A102 and A104 allow psycopg and asyncio
+  only in `platina.drivers.psycopg`. The `spike` dependency group no longer carries psycopg (it
+  comes with the defaults).
