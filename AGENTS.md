@@ -82,8 +82,10 @@ the `commit` skill. Do not commit or push unless asked.
 
 Branch protection (GitHub rulesets): `develop` changes only via PR with the code owner's
 (@devgyurak) approval - the maintainer may bypass-merge; `main` accepts no direct pushes from
-anyone, only PRs from `develop`. Releases are `vX.Y.Z` git tags on `main`. Agents never push to
-`main`/`develop`, approve, merge or tag.
+anyone, only PRs from `develop`. Releases are git tags on `main`: `vX.Y.ZrcN` publishes to
+TestPyPI, `vX.Y.Z` to PyPI plus a GitHub Release from its `CHANGELOG.md` section
+(`.github/workflows/release.yml`, `tools/release.py`; the version comes from the tag, never bump
+`pyproject.toml`). Agents never push to `main`/`develop`, approve, merge, tag or publish.
 
 `develop` is the default branch and both rulesets are active (`docs/workflow.md` section 8); the
 local pre-push hook (`make hooks-install`) is a second line. Do not change GitHub settings,

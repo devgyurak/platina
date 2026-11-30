@@ -201,6 +201,23 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   receiver-fixed places, the variance ADR-0011 declares; the gap no longer reaches `Load.after`),
   and a cross-reference in ADR-0010;
   `docs/architecture.md` lists the ADR.
+- Release pipeline (#44): `.github/workflows/release.yml` runs on `v*` tags. `vX.Y.ZrcN` is
+  published to TestPyPI only, `vX.Y.Z` to PyPI only plus a GitHub Release whose notes are the
+  `## [X.Y.Z]` section of `CHANGELOG.md`; any other tag shape, a tag whose commit is not on
+  `main`, or a final tag without its changelog section fails before the build. The version comes
+  from the tag (`uv version --frozen`, then `uv build`; `pyproject.toml` keeps a placeholder and
+  `uv.lock` is untouched), the wheel and the sdist are installed into empty environments and
+  their `importlib.metadata` version is compared with the tag. Publishing is `uv publish` with
+  trusted publishing (no token or secret; `id-token: write` only on the publish jobs, in the
+  `testpypi` / `pypi` environments) and PEP 740 attestations from `astral-sh/attest-action`
+  (`uv publish` uploads attestations but does not create them). Every action in the workflow is
+  pinned by commit and uv by version. Tag and changelog checks are `tools/release.py` (standard
+  library only, unit-tested). The `commit` and `architecture-guard` skills, `docs/workflow.md`
+  sections 2, 4 and 8 (with the maintainer's setup checklist - environments limited to `v*` tags,
+  a reviewer on `pypi`, a `v*` tag ruleset, since a tag runs the workflow of its own commit -, the
+  release procedure and the re-registration of the trusted publishers after the repository
+  moves), `docs/architecture.md` and `AGENTS.md` describe it. The wheel and the sdist now
+  carry `LICENSE` (`license-files` in `pyproject.toml`; before, neither did).
 - The maintainer's decisions on #9 (2026-11-26) and spike 0008 (design 9.6, null tests and
   comparisons with `None` under pyright and mypy; write-up
   `docs/spikes/0008-null-comparison-shapes.md`, reproduced by type-reviewer):
