@@ -113,10 +113,14 @@ def rejected_at_the_call() -> None:
     Order.version.add(1)  # rejected at the call: version (4f)
     assert_type(Money.amount.to(Decimal(1)), Op[Money])  # rejected at the call: a value's field
     assert_type(Money.amount.add(Decimal(1)), Op[Money])  # rejected at the call: a value's field
+    assert_type(Counted.amount.to(1), Op[Counted])  # rejected at the call: an event's field
     assert_type(Counted.amount.add(1), Op[Counted])  # rejected at the call: an event's field
-    Counted.total.path(Money.amount)  # rejected at the call: not an embedded field (4a)
-    Order.maybe_total.path(Money.amount)  # rejected at the call: a nullable embedded value
-    Nest.outer.path(Outer.inner).path(Money.amount)  # rejected at the call: a path of a path
+    # rejected at the call: not an embedded field (4a)
+    assert_type(Counted.total.path(Money.amount), Column[Counted, Decimal])
+    # rejected at the call: a nullable embedded value
+    assert_type(Order.maybe_total.path(Money.amount), Column[Order, Decimal])
+    # rejected at the call: a path of a path
+    assert_type(Nest.outer.path(Outer.inner).path(Money.amount), Column[Nest, Decimal])
 
 
 def column_as_owned(c: Column[Order, str]) -> Expr[Order]:

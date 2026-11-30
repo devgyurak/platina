@@ -232,14 +232,24 @@ def test_entity_quoted_annotation_raises_usage_error():
         'Optional["Later"]',
         'typing.Annotated["Later", 7]',
         'typing.Annotated[typing.Annotated["Later", 1], 2]',
+        'typing.Annotated[list["X"], 1]',
     ],
-    ids=["undefined", "defined", "nested", "optional", "annotated", "nested-annotated"],
+    ids=[
+        "undefined",
+        "defined",
+        "nested",
+        "optional",
+        "annotated",
+        "nested-annotated",
+        "quote-inside-annotated-type",
+    ],
 )
 def test_entity_quoted_type_inside_col_raises_usage_error(annotation):
     # when / then
     with pytest.raises(UsageError) as raised:
         declare_entity_with_field(f"amount: Col[{annotation}]")
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "quotes a type" in str(raised.value)
 
 
 @pytest.mark.parametrize(

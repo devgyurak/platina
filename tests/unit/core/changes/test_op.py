@@ -80,6 +80,12 @@ def test_op_called_without_arguments_raises_type_error():
         untyped(Op)()
 
 
+def test_op_called_with_one_argument_raises_type_error_naming_the_builders():
+    # when / then
+    with pytest.raises(TypeError, match="no public constructor"):
+        untyped(Op)(REF)
+
+
 def test_op_replaced_through_dataclasses_raises_type_error():
     # given
     op = build_op(REF, "to", 1)

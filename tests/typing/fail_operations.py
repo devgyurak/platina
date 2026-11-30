@@ -17,6 +17,7 @@ from platina import Col, Column, Entity, Id, column, embedded, fk, pk, value
 from platina.core.changes.types import Op
 from platina.core.expr.operand import Expr
 from platina.core.expr.pred import Pred
+from platina.core.expr.refs import ColumnRef
 
 
 @value
@@ -97,8 +98,12 @@ def misuse(order: Order) -> None:
     # fmt: on
 
 
-def construct_op() -> None:
+def construct_op(ref: ColumnRef) -> None:
+    # fmt: off
     Op()  # expect-error[reportCallIssue, call-arg]: Op has no public constructor
+    Op(ref)  # expect-error[reportArgumentType, arg-type]: the one parameter is Never, so no argument fits
+    Op(ref, "to", 1)  # expect-error[reportCallIssue, arg-type, call-arg]: Op has no public constructor
+    # fmt: on
 
 
 def narrow(e: Expr[object]) -> Expr[Order]:

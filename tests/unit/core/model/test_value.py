@@ -551,8 +551,17 @@ def test_value_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(an
         'Optional["Later"]',
         'typing.Annotated["Later", 7]',
         'typing.Annotated[typing.Annotated["Later", 1], 2]',
+        'typing.Annotated[list["X"], 1]',
     ],
-    ids=["undefined", "defined", "nested", "optional", "annotated", "nested-annotated"],
+    ids=[
+        "undefined",
+        "defined",
+        "nested",
+        "optional",
+        "annotated",
+        "nested-annotated",
+        "quote-inside-annotated-type",
+    ],
 )
 def test_value_with_a_quoted_type_inside_col_raises_usage_error_at_decoration(annotation):
     # when / then
@@ -570,8 +579,17 @@ def test_value_with_a_quoted_type_inside_col_raises_usage_error_at_decoration(an
         'Optional["Later"]',
         'typing.Annotated["Later", 7]',
         'typing.Annotated[typing.Annotated["Later", 1], 2]',
+        'typing.Annotated[list["X"], 1]',
     ],
-    ids=["undefined", "defined", "nested", "optional", "annotated", "nested-annotated"],
+    ids=[
+        "undefined",
+        "defined",
+        "nested",
+        "optional",
+        "annotated",
+        "nested-annotated",
+        "quote-inside-annotated-type",
+    ],
 )
 def test_value_with_a_quoted_type_inside_col_hint_says_remove_the_quotes(annotation):
     # when / then

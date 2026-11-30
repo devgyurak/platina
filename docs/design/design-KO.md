@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=f49bf46e460b translation-sha256=bdde3d568259 -->
+<!-- i18n: source=docs/design/design.md source-sha256=67c076f4d619 translation-sha256=0c8587761249 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -372,7 +372,7 @@ orders, wallets = OrderRepo(), WalletRepo()
 | 연산 | 의미 | 생성 SQL |
 |---|---|---|
 | `Order.status.to(v)` | 값 대입 (`v`는 `Column[Order, T]`의 `T`로 검사). 기본 키, 부모 키, `version`은 그 호출에서 `UsageError`이고, `@value`나 `@event`의 필드도 마찬가지다: 행을 쓰는 것은 엔티티뿐이다(#9) | `SET status = $1` |
-| `Product.stock.add(n)` | 값 타입이 정확히 `int`, `float`, `Decimal`인 컬럼의 DB 쪽 증가. 다른 컬럼은 타입 에러이고, 기본 키, 외래 키, 부모 키, `version`, null을 허용하는 숫자는 그 호출에서 `UsageError`다(#9, §8.2) | `SET stock = stock + $1` |
+| `Product.stock.add(n)` | 값 타입이 정확히 `int`, `float`, `Decimal`인 컬럼의 DB 쪽 증가. 다른 컬럼은 타입 에러이고, 기본 키, 외래 키, 부모 키, `version`, null을 허용하는 숫자, `@value`나 `@event`의 필드는 그 호출에서 `UsageError`다(#9, §8.2) | `SET stock = stock + $1` |
 | `Wallet.balance.path(Money.amount).add(n)` | 임베디드 값 일부의 DB 쪽 증감 (현재 값을 읽지 않음. 같은 행을 동시에 쓰는 쪽끼리는 여전히 40001로 충돌, ADR-0005) | `SET balance_amount = balance_amount + $1` |
 | `Order.items.add(item)` | owned 관계에 새 자식 추가. 부모가 자식의 `parent_fk` 키를 채운다(§4.2) | `INSERT` + 루트 version 증가 |
 | `Order.items.remove(item)` | owned 관계의 로드한 자식 삭제 | `DELETE` + 루트 version 증가 |
@@ -1937,7 +1937,7 @@ assert Order.created_at >= None               # expect-error[reportOperatorIssue
 ```
 
 - `tools/typetests.py`가 두 체커를 돌려 표시한 줄마다 검사한다: 각 체커가 그 줄에 에러를 내야 하고, 그 줄의 에러는 모두 나열한 코드 중 하나여야 한다(`report`로 시작하면 pyright 규칙, 나머지는 mypy 코드). 코드가 없으면 엉뚱한 이유(이름 오타)로 실패하는 줄도 통과해 버린다.
-- 위 코드는 스파이크 0001이 관찰한 코드이고(§9.1), 부모 키와 비교 줄은 스파이크 0006이, 쓰기 줄(`insert`, `delete`, `where`, 관계 연산; ADR-0010)은 스파이크 0007이, null 검사 줄(#9)은 스파이크 0008이, `.add()` 줄은 스파이크 0011이 관찰한 코드다. 타입으로 할 수 없는 §4.4와 §8.2의 거부 - null을 허용하는 컬럼과 `None`의 순서 비교, enum 순서 비교, 임베디드 값의 비교, 기본 키, `parent_fk` 컬럼, `version`에 대한 또는 경로를 거친 `.to()`, 키, `version`, 임베디드 값 전체, null을 허용하는 숫자에 대한 `.add()`, 값으로 쓴 컬럼이나 술어, 임베디드 값이 아닌 수신자나 다른 클래스의 필드를 받은 `path()`, 술어의 진릿값 - 는 여기가 아니라 연산자와 연산의 단위 테스트(`tests/unit/core/model/test_column_{to,add,path}.py`)로 고정한다. 일부 줄은 체커마다 코드를 둘 이상 갖는다. mypy는 불변성 줄에 `misc`(frozen)와 `arg-type`(`__set__`의 `Never` instance)을 둘 다 내고, pyright strict는 `append` 줄에 `reportUnknownMemberType`을, 맨 `+` 식에 `reportUnusedExpression`을 더한다(`_ = ...`로 쓰면 대신 `reportUnknownVariableType`이 된다).
+- 위 코드는 스파이크 0001이 관찰한 코드이고(§9.1), 부모 키와 비교 줄은 스파이크 0006이, 쓰기 줄(`insert`, `delete`, `where`, 관계 연산; ADR-0010)은 스파이크 0007이, null 검사 줄(#9)은 스파이크 0008이, `.add()` 줄은 스파이크 0011이 관찰한 코드다. 타입으로 할 수 없는 §4.4와 §8.2의 거부 - null을 허용하는 컬럼과 `None`의 순서 비교, enum 순서 비교, 임베디드 값의 비교, 기본 키, `parent_fk` 컬럼, `version`에 대한 또는 경로를 거친 `.to()`, 키, `version`, 임베디드 값 전체, null을 허용하는 숫자, 그 밖의 값 타입(`int`의 `NewType` 포함)에 대한 `.add()`, `@value`나 `@event`의 필드에 대한 `.to()`와 `.add()`, 값으로 쓴 컬럼이나 술어, 임베디드 값이 아니거나 null을 허용하는 임베디드 값이거나 그 자체가 경로인 수신자, 또는 다른 클래스의 필드를 받은 `path()`, 술어의 진릿값 - 는 여기가 아니라 연산자와 연산의 단위 테스트(`tests/unit/core/model/test_column_{to,add,path}.py`)로 고정한다. 일부 줄은 체커마다 코드를 둘 이상 갖는다. mypy는 불변성 줄에 `misc`(frozen)와 `arg-type`(`__set__`의 `Never` instance)을 둘 다 내고, pyright strict는 `append` 줄에 `reportUnknownMemberType`을, 맨 `+` 식에 `reportUnusedExpression`을 더한다(`_ = ...`로 쓰면 대신 `reportUnknownVariableType`이 된다).
 - 마커가 줄을 길게 만든다. `ruff format`은 문장을 줄바꿈해 에러가 나는 줄에서 마커를 떼어 놓으므로, 실패 파일은 오용 블록을 `# fmt: off` / `# fmt: on`으로 감싼다.
 - 거부되는 비교는 `assert` 문 안에 둔다. pyright strict는 타입을 얻지 못한 식을 다른 방식으로 쓰면 코드를 하나 더 붙인다(맨 식에는 `reportUnusedExpression`, 대입에는 `reportUnknownVariableType`, 호출 인자에는 `reportUnknownArgumentType`). `assert` 안에서는 두 체커 모두 연산자 코드만 내고, 받아들여진 비교는 아무것도 내지 않으므로 그 줄이 실패한다(스파이크 0006).
 

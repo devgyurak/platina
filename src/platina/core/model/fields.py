@@ -96,8 +96,8 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
         (#9, 2026-11-30).
         """
         ref = self.__platina_ref__
-        _reject_operand(ref, value, "to")
         _reject_record_owner(ref, "to")
+        _reject_operand(ref, value, "to")
         if ref.part is not None:
             raise _usage(
                 ref,
@@ -142,8 +142,8 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
         NULL), a field of a value or an event and an operand as the delta (#9, 2026-11-30).
         """
         ref = self.__platina_ref__
-        _reject_operand(ref, delta, "add")
         _reject_record_owner(ref, "add")
+        _reject_operand(ref, delta, "add")
         kind = _spec(_leaf(ref)).kind
         if kind != "column":
             raise _usage(

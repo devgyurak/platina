@@ -221,6 +221,23 @@ def test_column_add_on_a_field_of_a_value_message_says_it_is_not_an_entity():
         Money.amount.add(Decimal(1))
 
 
+@pytest.mark.parametrize(
+    ("column", "delta"),
+    [(Money.currency, 1), (Fee.amount, Decimal(1)), (Money.amount, Order.number)],
+    ids=["non-numeric", "nullable", "operand-delta"],
+)
+def test_column_add_on_a_field_of_a_value_reports_not_an_entity_before_other_checks(column, delta):
+    # when / then
+    with pytest.raises(UsageError, match="not an entity"):
+        untyped(column).add(delta)
+
+
+def test_column_add_on_a_new_type_of_int_message_names_the_new_type():
+    # when / then
+    with pytest.raises(UsageError, match=r"cannot be incremented: its type is .*UserNo"):
+        untyped(Ledger.user_no).add(1)
+
+
 def test_column_add_through_a_path_to_a_non_numeric_field_raises_usage_error():
     # given
     path = Wallet.balance.path(Money.currency)

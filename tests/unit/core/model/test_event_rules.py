@@ -74,12 +74,10 @@ def test_event_quoted_annotation_raises_usage_error():
     ids=["string-metadata", "nested-metadata", "later-name", "literal", "annotated-literal"],
 )
 def test_event_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(annotation):
-    # given
-    declared = declare_event_with_field(f"amount: Col[{annotation}]")
     # when
-    event = untyped(declared)(amount=1)
+    declared = declare_event_with_field(f"amount: Col[{annotation}]")
     # then
-    assert event.amount == 1
+    assert repr(untyped(declared).amount) == "<Column Fielded.amount>"
 
 
 @pytest.mark.parametrize(
@@ -91,14 +89,24 @@ def test_event_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(an
         'Optional["Later"]',
         'typing.Annotated["Later", 7]',
         'typing.Annotated[typing.Annotated["Later", 1], 2]',
+        'typing.Annotated[list["X"], 1]',
     ],
-    ids=["undefined", "defined", "nested", "optional", "annotated", "nested-annotated"],
+    ids=[
+        "undefined",
+        "defined",
+        "nested",
+        "optional",
+        "annotated",
+        "nested-annotated",
+        "quote-inside-annotated-type",
+    ],
 )
 def test_event_quoted_type_inside_col_raises_usage_error(annotation):
     # when / then
     with pytest.raises(UsageError) as raised:
         declare_event_with_field(f"amount: Col[{annotation}]")
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "quotes a type" in str(raised.value)
 
 
 @pytest.mark.parametrize(

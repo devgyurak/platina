@@ -124,6 +124,19 @@ def test_column_to_on_a_field_of_a_value_message_says_it_is_not_an_entity():
         Money.amount.to(Decimal(1))
 
 
+def test_column_to_on_a_field_of_an_event_hint_says_build_a_new_one():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        OrderPaid.total.to(Money(amount=Decimal(1)))
+    assert "build a new OrderPaid" in str(raised.value.hint)
+
+
+def test_column_to_of_an_operand_on_a_field_of_a_value_reports_not_an_entity_first():
+    # when / then
+    with pytest.raises(UsageError, match="not an entity"):
+        untyped(Money.amount).to(Order.number)
+
+
 def test_column_to_on_a_field_deleted_from_its_class_raises_usage_error_naming_the_field():
     # given
     box, column = column_of_deleted_field()

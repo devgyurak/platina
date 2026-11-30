@@ -1,7 +1,8 @@
 """Types the metadata and the type mapping recognise (design section 4.2; ADR-0012).
 
 They live in ``schema`` because the type mapping reads them and ``schema`` cannot import the
-declarations in ``model``.
+declarations in ``model``; the class markers are here too, since more than one module of
+``model`` reads them (``fields`` cannot import ``declare``).
 """
 
 from typing import Generic, Literal, TypeVar

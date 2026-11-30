@@ -151,6 +151,7 @@ def _has_quoted_name(tp: object) -> bool:
         # (``Col["Later"]``), or, as the type of ``Annotated``, a marked one without an owner
         # (``Col[Annotated["Later", 7]]``); either is never evaluated. ``getattr``: typeshed
         # lists ``__owner__`` in the slots but does not declare it, so mypy rejects the attribute.
+        # The ``later-name`` declaration tests fail if either attribute stops meaning this.
         return not tp.__forward_is_class__ or getattr(tp, "__owner__", None) is None
     return any(_has_quoted_name(arg) for arg in typing.get_args(tp))
 
