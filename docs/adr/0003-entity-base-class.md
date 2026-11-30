@@ -54,11 +54,15 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 4. **Equality and hashing - runtime (decided in #54, from spike 9.4's data).**
    - Two snapshots are equal when they are of the same entity type and all their column values
      are equal (embedded values included). Relations and the load state are not compared. A
-     column that has no value yet (a server default or an `identity` key of a new entity) is
-     equal only when it has no value on both sides. The hash is the entity type plus the primary
+     column that has no value yet (a server default, `version` or an `identity` key of a new
+     entity) is equal only when it has no value on both sides. The hash is the entity type plus the primary
      key (equal snapshots have the same key, so the contract holds). The parent key of an owned
-     child that has not been added yet (`parent_fk`, #49) has no value either; how equality and
-     the hash treat it is decided in #76.
+     child that has not been added yet (`parent_fk`, #49) is such a column, with no exception
+     (#76); it is never part of the primary key, so the hash is not affected.
+   - A column of a new entity that has no value yet - the `identity` key before commit, a server
+     default, `version`, the parent key of an owned child the caller constructed - raises a plain
+     `UsageError` (`entity`, `field`, `hint`) when it is read (#76). `==` does not raise (the
+     rule above), and `repr()` shows the column as unset.
    - Boundaries: `==` and `hash()` on a ref raise `UnloadedReference` (a ref holds no values). The
      hash of a new entity with an `identity` primary key, whose ID exists only after commit,
      raises `UsageError`. A chain view compares its latest state with `==`; its hash is the
@@ -86,10 +90,18 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   them, each raises `NotImplementedError` naming the delivering issue, and a unit test pins the
   list of methods that still raise it (maintainer, 2026-11-30).
 - `Order.stub(...)` keywords are not type-checked (a "same fields, all optional" signature cannot be
-  derived from the constructor) - open, #50.
+  derived from the constructor) - open, #50. The direction for owned children (#76, for #27 /
+  #50): a child inside `Order.stub(items=[...])` carries the root's key, `Item.stub()` on its own
+  has no value for it (the same `UsageError` on a read), and an explicit `order_id=` that differs
+  from the root's is a `UsageError`.
 - Owned children are created without the parent key (4.7 `Order.items.add(Item(sku=..., ...))`):
   passing it is a type error in both checkers (spike 0006), so a new child cannot be created with
-  another parent's key. Reading the key before the child is added is open (#76). Owned children
+  another parent's key. The constructed child never shows the key, after `add` either: the
+  receiver of `order.set(...)` or `insert(t, ...)` supplies it when the change is built, and the
+  snapshots built from the change have it (`r.inserted(Item)`, a later `chain` step,
+  a later load). Reading it on the constructed child is a plain `UsageError` whose hint names the
+  parent's id (#76); a constructed child and the snapshot later built for its row are not equal,
+  as for a new entity with a server default. Owned children
   of a new root are added in `insert(t, Transfer.legs.add(...))` and a relation that is not owned
   has no `add` (ADR-0010). A child never moves to another parent (#9): `.to()` on a `parent_fk`
   column is a `UsageError` at the call, which covers a child update, a set change and
@@ -143,3 +155,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - 2026-11-30 - amended in place after the maintainer's answers on #9: the methods `Entity`
   declares before #11 / #13 deliver them raise `NotImplementedError` naming the issue, pinned by
   a unit test of the remaining list.
+- 2026-11-30 - amended in place after the maintainer's decision on #76, without changing the
+  direction: Decision 4 keeps #54's equality rule for the parent key before `add` (no exception,
+  the hash unaffected) and adds that reading any column of a new entity without a value is a
+  plain `UsageError`; the Consequences state that the constructed child never shows its parent
+  key and the stub direction.

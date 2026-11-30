@@ -123,8 +123,9 @@ Sources: #57 [decision](https://github.com/devgyurak/platina/issues/57#issuecomm
    | `add(e)` of a loaded snapshot | `UsageError` - `add` inserts; a child never moves to another parent |
    | `.to()` on a `parent_fk` column (#9) - in a child update, a set change or `item.set(...)` | `UsageError` when the operation is built - remove the child and add a new one |
    | `update(e)` / `remove(e)` of a new entity, or of a child whose parent key is not the receiving root's | `UsageError` at the `.set` |
-   | one new entity inserted twice in one use case | `ConflictingWrites` |
+   | one new entity inserted twice in one use case - an `add` counts as an insert, so one child added twice, or to two roots, too (#76) | `ConflictingWrites` |
    | reading the `identity` key of a new entity before commit | `UsageError` (as its `hash()`, ADR-0003) |
+   | reading the `parent_fk` key of an owned child before `add`, and on the constructed object after it (#76) | `UsageError` - the hint names the parent's id (`order.id`); the key is on the snapshots built from the change |
 
    An empty `.set()` and an `update(item)` without operations change nothing and bump no
    `version` (use case 9 can produce an empty patch).
@@ -275,3 +276,7 @@ roots with owned relations in Phase 1a; unloaded owned relations deleted without
   `.to()` on a `parent_fk` column is a `UsageError` at the call (a row of proposal 4's table) -
   so proposal 6's interim rule (the planner raising a `UsageError` for an earlier-step operation
   that changes a `parent_fk`) is gone and #15 has no move to handle.
+- 2026-11-30 - amended in place after the maintainer's decision on #76, without changing the
+  direction: proposal 4's table gains the read of a `parent_fk` key before `add` (a plain
+  `UsageError`, the same rule as the `identity` key and every other column of a new entity
+  without a value, ADR-0003 Decision 4), and "one new entity inserted twice" names `add`.
