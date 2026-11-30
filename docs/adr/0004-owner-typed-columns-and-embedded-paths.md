@@ -60,7 +60,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    declared variance and an inline `# noqa: UP046` (#9): PEP 695 inference follows the members
    present, and with the first implementation's members it made the value parameter covariant in
    both checkers (spike 0009). `Col[T]` is invariant, inferred from `__get__` and `__set__`; `Id[E]`
-   is declared invariant. The same holds for the types ADR-0010 adds, each declared and pinned:
+   is declared invariant. `Op[O]` is **covariant**, like `Pred[O]` (maintainer, 2026-11-30): the
+   spikes pinned every verdict with the stubs' empty `Op`, which both checkers infer covariant,
+   and `Column.to()` returns `Op[_O_co]`. The same holds for the types ADR-0010 adds, each declared and pinned:
    `RelOp[O]` (and `AddOp[O]`) and `RowSet[E]` are **invariant** (inferred, `RowSet` came out
    contravariant; with a covariant `RelOp` both checkers accepted another entity's operation in
    `insert`, spike 0007 F11). The dependent-load ADR (ADR-0011, #59) takes the receiver form
@@ -215,3 +217,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   is fixed (declared old-style type variables, spike 0009), and the Consequence on value classes
   now says they are built with the keyword constructor, as ADR-0003 Decision 2 always said
   (maintainer, 2026-11-30).
+- 2026-11-30 - amended in place with #9's entities: Decision 3 adds `Op[O]`, declared covariant
+  (maintainer, 2026-11-30), next to `RelOp` / `AddOp` / `RowSet` (invariant).

@@ -8,7 +8,9 @@ package as code lands. Decisions taken after the design document: [`adr/`](adr/)
 
 The runtime code so far is the exception hierarchy, `platina.core.errors` (design section 10.12,
 ADR-0006), the psycopg driver, `platina.drivers` (ADR-0013), and the first declarations of #9:
-the field descriptors, the column field specifiers and `@value` (design section 4.2, ADR-0004).
+the field descriptors, the column field specifiers, `@value`, `Entity` and `@event` (design
+section 4.2, ADR-0003, ADR-0004), with the snapshot storage of new entities and the read side of
+the ID source (ADR-0002).
 Everything else is still the
 package skeleton below, with one docstring per package that states its contract, so the layer
 contracts and guards are enforced from the first line of code.
@@ -30,32 +32,36 @@ every direct child of `platina` must appear in it.
 Inside the core a second exhaustive contract orders the subpackages (ADR-0012):
 
 ```
-model | engine        declarations (field descriptors, specifiers, @value so far) | the engine
+model | engine        declarations (fields, specifiers, @value, Entity, @event so far) | the engine
 planner | plan        commit planner | load plans, run options
-changes               operations, Changes, RowSet, chain
-snapshot              storage and states, move marks, invocation context
+changes               operations, Changes, RowSet, chain; declared only so far
+snapshot              storage and states, move marks, invocation context; NewRow / LoadedRow and the ID source so far
 schema                frozen entity metadata, type mapping; Id so far
-expr                  AST, Pred, ColumnRef; ColumnRef and the Expr marker so far
+expr                  AST, Pred, ColumnRef; ColumnRef, Pred (declared) and the Expr marker so far
 errors                exception hierarchy
 ```
 
-`engine`, `planner`, `plan`, `changes` and `snapshot` are still empty, so the order binds the code that comes next. A `forbidden`
+`engine`, `planner` and `plan` are still empty, so the order binds the code that comes next. A `forbidden`
 contract keeps `model` from importing `planner`. `TYPE_CHECKING` imports count. The
 `SealedRegistry` lives in `app`; the shell packages below it receive the core parts (the entity
 map of `schema`, the sealed use-case records of `plan`). The dialect port's package waits for
 #16 (`changes` or lower). Public re-exports live in
 `platina/__init__.py`, which belongs to no layer and re-exports only from `core`, `sql` and
 `app` (ADR-0001). It re-exports so far the exception hierarchy and `SourceLocation` from
-`platina.core.errors`, and `Col`, `Column`, `Id`, `value`, `column`, `pk`, `fk`, `parent_fk`,
-`embedded`, `version_column` and `server_now` from `core` (`__all__`).
+`platina.core.errors`, and `Entity`, `event`, `Col`, `Column`, `Id`, `value`, `column`, `pk`,
+`fk`, `parent_fk`, `embedded`, `version_column` and `server_now` from `core` (`__all__`). The
+declared change and predicate types (`Op`, `RelOp`, `RowSet`, `Changes`, `Pred`) are not
+exported until they work.
 
 | Package | Zone | Contract |
 |---|---|---|
 | `platina.core.*` | sans-I/O | Pure and immutable: imports only the standard-library allowlist; no I/O, event loop, clock, randomness or `async`. The engine yields Commands. Time arrives as the `Now` parameter, the jitter's randomness as an engine argument, new IDs from an injected ID source (ADR-0002). |
 | `platina.core.errors` | sans-I/O | The exception hierarchy of design section 10.12 (`PlatinaError` and its subclasses, `ModuleBoundaryError` under `SealError`) and `SourceLocation`. The bottom of the core: imports nothing from `platina`. Keyword-only read-only fields, one rendering layout for `str(exc)`, pickle/copy through one `__reduce__` (ADR-0006). `UniqueViolation` and `CheckViolation` fix their SQLSTATE (23505 / 23514, ADR-0013); `ForeignKeyViolation` (ADR-0010) takes 23503 or 23001. The SQLSTATE mapping is `platina.drivers.errors`; raise sites come with later issues. |
-| `platina.core.model` | sans-I/O | The declarations (ADR-0012), so far the field side of #9. `fields`: `Col[T]`, the descriptor (owner and name from `__set_name__`; class access `Column[O, T]`, instance access through the reader the claiming class installs; writes and deletes raise `UsageError`), `Column` (declared variance, owner covariant and value invariant, spike 0009; immutable, exposes no data, its `ColumnRef` read through `column_ref()`), `FieldSpec` and `value_type()`, which resolves a field's type lazily (`annotationlib` `FORWARDREF`, nothing cached) and raises `UsageError` while the type itself is undefined. `specifiers`: `column`, `pk`, `fk`, `parent_fk`, `embedded`, `version_column` (six per-line pyright suppressions for spike 0001's L1: `T` comes from the annotation). Only `@value` claims fields so far; the entity-side specifiers take effect with `Entity`. `value`: `@value`, with keyword-only construction, equality, hash, ordering, `repr` and immutability generated as closures (no `dataclasses`, no generated code); when the class is decorated it rejects other specifiers, server, plain and unhashable defaults, inherited fields, methods it owns, `__post_init__` and string or quoted annotations (a class's own `__repr__` is kept), and a subclass is rejected when it is defined. |
+| `platina.core.model` | sans-I/O | The declarations (ADR-0012), so far the field and entity side of #9. `entity`: `Entity`, with `dataclass_transform` and the table keywords on the base class and no metaclass (spike 0010); one slot holding a `snapshot` state; class-creation rejections (bases other than `Entity`, reserved names, not exactly one `pk()` or an unknown `generated=`, `__init_subclass__` or copy / pickle hooks defined, generated or internal names as fields, and `declare`'s rules); the keyword constructor, which needs an active ID source; equality and hash (ADR-0003 Decision 4, #76); `UsageError` on reading a column without a value, on any write and on copy / pickle; `ref` / `where` / `stub` / `set` / `delete` raising `NotImplementedError` (#11 / #83 / #13). `event`: `@event`, immutable, equal and hashed by fields, unordered; in Phase 1a a field is bare (a default or a field specifier is rejected when the class is decorated), the other rules are `@value`'s; `aggregate=` stored. `declare`: the checks and generated members `@value`, `@event` and `Entity` share. `fields`: `Col[T]`, the descriptor (owner and name from `__set_name__`; class access `Column[O, T]`, instance access through the reader the claiming class installs; writes and deletes raise `UsageError`), `Column` (declared variance, owner covariant and value invariant, spike 0009; immutable, exposes no data, its `ColumnRef` read through `column_ref()`), `FieldSpec` and `value_type()`, which resolves a field's type lazily (`annotationlib` `FORWARDREF`, nothing cached) and raises `UsageError` while the type itself is undefined. `specifiers`: `column`, `pk`, `fk`, `parent_fk`, `embedded`, `version_column` (six per-line pyright suppressions for spike 0001's L1: `T` comes from the annotation). `@value`, `@event` and `Entity` claim fields; `Entity` accepts every specifier and `@value` only `column`; `@event` lists `column` at the type level (so both checkers see the same constructor) and accepts none at run time. `value`: `@value`, with keyword-only construction, equality, hash, ordering, `repr` and immutability generated as closures (no `dataclasses`, no generated code); when the class is decorated it rejects other specifiers, server, plain and unhashable defaults, inherited fields, methods it owns, `__post_init__` and string or quoted annotations (a class's own `__repr__` is kept), and a subclass is rejected when it is defined. |
 | `platina.core.schema` | sans-I/O | So far `types`: `Id[E]` (a `UUID`, declared invariant), the `Generated` / `EnumAs` vocabulary of the specifiers, and the value-class marker with `is_value_class()`. |
-| `platina.core.expr` | sans-I/O | So far `refs.ColumnRef(owner, name)`, the form below `model` that names a field, and `nodes`: the `Expr` operand marker and `server_now()` (a node; the database reads the clock). |
+| `platina.core.expr` | sans-I/O | So far `refs.ColumnRef(owner, name)`, the form below `model` that names a field; `nodes`: the `Expr` operand marker and `server_now()` (a node; the database reads the clock); `pred.Pred[O]`, declared covariant, not yet built. |
+| `platina.core.changes` | sans-I/O | So far `types`: `Op[O]` (covariant), `RelOp[O]` and `RowSet[E]` (invariant) and `Changes`, declared for `Entity`'s signatures and not yet built (#13, #83). |
+| `platina.core.snapshot` | sans-I/O | So far `storage` (`UNSET`, the frozen `NewRow` / `LoadedRow` states, `read`) and `ids` (ADR-0002's read side: the active-source `ContextVar`, `installed()`, and the version-8 fallback sequence with `is_fallback_id`). |
 | `platina.sql.*` | sans-I/O | Renders SQL from the immutable AST; never connects. |
 | `platina.app` | shell | App (configuration, registry), seal orchestration (core checks, then load-plan compilation via `sql`), `run` / `query` (ADR-0001). |
 | `platina.drivers` | shell | The driver contract without psycopg (ADR-0013): `interface` - capability-split Protocols (`Session` = pipeline + COPY, `SessionSource`, async twins), the statement shape (`sql` with `%s` / `%%`, `params` always passed), replies `Completed` / `Failed(at)` / `Lost` with `DatabaseFault` (rows that cannot be loaded: `UnreadableRows`, the status kept), `SessionUnavailable`; `errors.database_error(fault, *, usecase)` - the SQLSTATE mapping (23505 `UniqueViolation`, 23514 `CheckViolation`, 23503 / 23001 `ForeignKeyViolation` with a hint, else `DatabaseError`; `Constraint:` / `Table:` lines; the driver exception as `__cause__`). Classifies nothing (retry, commit outcome: the engine). |

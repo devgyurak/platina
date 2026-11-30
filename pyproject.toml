@@ -93,7 +93,12 @@ packages = ["platina"]
 minversion = "9.0"
 pythonpath = ["."]
 testpaths = ["tests"]
-norecursedirs = ["tests/typing", "tests/support"]
+# pytest's defaults are repeated: setting the option replaces them, and Hypothesis turns a
+# collected `.hypothesis` directory into a warning, which `filterwarnings = ["error"]` fails.
+norecursedirs = [
+    "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
+    "tests/typing", "tests/support",
+]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 markers = [
     "integration: needs a real PostgreSQL (the first tests/integration conftest applies it)",

@@ -1,0 +1,110 @@
+"""``@event`` declaration rules that follow ``@value``'s (maintainer, 2026-11-30; design 4.2).
+
+Subclassing an event, a field inherited from a plain base, ``@event`` applied twice, string or
+quoted annotations, a non-``Col`` annotation, members ``@event`` generates, and ``__post_init__``
+(own or inherited) are each a ``UsageError`` when the class is declared.
+"""
+
+import pytest
+
+from platina import UsageError
+from tests.support.events import (
+    declare_event_decorated_twice,
+    declare_event_defining,
+    declare_event_inheriting_field,
+    declare_event_inheriting_post_init,
+    declare_event_subclass,
+    declare_event_with_field,
+    declare_event_with_post_init,
+    declare_plain_subclass_of_event,
+)
+from tests.support.string_declarations import declare_event_with_string_annotations
+
+
+def test_event_subclass_of_event_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError):
+        declare_event_subclass()
+
+
+def test_event_plain_subclass_of_event_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError):
+        declare_plain_subclass_of_event()
+
+
+def test_event_inheriting_a_field_from_a_plain_base_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError, match=r"inherits the field Base\.amount") as raised:
+        declare_event_inheriting_field()
+    assert raised.value.entity.__name__ == "Sub"  # type: ignore[union-attr]
+
+
+def test_event_decorator_applied_twice_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError, match="twice") as raised:
+        declare_event_decorated_twice()
+    assert raised.value.entity.__name__ == "Twice"  # type: ignore[union-attr]
+
+
+def test_event_in_module_with_string_annotations_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_with_string_annotations()
+    assert (raised.value.entity.__name__, raised.value.field) == ("Stringly", "amount")  # type: ignore[union-attr]
+
+
+def test_event_quoted_annotation_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_with_field('amount: "Col[Decimal]"')
+    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    ['"Later"', '"Decimal"', 'list["X"]', 'Optional["Later"]'],
+    ids=["undefined", "defined", "nested", "optional"],
+)
+def test_event_quoted_type_inside_col_raises_usage_error(annotation):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_with_field(f"amount: Col[{annotation}]")
+    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["amount: Decimal", "amount: ClassVar[int]"],
+    ids=["plain", "classvar"],
+)
+def test_event_annotation_not_col_raises_usage_error(line):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_with_field(line)
+    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "member",
+    ["__init__", "__eq__", "__hash__", "__setattr__", "__delattr__", "__slots__"],
+)
+def test_event_defining_a_generated_member_raises_usage_error(member):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_defining(member)
+    assert raised.value.entity.__name__ == "Defining"  # type: ignore[union-attr]
+
+
+def test_event_defining_post_init_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_with_post_init()
+    assert raised.value.entity.__name__ == "Checked"  # type: ignore[union-attr]
+
+
+def test_event_inheriting_post_init_raises_usage_error():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_inheriting_post_init()
+    assert raised.value.entity.__name__ == "Checked"  # type: ignore[union-attr]

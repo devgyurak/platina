@@ -71,4 +71,7 @@ Rewrite them under `src/` and `tests/typing/` through the feature loop (#9); nev
 the spike files. Spike 0009 (`docs/spikes/0009-inline-library-parity.md`) showed that the stub
 verdicts carry over to an inline-typed `.py`, and that `Column`'s variance must be declared
 (old-style type variables): PEP 695 inference follows the members present. The field side of #9
-is in `src/platina/core/model/`, pinned by `tests/typing/pass_fields.py` / `fail_fields.py`.
+is in `src/platina/core/model/`, pinned by `tests/typing/pass_fields.py` / `fail_fields.py`;
+entities and events by `pass_entities.py` / `fail_entities.py` / `pass_events.py` /
+`fail_events.py`. Spike 0010 shows why `Entity` has no metaclass (a metaclass loses the table
+keyword checks) and why its runtime dunders are set after the class body.

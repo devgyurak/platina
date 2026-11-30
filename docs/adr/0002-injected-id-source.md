@@ -46,7 +46,11 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
      run draws from a `box[0] += 1` counter as a control and fails if that gives no duplicates,
      so a green run also shows that the threads raced on that machine.
    - Fallback IDs are **version-8 UUIDs** with a fixed marker prefix and the sequence number in
-     the low bits. Real IDs are version 7, so the two spaces cannot overlap.
+     the low bits. Real IDs are version 7, so the two spaces cannot overlap. The layout follows
+     RFC 9562's version 8 (maintainer, 2026-11-30): `custom_a`, the top 48 bits, is the marker
+     `0x706C6174696E` ("platin"); the version nibble is 8; `custom_b` (12 bits) is 0; the
+     variant is `0b10`; `custom_c`, the low 62 bits, is the sequence number. #15 recognises a
+     fallback ID by the marker and the version (`platina.core.snapshot.ids.is_fallback_id`).
    - The commit planner rejects a fallback-space ID with `UsageError` ("a test-only ID reached a
      commit"), so a stub or a direct-call result can never be written to the database.
    - Tests that need a specific value pass it explicitly (`Order.stub(id=...)`) or read it from
@@ -119,3 +123,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   3.14.10 free-threaded; PR #68, 6 runs of 8 threads x 200,000 draws): the `box[0] += 1` counter
   gave 778,539 to 1,279,674 duplicates per run, `itertools.count().__next__` 0. The margin is wide,
   so a control with 0 duplicates fails the run. No change to the decision.
+- 2026-11-30 - amended in place with #9's entities: Decision 3 fixes the version-8 layout
+  (maintainer, 2026-11-30). The read side (the active-source `ContextVar`, the fallback sequence,
+  the `UsageError` without a source) is built by #9 (decision on #9, 2026-11-30); where a source
+  is installed stays with #12 / #17 / #19.

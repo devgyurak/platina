@@ -26,9 +26,15 @@ FIELD_NAMES = [
     ("server_now", "platina.core.expr.nodes"),
 ]
 
+# #9 part B2: the entity base and the event decorator.
+DECLARATION_NAMES = [
+    ("Entity", "platina.core.model.entity"),
+    ("event", "platina.core.model.event"),
+]
 
-@pytest.mark.parametrize(("name", "module"), FIELD_NAMES)
-def test_platina_field_name_is_the_core_object(name, module):
+
+@pytest.mark.parametrize(("name", "module"), FIELD_NAMES + DECLARATION_NAMES)
+def test_platina_public_name_is_the_core_object(name, module):
     # given
     defining = importlib.import_module(module)
     # when
@@ -37,10 +43,10 @@ def test_platina_field_name_is_the_core_object(name, module):
     assert exported is getattr(defining, name)
 
 
-def test_platina_all_lists_exactly_the_exceptions_and_the_field_names():
+def test_platina_all_lists_exactly_the_exceptions_field_and_declaration_names():
     # given
-    field_names = set(dict(FIELD_NAMES))
+    declared = set(dict(FIELD_NAMES)) | set(dict(DECLARATION_NAMES))
     # when
     public = set(platina.__all__)
     # then
-    assert public == set(EXCEPTION_NAMES) | field_names
+    assert public == set(EXCEPTION_NAMES) | declared

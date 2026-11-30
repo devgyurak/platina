@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=1de909a32fbd translation-sha256=e6ee61b57347 -->
+<!-- i18n: source=README.md source-sha256=239ad8bdd190 translation-sha256=f07917da47da -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -30,7 +30,7 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 ## 상태
 
 **설계 확정, 구현은 막 시작함.** 지금은 예외 계층(`platina.PlatinaError`와 하위 클래스),
-내부 psycopg 드라이버, 첫 필드 선언(`Col` / `Column`, `@value`, 컬럼 필드 지정자, #9)만 있고,
+내부 psycopg 드라이버, 첫 선언(`Entity`, `@event`, `@value`, `Col` / `Column`, 컬럼 필드 지정자, #9)만 있고,
 위 코드는 목표 문법이며 동작하는 API가 아니다. Platina는 libpq를
 번들하지 않은 `psycopg[pool]`에 의존한다. 그 옆에 `psycopg[binary]`를 설치하거나 시스템
 libpq 14+를 둔다([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). 실험은
