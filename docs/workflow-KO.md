@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=82790f1afb51 translation-sha256=2d5cfbec811d -->
+<!-- i18n: source=docs/workflow.md source-sha256=b76e85b7c479 translation-sha256=73867aa63055 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -76,7 +76,10 @@ pyright·mypy에서의 타입 표면, SSI 거짓 충돌, Alembic 왕복, 유스�
 브랜치: 작업은 `develop`에서 딴 `<prefix>/<kebab-summary>` 브랜치에서 하고 `develop`으로 PR을
 보낸다. `main`은 릴리스 병합만 받는다. GitHub 룰셋이 이를 강제한다. `develop` 병합에는 코드
 오너(@devgyurak)의 승인이 필요하고 메인테이너는 PR에서 이를 우회할 수 있다. `main`에는 누구도
-푸시할 수 없고, `develop`에서 온 PR만 CI `check` 잡과 free-threaded 잡이 통과했을 때 받는다(`branch-policy.yml`). 릴리스는 `main`의 `vX.Y.Z` 태그다.
+푸시할 수 없고, `develop`에서 온 PR만 CI `check` 잡과 free-threaded 잡이 통과했을 때 받는다(`branch-policy.yml`). 릴리스는 `main`의 태그다:
+`vX.Y.ZrcN`을 푸시하면 릴리스 후보가 TestPyPI에, `vX.Y.Z`를 푸시하면 릴리스가 PyPI에 게시되고
+`CHANGELOG.md`의 해당 절로 GitHub Release가 만들어진다(`release.yml`, 버전은 태그에서 나오며 그 밖의
+`v*` 태그는 실패한다).
 CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돈다: 3.14·3.15의 `make check`,
 free-threaded 3.14t의 단위 테스트(`make test-unit-ft`), 통합 테스트. 커밋·PR 제목은 접두어 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
@@ -113,6 +116,7 @@ free-threaded 3.14t의 단위 테스트(`make test-unit-ft`), 통합 테스트. 
 | DB 의미 | 실제 PostgreSQL 위의 pytest | `make test-int`, CI |
 | free-threaded CPython에서의 스레드 안전성: 3.14t에서 단위 테스트를 테스트마다 8개 스레드로 실행(pytest-run-parallel), 실행 전후에 GIL이 켜져 있거나, `thread_unsafe(reason=...)` 없이 한 스레드로 돈 테스트가 있거나, 경고가 기록됐거나, ADR-0002의 카운터 테스트가 통과하지 않았거나, 안전하지 않은 `n += 1` 대조 카운터에서 경합이 보이지 않으면 실패 | `tools/freethreaded.py` | `make test-unit-ft`, CI |
 | 브랜치 흐름 | GitHub 룰셋 + `branch-policy.yml` + `CODEOWNERS` | `develop`·`main`으로의 모든 푸시·PR |
+| 릴리스가 태그와 맞음: `vX.Y.Z` / `vX.Y.ZrcN`만, 정식 릴리스의 `CHANGELOG.md` 절이 있음(`tools/release.py`), 태그가 가리키는 커밋이 `main`에 있음, 빌드한 버전이 태그와 같음(워크플로 단계) | `release.yml` | 푸시된 모든 `v*` 태그 |
 
 가드에는 인라인 예외 처리가 없다. 가드가 아니라 코드를 고치고, 가드 변경은 메인테이너가 정한다.
 
@@ -146,7 +150,8 @@ uv run python -m tools.guards --changed
 
 ## 8. GitHub 설정 (메인테이너, 한 번)
 
-**현재 상태(2026-11-26):** 완료. `develop`이 기본 브랜치이고, 룰셋 두 개가 활성 상태이며,
+**현재 상태(2026-11-26):** 이 절 끝의 릴리스 설정(#44)을 빼고 완료.
+`develop`이 기본 브랜치이고, 룰셋 두 개가 활성 상태이며,
 마일스톤·라벨·로드맵 이슈(#1-#84, #47·#53·#56·#62·#66·#67·#68·#69·#75·#77·#78·#80·#81·#82·#84는 풀 리퀘스트)가 있다. 로컬 pre-push 훅(`make hooks-install`)은 두 번째
 방어선으로 남는다. 에이전트는 메인테이너가 요청할 때만 GitHub 설정·마일스톤·라벨을 바꾼다.
 
@@ -167,5 +172,42 @@ uv run python -m tools.guards --changed
       1단계 범위 결정 #6에서, #76은 스파이크 0006에서 나옴, #79는 스파이크 0007을 추적, #83은 ADR-0011에서 나옴,
       #47·#53·#56·#62·#66·#67·#68·#69·#75·#77·#78·#80·#81·#82·#84는 풀 리퀘스트).
 - [x] 첫 구현 전에 ADR-0001(조립 패키지와 seal)과 ADR-0002(새 ID를 주입된 소스에서 받기) 결정 - 둘 다 수락.
+
+**릴리스(#44): 워크플로는 있고, 계정과 퍼블리셔는 아직 없다.**
+`.github/workflows/release.yml`은 푸시된 모든 `v*` 태그에서 돈다. build 잡은 `tools/release.py`로
+태그를 검사하고(`vX.Y.Z`와 `vX.Y.ZrcN`만), 태그가 가리키는 커밋이 `main`에 있는지 검사하며(릴리스
+후보도 마찬가지), `uv version --frozen`으로 태그의 버전을 쓰고(`pyproject.toml`의 `version`은
+자리표시자로 남고 `uv.lock`은 건드리지 않는다), `uv build`를 돌린 뒤 wheel과 sdist를 빈 환경에
+설치해 `importlib.metadata.version`을 태그와 비교한다. 그다음 `vX.Y.ZrcN`은 TestPyPI(environment
+`testpypi`)에, `vX.Y.Z`는 PyPI(environment `pypi`)에 trusted publishing과 PEP 740 attestation으로
+게시된다(`uv publish`는 attestation을 올리기만 하고 만들지는 않으므로 `astral-sh/attest-action`을
+쓴다). `id-token: write`는 게시 잡에만 있다. 정식 태그는 그 뒤 `CHANGELOG.md`의 `## [X.Y.Z]` 절과
+배포 파일을 붙인 GitHub Release를 받고, 릴리스 후보는 받지 않는다.
+
+태그 푸시는 태그가 가리키는 커밋에 있는 그대로의 `release.yml`을 실행하므로, 리뷰되지 않은 커밋의
+태그는 검사가 빠진 워크플로를 가져올 수 있다. trusted publisher가 보는 것은 저장소, 워크플로 파일
+이름, environment뿐이다. 그래서 그런 커밋이 인덱스에 오르지 못하게 하는 것은 아래 GitHub 설정이며,
+모두 필수다:
+
+- [ ] GitHub environment `testpypi`와 `pypi`(Settings -> Environments). 둘 다 배포 규칙
+      "selected tags" `v*`(브랜치 없음), `pypi`에는 메인테이너를 필수 리뷰어로도 둔다.
+- [ ] `v*` 태그 룰셋: 생성·갱신·삭제는 메인테이너만(우회 목록), force update 금지.
+- [ ] TestPyPI와 PyPI: 프로젝트 `platina`에 (pending) trusted publisher를 추가한다. 저장소 소유자와
+      이름은 **등록하는 시점**의 것, 워크플로는 `release.yml`, environment는 `testpypi` / `pypi`.
+      퍼블리셔는 소유자/저장소, 워크플로 파일 이름, environment에 묶인다. 다른 소유자로 옮기거나
+      (계획된 `platina-orm` 조직), 저장소나 `release.yml`의 이름을 바꾸거나, environment 이름을
+      바꾸면 두 인덱스 모두에 새 퍼블리셔를 등록하고 옛 것을 지운다. 그 전까지 게시는 OIDC 클레임
+      불일치로 실패한다. 워크플로 자체는 소유자나 저장소 이름을 쓰지 않는다.
+- [ ] 첫 실행: `develop` -> `main` 병합 뒤 `main`에 `v0.0.1rc1`을 푸시한다. TestPyPI에 올라가면
+      끝이다(#44의 "Done when"을 닫고, 그다음 #30이 `0.0.1`을 PyPI에 릴리스한다).
+
+릴리스 절차(메인테이너): 릴리스 후보는 파일을 바꿀 필요가 없다 - `main` 커밋에 `vX.Y.ZrcN` 태그를
+단다. 정식 릴리스는 `develop`으로 가는 브랜치에서 `CHANGELOG.md`의 `## [Unreleased]`를
+`## [X.Y.Z] - YYYY-MM-DD`로 바꾸고 그 위에 빈 `## [Unreleased]`를 새로 둔 뒤, `develop`을 `main`에
+병합하고 그 `main` 커밋에 `vX.Y.Z` 태그를 단다. 그 절이 없으면 아무것도 게시되기 전에 build가
+실패한다. 태그는 한 번에 하나씩 푸시한다(`git push origin vX.Y.Z`). 태그를 세 개보다 많이 한꺼번에
+푸시하면 GitHub은 워크플로를 시작하지 않는다. 한 버전은 인덱스마다 한 번만 올릴 수 있다. 실패한 게시 잡은 Actions 페이지에서 다시
+돌리고("Re-run failed jobs"는 빌드한 아티팩트를 그대로 쓰며, `--check-url`이 인덱스에 이미 있는
+파일을 건너뛴다), 잘못된 릴리스는 새 버전을 받는다.
 
 항목을 마치면 같은 변경에서 이 절(과 영어 원문)을 고친다.
