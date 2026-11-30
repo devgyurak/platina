@@ -6,6 +6,7 @@ every access.
 """
 
 import copy
+import pickle
 from decimal import Decimal
 
 import pytest
@@ -167,6 +168,37 @@ def test_column_attribute_deletion_raises_usage_error(attribute):
 def test_column_copy_is_the_same_object(copier, column):
     """A class access is immutable, so ``copy`` and ``deepcopy`` give it back; they used to read
     the reference of an empty copy and raise ``AttributeError`` (maintainer, 2026-11-30)."""
+    # when
+    copied = copier(column)
+    # then
+    assert copied is column
+
+
+@pytest.mark.parametrize(
+    "column",
+    [Money.amount, Wallet.balance, Wallet.balance.path(Money.amount)],
+    ids=["value-field", "entity-field", "path"],
+)
+def test_column_pickle_raises_usage_error_when_dumped(column):
+    """Pickling fails at ``dumps``, not later at ``loads`` (maintainer, 2026-12-01)."""
+    # when / then
+    with pytest.raises(UsageError, match="is a class access and is not pickled") as raised:
+        pickle.dumps(column)
+    assert raised.value.entity in (Money, Wallet)
+
+
+def test_column_pickle_hint_says_to_read_it_again_and_serialise_the_op():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        pickle.dumps(Wallet.balance)
+    assert "`Wallet.balance`" in str(raised.value.hint)
+    assert "`Op`" in str(raised.value.hint)
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
+def test_column_copy_does_not_reach_the_pickle_rejection(copier):
+    # given
+    column = Wallet.balance.path(Money.amount)
     # when
     copied = copier(column)
     # then

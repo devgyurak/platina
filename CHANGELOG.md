@@ -419,6 +419,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   part): the copy machinery built an empty `Column` and its immutable `__setattr__` read the
   missing reference. A class access is immutable, so `copy` and `deepcopy` of a `Column` (a path
   column included) now give the same object, as they do for the relation class access.
+- `pickle.dumps(Order.number)` succeeded and `pickle.loads` then raised `AttributeError` (#9's
+  third part). Pickling a `Column` (a path column included) is now a `UsageError` at `dumps`,
+  whose hint says to read it again from its class: the `Op` it builds is what is serialised, and
+  it survives a pickle round trip. `copy` / `deepcopy` still give the same object.
 - A `Col[models.Money]` whose module was bound but did not have `Money` yet (a partly loaded
   module) raised a raw `AttributeError` when the class was created (#9's third part). It is now
   the "could not be evaluated" `UsageError`, naming the missing attribute, as for a missing name.
