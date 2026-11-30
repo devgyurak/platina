@@ -221,6 +221,14 @@ def test_column_add_on_a_field_of_a_value_message_says_it_is_not_an_entity():
         Money.amount.add(Decimal(1))
 
 
+def test_column_add_on_a_field_of_an_event_hint_says_nothing_of_embedded_values():
+    """An event is never embedded: the hint does not tell how to write an embedded value."""
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        Counted.amount.add(1)
+    assert raised.value.hint == "build a new Counted with its constructor"
+
+
 @pytest.mark.parametrize(
     ("column", "delta"),
     [(Money.currency, 1), (Fee.amount, Decimal(1)), (Money.amount, Order.number)],

@@ -78,6 +78,15 @@ def test_value_init_called_again_raises_usage_error():
         money.__init__(amount=Decimal(9))
 
 
+def test_value_init_called_again_message_says_a_value():
+    # given
+    money = Money(amount=Decimal(1))
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        money.__init__(amount=Decimal(9))
+    assert raised.value.args[0] == "Money.__init__ was called on a value that is already built"
+
+
 def test_value_init_called_again_leaves_the_value_unchanged():
     # given
     money = Money(amount=Decimal(1))

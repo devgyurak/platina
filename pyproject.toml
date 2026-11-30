@@ -151,3 +151,17 @@ name = "core: declarations never import the commit planner (ADR-0012)"
 type = "forbidden"
 source_modules = ["platina.core.model"]
 forbidden_modules = ["platina.core.planner"]
+
+# Inside the declarations, `fields` (the descriptors) delegates to the modules below it; none of
+# them imports `fields` back, so the split of #9 stays free of cycles and function-local imports.
+[[tool.importlinter.contracts]]
+name = "model: the modules below fields never import fields"
+type = "forbidden"
+source_modules = [
+    "platina.core.model.kinds",
+    "platina.core.model.messages",
+    "platina.core.model.checks",
+    "platina.core.model.comparisons",
+    "platina.core.model.class_access",
+]
+forbidden_modules = ["platina.core.model.fields"]

@@ -26,6 +26,7 @@ from tests.support.events import (
     refunded,
 )
 from tests.support.fields import Money, parameter_shapes
+from tests.support.operations import untyped
 
 # --------------------------------------------------------------------------- declaration
 
@@ -202,3 +203,12 @@ def test_event_field_deletion_raises_usage_error():
     with pytest.raises(UsageError) as raised:
         del event.total  # type: ignore[misc]
     assert (raised.value.entity, raised.value.field) == (OrderPaid, "total")
+
+
+def test_event_init_called_again_message_says_an_event():
+    # given
+    event = paid()
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        untyped(event).__init__()
+    assert raised.value.args[0] == "OrderPaid.__init__ was called on an event that is already built"
