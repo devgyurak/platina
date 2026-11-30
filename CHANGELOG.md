@@ -268,6 +268,24 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `23001`, not retried; `sqlstate: Literal["23503", "23001"]`; `database_error` adds a hint to
   delete or re-point the referencing rows. Naming the referencing entity and field waits for
   #25's constraint names; until then the `Table:` line names the table.
+- The maintainer's decision on #76 (2026-11-30), the recommendation taken as written:
+  - Reading a column of a new entity that has no value yet - the `identity` key before commit, a
+    server default, `version`, the parent key of an owned child the caller constructed - is a plain
+    `UsageError` with `entity`, `field` and a `hint` (for the parent key, the parent's id); no new
+    error class. `version` too starts without a value.
+  - The constructed child never shows its parent key; the receiver of `order.set(...)` /
+    `insert(t, ...)` supplies it when the change is built, and the snapshots built
+    from the change (`r.inserted(Item)`, a later `chain` step, a later load) have it.
+  - `==` keeps #54's rule with no exception; the hash is not affected; an event or
+    `returning(...)` built from the key raises at that line; `repr()` does not raise.
+  - ADR-0010's "one new entity inserted twice" includes `add`: one child added twice, or to two
+    roots, is `ConflictingWrites`.
+  - `@invariant(fields=...)` naming a `parent_fk` column is a `SealError` (#9's seal stage). When
+    an `@invariant` method runs on an instance is a new decision issue, #91.
+  - Direction for stubs (#27, #50): a child inside `Order.stub(items=[...])` carries the root's
+    key, `Item.stub()` alone has no value for it, a different `order_id=` is a `UsageError`.
+  - Design 4.2, 4.4, 4.6, 8.2, 10.8 and 10.12 (EN + KO), ADR-0003 and ADR-0010 amended in place,
+    and `docs/architecture.md` were updated.
 
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
