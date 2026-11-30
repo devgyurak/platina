@@ -1,18 +1,28 @@
-"""Field specifiers: how a ``Col[T]`` field is declared (design section 4.2).
+"""Field specifiers: how a ``Col[T]`` field or a relation is declared (design section 4.2).
 
 Each returns a ``Col`` that records the call as a :class:`FieldSpec`; the class that owns the
 field decides what the record means (``@value`` accepts only ``column``). The signatures are the
 ones spikes 0001, 0006 and 0007 pinned under pyright and mypy. ``T`` appears only in the return
 type, because it is solved from the annotation the call is assigned to; pyright reports that
 (spike 0001 L1), so each such line carries one ``reportInvalidTypeVarUse`` suppression.
+
+The relation specifiers return a ``Rel`` / ``Owned`` holding a :class:`RelationSpec`, and are
+typed by their key column (maintainer, 2026-11-30): ``owns_many`` / ``one_to_many`` take the
+child's entity from the column ``target`` returns, so a target or ``order_by`` of another entity
+and a non-list annotation are type errors; ``many_to_one`` takes the target from an ``Id[T]``
+key. Over an ``int`` key (an ``identity``-key target) ``T`` comes from the annotation, with the L1
+suppression; which entity that key points to, and whether ``via`` is a key of the declaring
+class at all, are seal's checks (#9's registry part, design 8.2). A relation is never a
+constructor parameter (``init: Literal[False]``).
 """
 
 from collections.abc import Callable
 from typing import Any, Literal, overload
 
 from platina.core.expr.nodes import Node
-from platina.core.model.fields import NO_DEFAULT, Col, FieldSpec
-from platina.core.schema.types import EnumAs, Generated
+from platina.core.model.fields import NO_DEFAULT, Col, Column, FieldSpec
+from platina.core.model.relations import Owned, Rel, RelationSpec
+from platina.core.schema.types import EnumAs, Generated, Id
 
 
 @overload
@@ -91,3 +101,51 @@ def version_column(*, init: Literal[False] = False) -> Col[int]:
     """The optimistic-lock version, bumped by the engine (design section 4.6)."""
     del init
     return Col(FieldSpec("version"))
+
+
+@overload
+def many_to_one[T](
+    *, via: Callable[[], Column[Any, Id[T]]], init: Literal[False] = False
+) -> Rel[T]: ...
+@overload
+def many_to_one[T](
+    *, via: Callable[[], Column[Any, Id[T] | None]], init: Literal[False] = False
+) -> Rel[T | None]: ...
+@overload
+def many_to_one[T](
+    *, via: Callable[[], Column[Any, int]], init: Literal[False] = False
+) -> Rel[T]: ...  # pyright: ignore[reportInvalidTypeVarUse]  # T comes from the annotation (spike 0001 L1)
+@overload
+def many_to_one[T](
+    *, via: Callable[[], Column[Any, int | None]], init: Literal[False] = False
+) -> Rel[T | None]: ...  # pyright: ignore[reportInvalidTypeVarUse]  # T comes from the annotation (spike 0001 L1)
+def many_to_one(*, via: Callable[[], Column[Any, Any]], init: bool = False) -> Rel[Any]:
+    """The row a key column of this entity points to: ``many_to_one(via=lambda: Order.user_id)``."""
+    del init
+    return Rel(RelationSpec("many_to_one", via))
+
+
+def one_to_many[E](
+    target: Callable[[], Column[E, Any]],
+    /,
+    *,
+    order_by: Callable[[], Column[E, Any]] | None = None,
+    init: Literal[False] = False,
+) -> Rel[list[E]]:
+    """The rows of ``E`` whose key column ``target`` returns points to this row, read-only
+    (``one_to_many(lambda: Comment.post_id)``)."""
+    del init
+    return Rel(RelationSpec("one_to_many", target, order_by))
+
+
+def owns_many[E](
+    target: Callable[[], Column[E, Any]],
+    /,
+    *,
+    order_by: Callable[[], Column[E, Any]] | None = None,
+    init: Literal[False] = False,
+) -> Owned[list[E]]:
+    """The owned children of an aggregate root, written through it
+    (``owns_many(lambda: Item.order_id, order_by=lambda: Item.position)``, ADR-0010)."""
+    del init
+    return Owned(RelationSpec("owns_many", target, order_by))

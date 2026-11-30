@@ -34,7 +34,7 @@ core                                  sans-I/O: model, engine, planner, plan, ch
 - **Inside the core** a second exhaustive contract orders the subpackages (ADR-0012):
   `model | engine` > `planner | plan` > `changes` > `snapshot` > `schema` > `expr` > `errors`,
   and a `forbidden` contract keeps `model` from importing `planner`. The declarations and the
-  engine never import each other; lower values hold references (`ColumnRef`), never declaration
+  engine never import each other; lower values hold references (`ColumnRef`, `RelationRef`), never declaration
   objects; `TYPE_CHECKING` imports count. `SealedRegistry` lives in `app`; packages below it
   receive the core parts (the entity map of `schema`, the sealed use-case records of `plan`).
 - **Every package has a layer.** The import-linter layers contract is `exhaustive`: a new direct

@@ -1,4 +1,4 @@
-"""``Expr[O]``: the public operand marker (design 8.2, spike 0011).
+"""``Expr[O]``: the operand marker, not exported (design 8.2, spike 0011).
 
 What a declaration or a query takes as an operand: a column (``Order.status``), a path column
 (``Order.total.path(Money.amount)``) and a predicate (``Order.status == PAID``, #9's comparisons

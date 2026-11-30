@@ -57,7 +57,7 @@ def event[C](*, aggregate: Callable[[], Column[Any, Any]]) -> Callable[[type[C]]
             )
         declare.reject_generated(cls, _GENERATED, "@event")
         declare.reject_post_init(cls, "@event")
-        names = declare.annotated_fields(cls)
+        names = declare.annotated_fields(cls, kind="event")
         declare.reject_inherited_fields(cls, "event")
         with_value = [name for name in names if name in cls.__dict__]
         if with_value:

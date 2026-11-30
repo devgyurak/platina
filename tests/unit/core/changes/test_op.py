@@ -10,6 +10,8 @@ attribute is not pinned: its exception type differs between CPython 3.14 patch r
 
 import copy
 import dataclasses
+import pickle
+from decimal import Decimal
 
 import pytest
 
@@ -17,7 +19,8 @@ import platina
 from platina.core.changes.types import Op, build_op
 from platina.core.expr.refs import ColumnRef
 from tests.support.entities import Order
-from tests.support.operations import untyped
+from tests.support.fields import Money
+from tests.support.operations import Wallet, untyped
 
 REF = ColumnRef(Order, "number")
 
@@ -115,3 +118,16 @@ def test_op_is_not_exported_from_platina():
     exported = vars(platina)
     # then
     assert "Op" not in exported
+
+
+@pytest.mark.parametrize(
+    "op",
+    [Order.number.to("A-2"), Wallet.balance.path(Money.amount).add(Decimal(1))],
+    ids=["column", "path"],
+)
+def test_op_pickle_round_trip_is_equal(op):
+    """What is serialised is the operation, not the class access (maintainer, 2026-12-01)."""
+    # when
+    restored = pickle.loads(pickle.dumps(op))
+    # then
+    assert restored == op

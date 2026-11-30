@@ -50,7 +50,7 @@ def value[C](cls: type[C], /) -> type[C]:
         )
     declare.reject_generated(cls, _GENERATED, "@value")
     declare.reject_post_init(cls, "@value")
-    names = declare.annotated_fields(cls)
+    names = declare.annotated_fields(cls, kind="value")
     declare.reject_inherited_fields(cls, "value")
     for name in names:
         declare.field(cls, name, kinds=("column",), kind="value", server_default=False)

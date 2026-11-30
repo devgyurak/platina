@@ -2,16 +2,16 @@
 
 ``Entity.set`` / ``delete`` / ``where`` have their final signatures now (#9), so the types they
 name exist. An ``Op`` is built by ``Column.to()`` / ``Column.add()`` (#9) and by nothing public;
-#13 gives ``Op`` / ``RelOp`` / ``Changes`` their meaning (``.set``, ``+``, the final diff) and #83
-``RowSet``'s. Variance is declared, not
-inferred (spike 0009), and pinned by type tests: ``Op`` covariant in its owner (ADR-0004 Decision
-3), ``RelOp`` and ``RowSet`` invariant.
+A ``RelOp`` / ``AddOp`` is built by ``OwnedRelation.add`` / ``remove`` / ``update`` (#9). #13
+gives ``Op`` / ``RelOp`` / ``Changes`` their meaning (``.set``, ``+``, the final diff) and #83
+``RowSet``'s. Variance is declared, not inferred (spike 0009), and pinned by type tests: ``Op``
+covariant in its owner (ADR-0004 Decision 3), ``RelOp`` / ``AddOp`` and ``RowSet`` invariant.
 """
 
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, Never, TypeVar
+from typing import Any, Generic, Literal, Never, TypeVar, overload
 
-from platina.core.expr.refs import ColumnRef
+from platina.core.expr.refs import ColumnRef, RelationRef
 
 _O_co = TypeVar("_O_co", covariant=True)
 _O = TypeVar("_O")
@@ -53,14 +53,66 @@ def build_op(ref: ColumnRef, kind: OpKind, value: object, /) -> Op[Any]:
     return op
 
 
+type RelOpKind = Literal["add", "remove", "update"]
+"""``"add"`` a new child, ``"remove"`` a loaded one, ``"update"`` one with column operations."""
+
+
+@dataclass(frozen=True, slots=True, init=False, eq=False)
 class RelOp(Generic[_O]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
-    """An operation on the owned children of a row of ``O`` (``Order.items.add(item)``).
+    """An operation on the owned children of a row of ``O`` (``Order.items.remove(item)``).
 
     Invariant: with a covariant owner both checkers accepted another entity's operation in
-    ``insert`` (spike 0007 F11). Not an ``Op``, so a set change rejects it by type.
+    ``insert`` (spike 0007 F11). Not an ``Op``, so a set change rejects it by type. Holds the
+    relation's ``RelationRef``, the child and, for ``update``, the child's column operations.
+
+    Equal and hashed by identity (maintainer, 2026-11-30): new rows are identified by identity, two
+    distinct children may be equal by value, and a new child with an ``identity`` key has no hash;
+    the final equality is decided with ``Op``'s in #13. Only ``OwnedRelation`` builds one, through
+    :func:`build_rel_op`; ``RelOp(...)`` is a type error and a ``TypeError``.
     """
 
-    __slots__ = ()
+    ref: RelationRef
+    kind: RelOpKind
+    item: object
+    ops: tuple[Op[object], ...]
+
+    def __init__(self, never: Never, /) -> None:
+        """Typed with ``Never`` so that ``RelOp(...)`` is a type error, like ``Op(...)``."""
+        raise TypeError(
+            "RelOp has no public constructor; OwnedRelation.add / remove / update build one"
+        )
+
+
+@dataclass(frozen=True, slots=True, init=False, eq=False)
+class AddOp(RelOp[_O]):
+    """``Order.items.add(item)``: the relation operation that adds a new child, and the only one
+    ``insert(root, *children)`` takes (ADR-0010, #13)."""
+
+
+@overload
+def build_rel_op(
+    ref: RelationRef, kind: Literal["add"], item: object, ops: tuple[Op[object], ...], /
+) -> AddOp[Any]: ...
+@overload
+def build_rel_op(
+    ref: RelationRef,
+    kind: Literal["remove", "update"],
+    item: object,
+    ops: tuple[Op[object], ...],
+    /,
+) -> RelOp[Any]: ...
+def build_rel_op(
+    ref: RelationRef, kind: RelOpKind, item: object, ops: tuple[Op[object], ...], /
+) -> RelOp[Any]:
+    """The core's constructor of a relation operation: an ``AddOp`` for ``"add"``."""
+    add_class: type[AddOp[Any]] = AddOp
+    rel_class: type[RelOp[Any]] = RelOp
+    op = object.__new__(add_class if kind == "add" else rel_class)
+    object.__setattr__(op, "ref", ref)
+    object.__setattr__(op, "kind", kind)
+    object.__setattr__(op, "item", item)
+    object.__setattr__(op, "ops", ops)
+    return op
 
 
 class RowSet(Generic[_E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)

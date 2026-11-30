@@ -63,8 +63,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    type tests pin both under pyright and mypy. It is fixed with old-style type variables with
    declared variance and an inline `# noqa: UP046` (#9): PEP 695 inference follows the members
    present, and with the first implementation's members it made the value parameter covariant in
-   both checkers (spike 0009). `Column` derives from the public operand marker `Expr[O]`, one class
-   declared covariant in its owner, which `Pred` derives from too; the pins hold with it (spike
+   both checkers (spike 0009). `Column` derives from the operand marker `Expr[O]` (not exported, design
+   8.2), one class declared covariant in its owner, which `Pred` derives from too; the pins hold with it (spike
    0011). `Col[T]` is invariant, inferred from `__get__` and `__set__`; `Id[E]`
    is declared invariant. `Op[O]` is **covariant**, like `Pred[O]` (maintainer, 2026-11-30): the
    spikes pinned every verdict with the stubs' empty `Op`, which both checkers infer covariant,
@@ -75,7 +75,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    `Load.after(fn).load(*paths: LoadPath[E])`, so no invariant `Path[O]` is needed (spike 0007
    round 6). Declared and pinned there: `LoadPath[O]` **covariant**, and only relations derive
    from it (a column is not a load path, F30, F31); `LoadAfter[E]` **invariant**; `Relation` /
-   `RelColumn` covariant in the owner and invariant in the second parameter.
+   `RelColumn` covariant in the owner and invariant in the second parameter. #9 declares and pins
+   the relation types: `OwnedRelation` invariant in both parameters, and the descriptors `Rel[T]` /
+   `Owned[T]` invariant (pyright infers `Owned`'s `T` contravariant otherwise).
 4. **Where the owner is checked.** Owner types are checked only where the receiver fixes the owner:
    `order.set(...)`, `Entity.where(...)`, `SetChange.set(...)`, `SetChange.emit_each(...)`,
    relation operations (`Order.items.add/remove/update`), `RowSet.set(...)`, the Finders of
@@ -84,7 +86,12 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    from several arguments of one call it is not checked by types, with one exception:
    `insert(entity, *children: AddOp[E])` (ADR-0010) solves `E` from the entity and the
    children, and the invariant `AddOp` leaves the given entity as the only solution, so both
-   checkers reject another entity's `add` (spike 0007 F11). Elsewhere: queries
+   checkers reject another entity's `add` (spike 0007 F11). The relation specifiers are typed by
+   their key column (#9, maintainer 2026-11-30): `owns_many` / `one_to_many` solve the child
+   entity from the column the target lambda returns, so a target or `order_by` of another entity
+   is a type error in both checkers, and `many_to_one` solves its target from an `Id[T]` key (over
+   an `int` key, from the annotation). The owner of `via` is not typed: whether it is a key of the
+   declaring class is seal's check. Elsewhere: queries
    (`select`/`join`/`where`) are validated when their description is
    built (whether seal can also catch them is #52), and `Profile`, `Load`, `Index`, `Check` and
    `@invariant(fields=...)` are validated by seal. Reason: at those places pyright solves the owner
@@ -234,3 +241,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   0011): `Column` derives from the operand marker `Expr[O]`; `path()` gets a run-time check of its
   receiver and argument, replacing "no runtime rule for paths"; a write through a path is rejected
   in Phase 1a; `.add()` is typed by three self-typed overloads.
+- 2026-11-30 - amended in place with #9's relations, without changing the direction: Decision 3
+  records the declared variance of `OwnedRelation`, `Rel` and `Owned`; Decision 4 adds the
+  relation specifiers typed by their key column (maintainer, 2026-11-30); `Expr[O]` is called the
+  operand marker, not exported (design 8.2), instead of "public".

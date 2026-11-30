@@ -4,7 +4,8 @@ Each declares fields as ``Col[...]`` and rejects, when the class is created or d
 Phase 1a does not define (maintainer, 2026-11-30): string annotations, a quoted type inside
 ``Col``, an annotation that is not ``Col[...]``, a ``Col`` without an annotation, a plain or an
 unhashable default, members the declaration generates, and ``__post_init__`` (own or inherited;
-whether there is a validation hook is #91). Values and events store their fields in the instance
+whether there is a validation hook is #91). An entity also declares relations, ``Rel[...]`` and
+``Owned[list[...]]``, each with its relation specifier; a value or an event has none. Values and events store their fields in the instance
 ``__dict__``; entities keep a snapshot state (``core/snapshot``).
 """
 
@@ -24,7 +25,8 @@ from platina.core.model.fields import (
     immutable_field,
     is_field,
 )
-from platina.core.schema.types import is_entity_class
+from platina.core.model.relations import Owned, Rel, is_relation_field
+from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
 
 def reject_entity(cls: type[object], decorator: str, /) -> None:
@@ -78,8 +80,9 @@ def reject_inherited_fields(cls: type[object], kind: str, /) -> None:
         )
 
 
-def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> tuple[str, ...]:
-    """The names of ``cls``'s own fields in declaration order, after the annotation checks."""
+def annotated_fields(cls: type[object], /, *, kind: str) -> tuple[str, ...]:
+    """The names of ``cls``'s own fields in declaration order, after the annotation checks;
+    with ``relations`` (an entity) ``Rel[...]`` / ``Owned[...]`` are fields too."""
     annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
     written = [name for name, annotation in annotations.items() if isinstance(annotation, str)]
     if written:
@@ -93,22 +96,27 @@ def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> t
         )
     written_as = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)
     for name, annotation in annotations.items():
-        if isinstance(annotation, annotationlib.ForwardRef) and _names_col(written_as[name]):
+        if isinstance(annotation, annotationlib.ForwardRef) and _names_field(written_as[name]):
             raise _not_evaluated(cls, name, written_as[name], annotation)
-        if typing.get_origin(annotation) is not Col:
-            # #9's relations part lifts this for Rel[...] / Owned[...] annotations.
-            relation = written_as[name].startswith(("Rel[", "Owned["))
-            relations = (
-                " (relations, Rel / Owned, are not supported yet)"
-                if relations_hint and relation
-                else ""
-            )
+        origin = typing.get_origin(annotation)
+        if origin in (Rel, Owned) and kind != "entity":
+            article = "an" if kind[0] in "aeiou" else "a"
             raise UsageError(
-                f"{cls.__qualname__}.{name} is annotated {written_as[name]}, not Col[...]"
-                f"{relations}",
+                f"{cls.__qualname__}.{name} is annotated {written_as[name]}: {article} {kind} "
+                "has no relations",
                 entity=cls,
                 field=name,
-                hint=f"declare the field as `{name}: Col[...]`",
+                hint=f"declare relations on an entity; {article} {kind}'s fields are `Col[...]`",
+            )
+        if origin not in (Col, Rel, Owned):
+            raise UsageError(
+                f"{cls.__qualname__}.{name} is annotated {written_as[name]}, not Col[...]",
+                entity=cls,
+                field=name,
+                hint=f"declare the field as `{name}: Col[...]`"
+                + (
+                    ", or a relation as `Rel[...]` / `Owned[list[...]]`" if kind == "entity" else ""
+                ),
             )
         if _has_quoted_name(annotation):
             raise UsageError(
@@ -120,27 +128,33 @@ def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> t
                 "defined later in the module needs none",
             )
     stray = [
-        name for name, attr in cls.__dict__.items() if is_field(attr) and name not in annotations
+        name
+        for name, attr in cls.__dict__.items()
+        if (is_field(attr) or is_relation_field(attr)) and name not in annotations
     ]
     if stray:
         raise UsageError(
             f"{cls.__qualname__}.{stray[0]} is a field without an annotation",
             entity=cls,
             field=stray[0],
-            hint=f"annotate it: `{stray[0]}: Col[...] = column(...)`",
+            hint=f"annotate it: `{stray[0]}: Rel[...]` or `{stray[0]}: Owned[list[...]]` for a "
+            "relation"
+            if is_relation_field(cls.__dict__[stray[0]])
+            else f"annotate it: `{stray[0]}: Col[...] = column(...)`",
         )
     return tuple(annotations)
 
 
-def _names_col(written: str) -> bool:
-    """Whether the annotation as written is ``Col[...]`` (``platina.Col[...]`` included)."""
-    return written.split("[", 1)[0].rsplit(".", 1)[-1] == "Col"
+def _names_field(written: str) -> bool:
+    """Whether the annotation as written is ``Col[...]``, ``Rel[...]`` or ``Owned[...]``
+    (``platina.Col[...]`` included)."""
+    return written.split("[", 1)[0].rsplit(".", 1)[-1] in ("Col", "Rel", "Owned")
 
 
 def _not_evaluated(
     cls: type[object], name: str, written: str, annotation: annotationlib.ForwardRef
 ) -> UsageError:
-    """``Col[...]`` that ``annotationlib`` could not evaluate even in part.
+    """``Col[...]`` (or a relation) that ``annotationlib`` could not evaluate even in part.
 
     A name defined later inside a shape Python cannot build with a placeholder for it
     (``Col[Annotated[Later, 7] | None]``) turns the whole annotation into one forward reference
@@ -150,18 +164,20 @@ def _not_evaluated(
         annotation.evaluate()
     except NameError as error:
         missing = error.name
+    except AttributeError as error:  # `models.User` while `models` is only partly loaded
+        missing = error.name
     else:
         missing = None
     undefined = "" if missing is None else f": `{missing}` is not defined yet"
     later = "the name" if missing is None else f"`{missing}`"
+    wrapper = written.split("[", 1)[0].rsplit(".", 1)[-1]
     return UsageError(
         f"{cls.__qualname__}.{name}'s annotation {written} could not be evaluated when the class "
         f"was created{undefined}",
         entity=cls,
         field=name,
         hint=f"define {later} before the class, or write the annotation in a form Python "
-        "evaluates in part, such as `Col[Annotated[Later | None, 7]]` rather than "
-        "`Col[Annotated[Later, 7] | None]`",
+        f"evaluates in part, such as {_EVALUABLE.get(wrapper, _EVALUABLE['Col'])}",
     )
 
 
@@ -207,6 +223,21 @@ def field(
         setattr(cls, name, col)
         col.__set_name__(cls, name)
         return col
+    if is_relation_field(attr):
+        article = "an" if kind[0] in "aeiou" else "a"
+        hint = (
+            "annotate a relation `Rel[...]` (many_to_one, one_to_many) or `Owned[list[...]]` "
+            "(owns_many)"
+            if kind == "entity"
+            else f"{article} {kind} has no relations; declare them on an entity"
+        )
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated Col[...] but declared with "
+            f"{attr.spec().kind}(...), a relation specifier",
+            entity=cls,
+            field=name,
+            hint=hint,
+        )
     if not is_field(attr):
         raise UsageError(
             f"{cls.__qualname__}.{name} has a plain default",
@@ -388,3 +419,139 @@ def record_members(
     name_after(cls, "__init_subclass__", __init_subclass__)
     members["__init_subclass__"] = classmethod(__init_subclass__)
     return members
+
+
+def relation_names(cls: type[object], names: tuple[str, ...], /) -> tuple[str, ...]:
+    """The fields among ``names`` annotated ``Rel[...]`` / ``Owned[...]``, in declaration order."""
+    annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+    return tuple(name for name in names if typing.get_origin(annotations[name]) in (Rel, Owned))
+
+
+def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
+    """The relation field ``name`` of an entity, checked against its annotation (maintainer,
+    2026-11-30): a relation specifier that matches ``Rel`` / ``Owned``, and the shape of ``T`` -
+    exactly ``list[E]`` for a collection, one row for ``many_to_one``."""
+    annotation = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)[name]
+    written = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)[name]
+    owned = typing.get_origin(annotation) is Owned
+    expected = "owns_many(...)" if owned else "many_to_one(via=...) or one_to_many(...)"
+    attr = cls.__dict__.get(name, NO_DEFAULT)
+    if not is_relation_field(attr):
+        declared = (
+            "no relation specifier"
+            if attr is NO_DEFAULT
+            else f"{attr.spec().kind}(...), a column specifier"
+            if is_field(attr)
+            else "a plain default"
+        )
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written} but has {declared}",
+            entity=cls,
+            field=name,
+            hint=f"declare it with {expected}",
+        )
+    kind = attr.spec().kind
+    if owned != (kind == "owns_many"):
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written} but declared with {kind}(...)",
+            entity=cls,
+            field=name,
+            hint="an owned relation is `Owned[list[E]] = owns_many(...)`; a relation that is not "
+            "owned is `Rel[...]` with many_to_one(via=...) or one_to_many(...)",
+        )
+    (shape,) = typing.get_args(annotation)
+    if kind == "many_to_one" and any(typing.get_origin(member) is list for member in _rows(shape)):
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written}, but many_to_one(...) is one row",
+            entity=cls,
+            field=name,
+            hint="annotate it `Rel[E]`, or `Rel[E | None]` over a nullable key; the rows that "
+            "point here are `Rel[list[E]] = one_to_many(...)`",
+        )
+    targets = _one_row(shape) if kind == "many_to_one" else _list_of_one(shape)
+    if targets is None:
+        exact = (
+            "Rel[E] or Rel[E | None]"
+            if kind == "many_to_one"
+            else (f"{'Owned' if owned else 'Rel'}[list[E]]")
+        )
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written}, but {kind}(...) takes exactly "
+            f"{exact}",
+            entity=cls,
+            field=name,
+            hint=f"annotate it `{exact}`, where E names one entity class: no `Annotated`, union "
+            "or alias around it",
+        )
+    for target in targets:
+        if isinstance(target, type) and ENTITY_MARKER in target.__dict__:
+            raise UsageError(
+                f"{cls.__qualname__}.{name} is annotated {written}, but Entity is the base of "
+                "entities, not one",
+                entity=cls,
+                field=name,
+                hint="name the entity class the relation points to",
+            )
+        if isinstance(target, type) and not is_entity_class(target):
+            label = "None" if target is types.NoneType else target.__qualname__
+            raise UsageError(
+                f"{cls.__qualname__}.{name} is annotated {written}, but {label} is "
+                "not an entity class",
+                entity=cls,
+                field=name,
+                hint="a relation points to an entity: name its class",
+            )
+    return attr
+
+
+def _list_of_one(shape: object) -> tuple[object, ...] | None:
+    """``(E,)`` for exactly ``list[E]`` with ``E`` a name, else ``None``."""
+    args = typing.get_args(shape)
+    exact = type(shape) is types.GenericAlias and typing.get_origin(shape) is list  # not List[E]
+    if not exact or len(args) != 1 or not _is_name(args[0]):
+        return None
+    return args
+
+
+def _one_row(shape: object) -> tuple[object, ...] | None:
+    """``(E,)`` for exactly ``E`` or ``E | None`` with ``E`` a name, else ``None``. A name defined
+    after the class keeps the whole ``Later | None`` in one forward reference."""
+    if isinstance(shape, annotationlib.ForwardRef):
+        parts = [part.strip() for part in shape.__forward_arg__.split("|")]
+        names = [part for part in parts if part != "None"]
+        one = len(names) == 1 and _is_dotted_name(names[0])  # `None` may repeat, as when evaluated
+        return (shape,) if one else None
+    if typing.get_origin(shape) in (typing.Union, types.UnionType):
+        args = typing.get_args(shape)
+        names = [arg for arg in args if arg is not types.NoneType]
+        return (names[0],) if len(args) == 2 and len(names) == 1 and _is_name(names[0]) else None
+    return (shape,) if _is_name(shape) else None
+
+
+def _is_name(tp: object) -> bool:
+    """A class, or a reference to a name defined later (``Item``, ``models.Item``)."""
+    if isinstance(tp, annotationlib.ForwardRef):
+        return _is_dotted_name(tp.__forward_arg__)
+    return isinstance(tp, type)
+
+
+def _is_dotted_name(text: str) -> bool:
+    return all(part.isidentifier() for part in text.strip().split("."))
+
+
+_EVALUABLE = types.MappingProxyType(
+    {
+        "Col": "`Col[Annotated[Later | None, 7]]` rather than `Col[Annotated[Later, 7] | None]`",
+        "Rel": "`Rel[Later]` or `Rel[Later | None]`: the target entity, named plainly",
+        "Owned": "`Owned[list[Later]]`: the child entity, named plainly",
+    }
+)
+
+
+def _rows(tp: object) -> tuple[object, ...]:
+    """The members of a relation's type, ``Annotated`` stripped and unions flattened."""
+    if typing.get_origin(tp) is typing.Annotated:
+        return _rows(typing.get_args(tp)[0])
+    if typing.get_origin(tp) in (typing.Union, types.UnionType):
+        return tuple(row for arg in typing.get_args(tp) for row in _rows(arg))
+    return (tp,)

@@ -67,7 +67,7 @@ imports count: there is no `exclude_type_checking_imports`.
 | `changes` | `Op`, `RelOp`, `AddOp`, `Changes`, `RowSet`, `Bound` (`then` adds one to a `Changes`, 4.6), `insert` / `emit` / `then`, `+`, `chain`, the final diff |
 | `snapshot` | snapshot storage and states (new / loaded / ref / chain view), move marks, and the invocation context the engine installs (ADR-0002's ID source) |
 | `schema` | frozen entity metadata: field, relation and entity information; the `Check` / `Index` / server-default expressions seal evaluated; the type mapping as data; the sealed entity map |
-| `expr` | the expression AST (base `Node`), the public operand marker `Expr[O]` that `Column` and `Pred` derive from, `Pred`, `ColumnRef`, `UseIsNull` |
+| `expr` | the expression AST (base `Node`), the operand marker `Expr[O]` (not exported) that `Column` and `Pred` derive from, `Pred`, `ColumnRef`, `RelationRef`, `UseIsNull` |
 | `errors` | the exception hierarchy (imports nothing from `platina`) |
 
 Two things are not placed yet:
@@ -205,4 +205,6 @@ one, 2026-11-30):
   contract are created with the acceptance.
 - 2026-11-30 - accepted by the maintainer.
 - 2026-11-30 - amended in place (#9's column operations, spike 0011): the `expr` row names the AST base
-  `Node` and the public operand marker `Expr[O]` (one class, covariant in its owner).
+  `Node` and the operand marker `Expr[O]` (one class, covariant in its owner).
+- 2026-11-30 - amended in place (#9's relations): the `expr` row adds `RelationRef`, which relation
+  operations hold, and calls `Expr[O]` the operand marker, not exported (design 8.2).

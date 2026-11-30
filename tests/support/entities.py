@@ -454,27 +454,6 @@ def declare_entity_with_method(name: str) -> type[object]:
     return declare_entity_class("Defining", "name: Col[str]", *_RESERVED_METHODS[name])
 
 
-_RELATIONS = """
-
-class Rel[T]:
-    pass
-
-
-class Owned[T]:
-    pass
-
-
-class Order:
-    pass
-"""
-
-
-def declare_entity_with_relation(line: str) -> type[object]:
-    """``class Fielded(Entity, ...)`` with the body ``line``, where ``Rel`` and ``Owned`` are
-    stand-in generic classes (#9's relations part brings the real ones)."""
-    return declare_entity_class("Fielded", line, prelude=_RELATIONS)
-
-
 _QUIET = """
 
 class Quiet:

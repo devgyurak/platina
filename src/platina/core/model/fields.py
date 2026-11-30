@@ -18,7 +18,7 @@ import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Generic, Literal, Never, TypeIs, TypeVar, overload
+from typing import Any, Generic, Literal, Never, Self, TypeIs, TypeVar, overload
 
 from platina.core.changes.types import Op, build_op
 from platina.core.errors import UsageError
@@ -86,6 +86,26 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
 
     def __repr__(self) -> str:
         return f"<Column {_field_label(self.__platina_ref__)}>"
+
+    def __copy__(self) -> Self:
+        """The same object: a class access is immutable, so a copy is itself."""
+        return self
+
+    def __deepcopy__(self, memo: dict[int, object], /) -> Self:
+        return self
+
+    def __reduce__(self) -> Never:
+        """A class access is not pickled (maintainer, 2026-12-01): the operations it builds are
+        what is serialised, and they hold a ``ColumnRef``. ``copy`` / ``deepcopy`` do not get
+        here, so they still give the same object."""
+        ref = self.__platina_ref__
+        raise UsageError(
+            f"the column {_field_label(ref)} is a class access and is not pickled",
+            entity=ref.owner,
+            field=_field_path(ref),
+            hint=f"read it again from its class (`{ref.owner.__qualname__}.{ref.name}`); what "
+            "is serialised is the operation it builds (`Op`)",
+        )
 
     def to(self, value: _T, /) -> Op[_O_co]:
         """Assign ``value`` (``order.set(Order.status.to(PAID))``).
