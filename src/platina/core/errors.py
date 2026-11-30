@@ -291,7 +291,8 @@ class ForeignKeyViolation(DatabaseError):
     row (``23503``; ``23001`` from a ``RESTRICT`` foreign key). Not retried: it depends on rows
     the use case did not read (ADR-0010).
 
-    ``sqlstate`` is one of the two values, so no other can be passed (ADR-0012).
+    ``sqlstate`` is one of the two values: no other type-checks; it is not checked at runtime
+    (ADR-0012).
     """
 
     def __init__(

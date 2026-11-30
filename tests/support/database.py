@@ -82,6 +82,21 @@ def create_allocations(dsn: str) -> None:
     )
 
 
+def create_restricted_allocations(dsn: str) -> None:
+    """``items`` (``create_items``) and ``allocations (id PK, item_id FK -> items ON DELETE
+    RESTRICT)`` with the committed allocation ``(1, 1)`` of item 1.
+
+    Constraint name: ``allocations_item_id_fkey`` (23001 when item 1 is deleted).
+    """
+    create_items(dsn)
+    execute(
+        dsn,
+        "CREATE TABLE allocations (id int PRIMARY KEY, "
+        "item_id int NOT NULL REFERENCES items (id) ON DELETE RESTRICT)",
+        "INSERT INTO allocations (id, item_id) VALUES (1, 1)",
+    )
+
+
 def create_deferred_keys(dsn: str) -> None:
     """``keys (id)`` whose unique constraint ``keys_id_key`` is checked only at ``COMMIT``."""
     execute(

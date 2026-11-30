@@ -23,6 +23,7 @@ from tests.support.database import (
     create_days,
     create_deferred_keys,
     create_items,
+    create_restricted_allocations,
     fetch_plain,
 )
 from tests.support.drivers import (
@@ -285,6 +286,21 @@ def test_pipeline_foreign_key_violation_names_constraint_table_and_schema(driver
     # then
     assert fault_of(reply) == DatabaseFault(
         "23503", ANY, "allocations_item_id_fkey", "allocations", "public", ANY
+    )
+
+
+def test_pipeline_restrict_foreign_key_violation_is_23001_on_the_referencing_table(
+    driver, database_dsn
+):
+    # given: a committed allocation of item 1, whose foreign key is ON DELETE RESTRICT
+    create_restricted_allocations(database_dsn)
+    delete_item = SQL("DELETE FROM items WHERE id = %s", (1,))
+    # when
+    reply = run_in_session(driver, [BEGIN, delete_item, COMMIT])
+    # then
+    assert reply == Failed((BEGIN_RESULT,), ANY)
+    assert fault_of(reply) == DatabaseFault(
+        "23001", ANY, "allocations_item_id_fkey", "allocations", "public", ANY
     )
 
 
