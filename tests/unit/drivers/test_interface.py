@@ -1,4 +1,4 @@
-"""The driver contract's pure parts: ``settle`` and ``SessionUnavailable`` (ADR-0012)."""
+"""The driver contract's pure parts: ``settle`` and ``SessionUnavailable`` (ADR-0013)."""
 
 import copy
 

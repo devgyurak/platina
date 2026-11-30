@@ -1,4 +1,4 @@
-# ADR-0012: The psycopg driver returns per-statement replies from autocommit sessions
+# ADR-0013: The psycopg driver returns per-statement replies from autocommit sessions
 
 - Status: Accepted (maintainer, 2026-11-30)
 - Date: 2026-11-26
@@ -290,3 +290,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   mapping (ADR-0010 decision 7 hands it to #18); design 10.5's runner sketch follows ADR-0008's
   deadline and `StatementFailed`.
 - 2026-11-30 - accepted by the maintainer, every decision as written.
+- 2026-11-30 - renumbered 0013 before merging `develop`, where #87 took 0012 for the layering
+  inside the core; content unchanged.

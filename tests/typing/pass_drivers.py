@@ -1,7 +1,7 @@
 """The psycopg drivers and a frozen dataclass satisfy the driver protocols, ``Reply`` is a closed
 union and ``StatementResult.rows`` narrows, under pyright and mypy.
 
-These pin the internal driver contract of ADR-0012 (what the runners program against), not
+These pin the internal driver contract of ADR-0013 (what the runners program against), not
 public API.
 """
 

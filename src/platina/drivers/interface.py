@@ -1,4 +1,4 @@
-"""The driver contract the runners program against (design section 10.2, ADR-0012).
+"""The driver contract the runners program against (design section 10.2, ADR-0013).
 
 Capability-split Protocols, the statement shape a driver accepts and the replies it returns.
 Nothing here imports psycopg (guard A102 allows it only in ``platina.drivers.psycopg``), so the

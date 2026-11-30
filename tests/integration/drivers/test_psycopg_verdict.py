@@ -1,4 +1,4 @@
-"""One rule for what a pipeline reports (``_common.verdict``, ADR-0012): never misreport a
+"""One rule for what a pipeline reports (``_common.verdict``, ADR-0013): never misreport a
 committed run, whatever fails and wherever - a caller's loader, a caller's dumper, a statement
 psycopg cannot run in a pipeline.
 

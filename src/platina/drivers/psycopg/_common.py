@@ -1,4 +1,4 @@
-"""Helpers shared by the sync and async psycopg variants (ADR-0012)."""
+"""Helpers shared by the sync and async psycopg variants (ADR-0013)."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def copy_query_of(statement: Statement) -> LiteralString:
     """The text of a COPY statement, with ``%%`` turned into ``%`` when there are no parameters.
 
     psycopg converts placeholders and ``%%`` in ``execute`` always (the parameters are always
-    passed, ADR-0012), but in ``copy`` only when there are parameters. A COPY has none, so the
+    passed, ADR-0013), but in ``copy`` only when there are parameters. A COPY has none, so the
     driver applies the same conversion to keep one escaping rule for every compiled statement.
     """
     query = query_of(statement)
@@ -161,7 +161,7 @@ def verdict(
     in_block: Exception | None,
     at_exit: Exception | None,
 ) -> Reply | Abandon | Propagate:
-    """What one pipeline round trip reports (ADR-0012 decision 3) - one rule for every path.
+    """What one pipeline round trip reports (ADR-0013 decision 3) - one rule for every path.
 
     A pure function of what the pipeline observed, so every branch is pinned by a table test.
     ``unclean`` is ``unclean(conn)`` after the block. ``sent`` cursors were created (the last one may have raised before sending); ``received`` is

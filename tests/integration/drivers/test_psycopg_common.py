@@ -1,4 +1,4 @@
-"""``first_error`` and ``verdict``: the pure rules behind every pipeline reply (ADR-0012).
+"""``first_error`` and ``verdict``: the pure rules behind every pipeline reply (ADR-0013).
 
 ``first_error`` picks which of a pipeline's two errors belongs to its first failed statement;
 ``verdict`` decides the reply. One table row per branch of ``verdict``, including the ones no

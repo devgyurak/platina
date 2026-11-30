@@ -59,7 +59,7 @@ check: DatabaseError = CheckViolation("check constraint", entity=Order)
 # On the constructed instance, not on `check`: pyright narrows `check` to CheckViolation and mypy
 # keeps the declared DatabaseError, so an assert on `check` would test a different class each.
 assert_type(CheckViolation("check constraint").sqlstate, str | None)
-# ForeignKeyViolation has two SQLSTATEs: it takes one of them (ADR-0012).
+# ForeignKeyViolation has two SQLSTATEs: it takes one of them (ADR-0013).
 foreign = ForeignKeyViolation("violates foreign key constraint", sqlstate="23503")
 assert_type(foreign, ForeignKeyViolation)
 assert_type(foreign.sqlstate, str | None)

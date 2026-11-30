@@ -1,4 +1,4 @@
-"""SQLSTATE -> public exception mapping (``platina.drivers.errors``, engine rule 10, ADR-0012)."""
+"""SQLSTATE -> public exception mapping (``platina.drivers.errors``, engine rule 10, ADR-0013)."""
 
 import pytest
 

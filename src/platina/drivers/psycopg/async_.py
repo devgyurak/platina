@@ -1,7 +1,7 @@
 """Async psycopg driver: a pool of autocommit connections, one pipeline per round trip, COPY.
 
 The source of the sync variant (``sync_.py``), which #19 will generate from this module. Keep
-the two in step until then. ADR-0012.
+the two in step until then. ADR-0013.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ class AsyncPsycopgDriver:
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[AsyncSession]:
-        """Lend a connection for one run; it goes back clean on every path (ADR-0012)."""
+        """Lend a connection for one run; it goes back clean on every path (ADR-0013)."""
         try:
             conn = await self._pool.getconn()
         except psycopg.Error as e:
@@ -137,7 +137,7 @@ class _AsyncPsycopgSession:
             at_exit=at_exit,
         ):
             case Propagate(error):
-                raise error  # a programming error (ADR-0012 decision 3)
+                raise error  # a programming error (ADR-0013 decision 3)
             case Abandon(fault):
                 await conn.close()  # nothing more can be known or run on it
                 return Lost(received, fault)
@@ -166,7 +166,7 @@ async def _received(cursors: Sequence[AsyncCursor[TupleRow]]) -> tuple[Statement
     after it; a cursor whose result could not be set up (a caller's loader raising in its
     constructor) holds a ``pgresult`` without a command tag - its statement ran, and ``verdict``
     reports that as ``Lost``. After a lost connection results that the server sent may be
-    missing too (ADR-0012). Rows that cannot be loaded later are reported on their statement,
+    missing too (ADR-0013). Rows that cannot be loaded later are reported on their statement,
     which keeps its status.
     """
     results: list[StatementResult] = []

@@ -1,4 +1,4 @@
-"""``pipeline`` on real PostgreSQL: one round trip, replies instead of exceptions (ADR-0012).
+"""``pipeline`` on real PostgreSQL: one round trip, replies instead of exceptions (ADR-0013).
 
 Every test runs with the sync and the async driver (the ``drivers`` fixture). ``fetch_plain``
 reads on a separate connection, so it sees committed data only; ``rows_seen_while_held`` reads

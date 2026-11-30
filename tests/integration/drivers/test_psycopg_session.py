@@ -1,5 +1,5 @@
 """``session()`` on real PostgreSQL: release on every path, discard after a lost connection or a
-cancellation, per-driver adapters, and ``SessionUnavailable`` (ADR-0012).
+cancellation, per-driver adapters, and ``SessionUnavailable`` (ADR-0013).
 
 The default pool holds one connection, so the next session reuses the connection the previous
 one released - or a new one when it was discarded. psycopg_pool cleans up a connection returned

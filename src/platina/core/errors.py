@@ -292,7 +292,7 @@ class ForeignKeyViolation(DatabaseError):
     the use case did not read (ADR-0010).
 
     ``sqlstate`` is one of the two values: no other type-checks; it is not checked at runtime
-    (ADR-0012).
+    (ADR-0013).
     """
 
     def __init__(

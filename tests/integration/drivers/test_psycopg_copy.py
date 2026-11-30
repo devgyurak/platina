@@ -1,4 +1,4 @@
-"""``copy_in`` on real PostgreSQL: COPY between a pipelined BEGIN and COMMIT (ADR-0012)."""
+"""``copy_in`` on real PostgreSQL: COPY between a pipelined BEGIN and COMMIT (ADR-0013)."""
 
 from unittest.mock import ANY
 

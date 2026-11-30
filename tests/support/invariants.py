@@ -1,6 +1,6 @@
 """What a pipeline reply may claim about the commit, judged against facts read elsewhere.
 
-A reply must never misreport a committed run (ADR-0012): ``violated_invariant`` compares the
+A reply must never misreport a committed run (ADR-0013): ``violated_invariant`` compares the
 outcome of a pipeline (its reply, or the exception it raised) with whether its row is committed,
 read on a separate connection, and names the first invariant it breaks. It checks soundness, not
 precision: it fails a reply the database contradicts, but accepts one that claims less than it

@@ -201,7 +201,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   receiver-fixed places, the variance ADR-0011 declares; the gap no longer reaches `Load.after`),
   and a cross-reference in ADR-0010;
   `docs/architecture.md` lists the ADR.
-- `platina.drivers` (#18, ADR-0012 accepted): the driver contract without psycopg -
+- `platina.drivers` (#18, ADR-0013 accepted): the driver contract without psycopg -
   capability-split Protocols, the statement shape, per-statement replies `Completed` /
   `Failed(at)` / `Lost` and `database_error(fault, *, usecase)` mapping 23505 / 23514 / 23503 /
   23001 / other SQLSTATEs onto the 10.12 hierarchy - and `platina.drivers.psycopg` with
@@ -231,6 +231,6 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   README, the `design-invariants` rule, the `type-reviewer` agent and the `type-tests` skill
   follow these decisions.
 - `UniqueViolation` and `CheckViolation` no longer take `sqlstate`: they fix it to `"23505"` /
-  `"23514"` (#18, ADR-0006 amended by ADR-0012). Guards A102 and A104 allow psycopg and asyncio
+  `"23514"` (#18, ADR-0006 amended by ADR-0013). Guards A102 and A104 allow psycopg and asyncio
   only in `platina.drivers.psycopg`. The `spike` dependency group no longer carries psycopg (it
   comes with the defaults).

@@ -1,7 +1,7 @@
 """Mixing the sync and async driver contracts, a statement whose parameters can be missing, or
 rebinding a ``SessionUnavailable``'s fault is a type error under pyright and mypy.
 
-These pin the internal driver contract of ADR-0012 (what the runners program against), not
+These pin the internal driver contract of ADR-0013 (what the runners program against), not
 public API.
 """
 

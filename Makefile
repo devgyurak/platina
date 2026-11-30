@@ -61,7 +61,7 @@ test-unit: ## Unit tests (no DB)
 	uv run pytest tests/unit $(PYTEST_ARGS)
 
 # Free-threaded CPython in its own environment (.venv-ft), so .venv keeps its interpreter.
-# `--no-group binary`: psycopg-binary has no free-threaded wheel (ADR-0012); the unit tests never
+# `--no-group binary`: psycopg-binary has no free-threaded wheel (ADR-0013); the unit tests never
 # import psycopg, so the pure-Python psycopg that the runtime dependency installs is enough.
 FT_THREADS ?= 8
 test-unit-ft: ## Unit tests on free-threaded 3.14t, FT_THREADS (8) threads per test; fails if the GIL is on

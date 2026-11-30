@@ -1,4 +1,4 @@
-"""SQLSTATE -> exception mapping (engine rule 10, ADR-0012).
+"""SQLSTATE -> exception mapping (engine rule 10, ADR-0013).
 
 The runner calls ``database_error`` with the use case it is running, so the public exception is
 built complete (its fields are read-only, ADR-0006). The driver's exception becomes its

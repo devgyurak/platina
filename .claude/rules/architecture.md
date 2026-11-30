@@ -35,7 +35,7 @@ core                                  sans-I/O: schema, expr, snapshot, changes,
   child of `platina` breaks it until it is placed (and documented here).
 - **Drivers**: only `platina.drivers.psycopg` imports `psycopg` / `psycopg_pool` (A102). Everything
   above talks to the Protocols of `platina.drivers.interface`, split by capability (design section
-  10.2, the Ecto lesson), and gets replies as data, never psycopg exceptions (ADR-0012). The
+  10.2, the Ecto lesson), and gets replies as data, never psycopg exceptions (ADR-0013). The
   contract and the SQLSTATE mapping import no psycopg, so unit tests run without libpq (the
   free-threaded job has none).
 - **Schema tooling**: only `platina.migrate` imports `sqlalchemy` / `alembic` (A103); the runtime
@@ -75,7 +75,7 @@ from `platina`. Lines that restate a subclass's own typed field are built by the
 passed in `details`. User domain exceptions propagate unwrapped. The one internal exception
 outside the hierarchy is `platina.drivers.interface.SessionUnavailable` (no connection could be
 had); it never reaches users - whoever opens the driver or a session maps its fault with
-`database_error` (ADR-0012).
+`database_error` (ADR-0013).
 
 ## Decisions
 The design document's decision record (section 8) and accepted ADRs in `docs/adr/` are binding.
