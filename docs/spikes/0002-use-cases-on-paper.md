@@ -456,6 +456,10 @@ These came up in several use cases; the per-use-case sections refer to them by n
   set still gives `0 problem(s)` and spike 0001's pinned files too. That probe has run once and is
   not reproduced, and the runtime side (a dict lookup on a class whose `__eq__` returns a predicate
   rests on identity hashing) has no implementation to run.
+  *Superseded (design 8.2, maintainer 2026-11-30 and 2026-12-01):* `Column` stays unhashable
+  (`__hash__: None = None`), 4.12 indexes `updated()` by a column instead of comparing it with a
+  dict keyed by columns, and the actual shape of `updated()` is #27's; the candidate fix above is
+  not taken.
 - **X3 - a newly created root goes into `Changes` only through the bulk path `insert_all`.**
   Section 4 shows creation (`Order(...)`), owned children (`Order.items.add(...)`), events
   (`emit`) and `insert_all` (4.8; 3.2: "COPY / multi-row INSERT, automatic FK ordering, chunk

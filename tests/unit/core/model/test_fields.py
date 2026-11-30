@@ -203,3 +203,10 @@ def test_column_copy_does_not_reach_the_pickle_rejection(copier):
     copied = copier(column)
     # then
     assert copied is column
+
+
+def test_column_pickle_hint_of_a_path_names_the_path():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        pickle.dumps(Wallet.balance.path(Money.amount))
+    assert "`Wallet.balance.path(Money.amount)`" in str(raised.value.hint)

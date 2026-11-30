@@ -66,7 +66,9 @@ with `pass_parent_fk.py` / `fail_parent_fk.py` and `pass_operands.py` / `fail_op
 Spike 0008 (`docs/spikes/0008-null-comparison-shapes.md`) adds the null tests decided on #9:
 variant V-D6 of `spikes/0008-null-comparison-shapes/make_variants.py` (`is_null()` /
 `is_not_null()` by a self type, `None` overloads on `==` / `!=` only) with `pass_null.py` /
-`fail_null.py`; its `impl_check.py` shows the suppressions the inline-typed `.py` form needs.
+`fail_null.py`; its `impl_check.py` sketched the inline-typed `.py` form, whose real form, with
+its suppressions, is `src/platina/core/model/fields.py` (`__hash__` is spelled `__hash__: None =
+None`, design 8.2).
 Rewrite them under `src/` and `tests/typing/` through the feature loop (#9); never move or import
 the spike files. Spike 0009 (`docs/spikes/0009-inline-library-parity.md`) showed that the stub
 verdicts carry over to an inline-typed `.py`, and that `Column`'s variance must be declared

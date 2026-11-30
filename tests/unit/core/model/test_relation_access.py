@@ -376,3 +376,17 @@ def test_entity_relation_class_access_pickle_hint_says_to_read_it_again():
     with pytest.raises(UsageError) as raised:
         pickle.dumps(Order.items)
     assert "`Order.items`" in str(raised.value.hint)
+
+
+@pytest.mark.parametrize(
+    "access",
+    [Order.items, Post.comments, Order.user],
+    ids=["owned-relation", "relation", "rel-column"],
+)
+def test_entity_relation_class_access_pickle_hint_promises_no_operation(access):
+    """A relation that is not owned builds no operation, and an owned one's holds an entity, which
+    is not pickled either: the hint only says where to read it again."""
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        pickle.dumps(access)
+    assert "operation" not in str(raised.value.hint)

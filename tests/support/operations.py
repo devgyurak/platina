@@ -17,7 +17,6 @@ from enum import Enum, IntEnum, StrEnum
 from typing import Annotated, Any, NewType, cast
 
 from platina import Col, Column, Entity, Id, embedded, event, fk, parent_fk, pk, value
-from platina.core.expr.pred import Pred
 from platina.core.expr.refs import ColumnRef
 from tests.support.entities import Counter, Order, User
 from tests.support.fields import FreshModule, Money, declare_entity_box
@@ -131,7 +130,7 @@ class Nest(Entity, table="nests"):
 _EXPR_OPERANDS: dict[str, Callable[[], object]] = {
     "column": lambda: Order.note,
     "path": lambda: Order.total.path(Money.amount),
-    "pred": Pred,
+    "pred": lambda: Order.note.is_null(),
 }
 
 
