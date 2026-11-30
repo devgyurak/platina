@@ -78,6 +78,18 @@ class _ClassAccess:
     def __deepcopy__(self, memo: dict[int, object], /) -> Self:
         return self
 
+    def __reduce__(self) -> Never:
+        """Not pickled, as ``Column`` (maintainer, 2026-12-01); ``copy`` / ``deepcopy`` do not get
+        here."""
+        ref = self.__platina_ref__
+        raise UsageError(
+            f"the relation {_label(ref)} is a class access and is not pickled",
+            entity=ref.owner,
+            field=ref.name,
+            hint=f"read it again from its class (`{_label(ref)}`); what is serialised is the "
+            "operation it builds",
+        )
+
     def __setattr__(self, name: str, value: object, /) -> Never:
         raise _immutable_access(self.__platina_ref__)
 

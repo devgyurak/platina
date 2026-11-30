@@ -11,6 +11,7 @@ class access, like ``Col``.
 
 import copy
 import inspect
+import pickle
 
 import pytest
 
@@ -355,3 +356,23 @@ def test_entity_relation_class_access_copy_is_the_same_object(copier, access):
     copied = copier(access)
     # then
     assert copied is access
+
+
+@pytest.mark.parametrize(
+    ("access", "name"),
+    [(Order.items, "items"), (Post.comments, "comments"), (Order.user, "user")],
+    ids=["owned-relation", "relation", "rel-column"],
+)
+def test_entity_relation_class_access_pickle_raises_usage_error_when_dumped(access, name):
+    """Pickling fails at ``dumps``, not later at ``loads`` (maintainer, 2026-12-01)."""
+    # when / then
+    with pytest.raises(UsageError, match="is a class access and is not pickled") as raised:
+        pickle.dumps(access)
+    assert raised.value.field == name
+
+
+def test_entity_relation_class_access_pickle_hint_says_to_read_it_again():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        pickle.dumps(Order.items)
+    assert "`Order.items`" in str(raised.value.hint)

@@ -382,7 +382,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     (`Owned[list[object]]`, since `E` is only a lower bound) is an accepted gap; seal checks the
     child class against the target's owner.
   - The class access is immutable: `copy` and `deepcopy` of `Relation`, `OwnedRelation` and
-    `RelColumn` give the same object. A shallow copy of a `RelOp` is a second op with the same
+    `RelColumn` give the same object, and pickling one is a `UsageError` at `dumps`. A shallow copy of a `RelOp` is a second op with the same
     child; `deepcopy` and `pickle` raise `UsageError` (the child entity). A value or an event
     "has no relations" (formerly "not supported yet").
   - Design 4.2, 4.4, 8.2, 10.8 and 11.8 (+ KO), ADR-0004, ADR-0011 and ADR-0012 (amended in
