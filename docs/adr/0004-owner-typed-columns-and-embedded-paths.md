@@ -115,11 +115,27 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   written `>= Decimal(0)`), or a column of the same value type up to nullability through a
   separate overload, which gives a predicate over both owners, `Pred[O | O2]` (#51). 4.7's
   `Load.when(match=Wallet.user_id == Order.user_id)` type-checks (outside `Annotated`; inside it
-  pyright only), and `Order.where(...)` rejects a predicate over two owners in both checkers. The
-  exceptions are the comparison gaps of design 8.2 "Field type surface" (open, #9; `==` with a
-  wrong value type is `bool` until a predicate is required), and the typing spec's `int` to
-  `float` promotion applies to a `float` column. The column-as-value fallback does not occur there:
-  mypy resolves a column on the right to a column overload (spike 0006, O4).
+  pyright only), and `Order.where(...)` rejects a predicate over two owners in both checkers.
+  `==` with a wrong value type is `bool` to both checkers until a predicate is required, and the
+  typing spec's `int` to `float` promotion applies to a `float` column. The comparison gaps of
+  design 8.2 "Field type surface" were decided on #9 (2026-11-26, spike 0008):
+  - Null tests are `col.is_null()` / `col.is_not_null()`, which exist only on a nullable column
+    (self type `Column[O, U | None]`, a type error elsewhere in both checkers).
+  - `col == None` / `!= None` are rejected: both checkers type them as a non-predicate
+    (`UseIsNull`, not exported from `platina`), so a place that needs a predicate rejects them,
+    and the operator raises `UsageError` at run time.
+  - Ordering against `None`, ordering on an enum column (`IntEnum` and `StrEnum` included) and
+    every comparison on an embedded value column are `UsageError`s raised by the operator;
+    embedded values are compared through `path(...)`.
+  - An embedded value is not nullable in Phase 1a: `Col[Money | None] = embedded(...)` is a
+    `SealError` (2026-11-30), so a path through a nullable value never arises.
+  - A comparison between numeric types of different columns stays a type error until an
+    explicit cast is designed.
+  - Bounded self types (`E: Enum`, `V: DataclassInstance`) and `None` overloads on the ordering
+    operators made the checkers disagree, so they were not taken. Overloads keyed on the operand
+    (`other: Enum`, `other: DataclassInstance`) agree in both checkers for a value operand, but
+    they are not taken (maintainer, 2026-11-30): ten suppressions, `int` / `str` columns against
+    `IntEnum` / `StrEnum` members rejected too, and column-against-column still left to run time.
 
 - **Known gap (mypy):** a declared type written directly on a relation's class access widens its
   owner - `rel: OwnedRelation[Transfer | Order, Item] = Order.items`, then `insert(t,
@@ -182,3 +198,12 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   0007 S5 and round 6). Decision 3's #59 sentence now records what ADR-0011 adopted (no
   invariant `Path`; `LoadPath` covariant, `LoadAfter` invariant, `Relation` / `RelColumn`
   covariant in the owner), and the known mypy gap no longer reaches `Load.after` (W5).
+- 2026-11-26 - amended in place after the maintainer's decisions on #9 and spike 0008, without
+  changing the direction: the Consequence on comparison operands states the decided null tests
+  (`is_null()` / `is_not_null()` by a self type), the rejection of `== None` (by type where a
+  predicate is required, and at run time), and the runtime rejections of ordering against `None`,
+  enum ordering and embedded comparisons; the numeric cast stays deferred.
+- 2026-11-30 - amended in place after the maintainer's answers on #9: the non-predicate type of
+  `== None` is named `UseIsNull` (not exported from `platina`), and the operand-keyed overloads
+  of spike 0008 V-F are not taken, so enum ordering and embedded comparisons are rejected at run
+  time only; a nullable embedded value is a `SealError` in Phase 1a.

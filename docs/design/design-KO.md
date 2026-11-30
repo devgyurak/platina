@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=33d9fd3f95b6 translation-sha256=0a5958d52e36 -->
+<!-- i18n: source=docs/design/design.md source-sha256=e19df4f6ae0f translation-sha256=01262dbc5cae -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -287,7 +287,7 @@ class OrderPaid:
 - **모든 필드는 `Col[T]`로 선언한다.** 평범한 어노테이션(`status: OrderStatus = column(...)`)으로는 타입 체커가 클래스 접근(`Order.status`)도 `OrderStatus`로 본다. 클래스에서는 `Column[Order, OrderStatus]`(컬럼이 자신을 선언한 클래스를 안다), 인스턴스에서는 `OrderStatus`로 보이려면 어노테이션 자체가 디스크립터 타입이어야 한다. SQLAlchemy 2.0이 `Mapped[T]`를 쓰는 이유와 같다. 이벤트 필드와 값 객체 필드도 마찬가지다(프로젝션 키의 `OrderPaid.user_id`, 임베디드 경로의 `Money.amount`, ADR-0004).
 - **스냅샷은 불변이다.** `order.status = PAID`는 에러이고, 쓰기는 오직 `.set(...)`, `insert(...)`, `.delete()`로 한다(§4.4). 컬렉션 필드는 인스턴스에서 읽기 전용 `Sequence[Item]`이다.
 - **생성은 키워드 생성자다**: `Order(number="A-1", total=..., user_id=...)`. 이벤트, 값과 같다. 필수 필드 누락은 두 체커 모두에서 타입 에러이고, 생성되는 키, `version_column()`, 서버 기본값, 관계, owned 자식의 부모 키는 파라미터가 아니다(§8.2 "생성 문법", ADR-0003).
-- **owned 자식의 키는 부모가 채운다.** 자식은 이 키를 `parent_fk(lambda: Order)`(작업용 이름. 최종 이름은 #9에서 정한다)로 선언하므로, `Item(sku=..., price=..., position=...)`은 `order_id`를 받지 않고 `Order.items.add(item)`이 그 키를 채운다. 키를 넘기면 두 체커 모두에서 타입 에러이므로, 새 자식을 다른 부모의 키로 만들 수 없다. owned가 아닌 관계의 자식은 키를 `fk`로 선언하고 다른 컬럼처럼 생성자에 넘긴다(#49, [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)). 새 루트의 owned 자식은 `insert(t, Transfer.legs.add(...))`에서 추가하고, owned가 아닌 관계에는 `add`가 없다(§4.4, [ADR-0010](../adr/0010-writes-beyond-set.md)). seal은 `owns_many`, `parent_fk`, `aggregate_root=True`를 서로 대조해 검사한다([ADR-0010](../adr/0010-writes-beyond-set.md). 최종 이름은 #9에서 정한다). 두 선언은 모두 남는다. 자식의 생성자에는 자신의 필드 지정자가 필요하고, 루트의 연산에는 `Owned[...]` 어노테이션이 필요하기 때문이다. 미결: 아직 추가되지 않은 자식의 키 읽기(#76), 여전히 타입 검사를 통과하는, 기존 자식을 다른 부모로 옮기는 일(자식 갱신이나 집합 변경 안의 `Item.order_id.to(...)`. 스파이크 0006 O9)(#9). 로드한 자식의 `add`는 `UsageError`다([ADR-0010](../adr/0010-writes-beyond-set.md)).
+- **owned 자식의 키는 부모가 채운다.** 자식은 이 키를 `parent_fk(lambda: Order)`로 선언하므로, `Item(sku=..., price=..., position=...)`은 `order_id`를 받지 않고 `Order.items.add(item)`이 그 키를 채운다. 키를 넘기면 두 체커 모두에서 타입 에러이므로, 새 자식을 다른 부모의 키로 만들 수 없다. owned가 아닌 관계의 자식은 키를 `fk`로 선언하고 다른 컬럼처럼 생성자에 넘긴다(#49, [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)). 새 루트의 owned 자식은 `insert(t, Transfer.legs.add(...))`에서 추가하고, owned가 아닌 관계에는 `add`가 없다(§4.4, [ADR-0010](../adr/0010-writes-beyond-set.md)). seal은 `owns_many`, `parent_fk`, `aggregate_root=True`를 서로 대조해 검사한다([ADR-0010](../adr/0010-writes-beyond-set.md)). 두 선언은 모두 남는다. 자식의 생성자에는 자신의 필드 지정자가 필요하고, 루트의 연산에는 `Owned[...]` 어노테이션이 필요하기 때문이다. `parent_fk`, `owns_many`, `Owned`가 최종 이름이다(#9). **자식은 다른 부모로 옮겨지지 않는다**(#9): `parent_fk` 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`이고, 이것이 키를 다른 부모로 가리키게 할 모든 경로 - 자식 갱신(`Order.items.update(item, Item.order_id.to(...))`), 집합 변경, `item.set(...)` - 를 덮는다(스파이크 0006 O9). 로드한 자식의 `add`도 `UsageError`다([ADR-0010](../adr/0010-writes-beyond-set.md)). 다른 부모에 속해야 할 자식은 제거하고 새 자식을 추가한다. 미결: 아직 추가되지 않은 자식의 키 읽기(#76).
 - **동등성**(#54): 두 스냅샷은 엔티티 타입이 같고 모든 컬럼 값(임베디드 값 포함)이 같으면 같다. 관계와 무엇이 로드됐는지는 비교하지 않는다. 아직 값이 없는 컬럼(서버 기본값이나 새 엔티티의 `identity` 키)은 양쪽 모두 값이 없을 때만 같다. 해시는 엔티티 타입과 기본 키다. ref에 대한 `==`와 `hash()`는 `UnloadedReference`를 낸다(ADR-0003 Decision 4). 아직 추가되지 않은 owned 자식의 부모 키(`add` 전의 `parent_fk`)에도 값이 없다. 동등성과 해시가 이를 어떻게 다룰지는 #76에서 정한다.
 - **`owns_many(...)`**(어노테이션 `Owned[list[Item]]`)는 집계에 속한 자식을 선언한다. 자식이 바뀌면 루트의 `version`도 함께 오른다(JPA `OPTIMISTIC_FORCE_INCREMENT`). 그래서 편집 화면이 주문과 항목을 같이 다룰 때 항목만 바뀐 경우도 요청 사이 낙관적 락(§4.6)에 걸린다. owned 관계의 행은 루트를 통해서만 쓰고, 루트를 삭제하면 함께 삭제된다(§4.4). 일반 FK 자식(예: 게시글의 댓글)은 `one_to_many(...)`로 `Rel[list[...]]`를 선언한다. 이들은 루트를 건드리지 않고, 관계에 쓰기 연산이 없으며, 직접 쓴다(`insert(Comment(post_id=...))`). `owned=` 플래그는 없다. 동작이 다르므로 이름이 다르다([ADR-0010](../adr/0010-writes-beyond-set.md)). [ADR-0010](../adr/0010-writes-beyond-set.md)에서 정했다: 소유는 한 단계 깊이다. `aggregate_root=True` 클래스만 `owns_many`를 선언하므로, owned 자식은 스스로 아무것도 소유하지 않는다.
 - **클라이언트 생성 ID가 기본값이다.** Python 3.14의 `uuid.uuid7()` 덕분에 순수 함수 안에서 새 엔티티의 ID를 안다. `generated="identity"`도 지원하지만, 그 경우 ID는 커밋 결과(`result.created(Order)`)로만 얻는다. 코어는 `uuid7()`을 직접 부르지 않는다. `Order(...)`는 엔진이 호출마다 설치한 소스에서 ID를 받고, 테스트의 직접 호출과 `Order.stub()`은 결정적인 대체 시퀀스를 쓰며, 유스케이스나 step 밖에서 부른 `Order(...)`는 `UsageError`다(ADR-0002). SERIALIZABLE에서 계속 커지는 키(uuid7, identity)는 테이블의 최근 행을 읽고(새 부모를 가리키는 자식의 외래 키 검사 포함) 같은 테이블에 INSERT하는 커맨드끼리 충돌하게 만든다. [ADR-0007](../adr/0007-ever-increasing-entity-keys.md)(Proposed)은 무작위 기본값을 제안한다.
@@ -382,7 +382,7 @@ user.set(User.addresses.add(Address(line1=..., city=...)), User.addresses.update
 ```
 
 - **연산마다 동사 하나.** `.set`은 로드한 스냅샷을 수정한다(컬럼 연산, 그리고 그 스냅샷의 owned 관계에 대한 관계 연산). `insert`는 새 행을 쓰고, `.delete()`는 로드한 행을 삭제한다. 생성, 수정, 삭제는 서로 다른 연산이다(ADR-0003). `insert_all`은 대량 경로로, 또 다른 연산이다(§4.8).
-- **owned 행은 루트를 통해서만 쓴다.** `owns_many` 관계의 행은 루트의 `version`을 올리는 `Order.items.add / update / remove`로 쓴다. 그 밖의 행은 모두 직접 쓴다: `insert(Payment(...))`, `payment.set(...)`, `payment.delete()`. owned가 아닌 관계에는 쓰기 연산이 없다. `Order.payments.add(...)`는 두 체커 모두에서 타입 에러다(스파이크 0007). owned 자식을 직접 쓰는 것 - `item.set(...)`, `item.delete()`, `insert(Item(...))` - 은 그 호출에서 `UsageError`이고, 대신 쓸 루트 연산을 알려 준다.
+- **owned 행은 루트를 통해서만 쓴다.** `owns_many` 관계의 행은 루트의 `version`을 올리는 `Order.items.add / update / remove`로 쓴다. 그 밖의 행은 모두 직접 쓴다: `insert(Payment(...))`, `payment.set(...)`, `payment.delete()`. owned가 아닌 관계에는 쓰기 연산이 없다. `Order.payments.add(...)`는 두 체커 모두에서 타입 에러다(스파이크 0007). owned 자식을 직접 쓰는 것 - `item.set(...)`, `item.delete()`, `insert(Item(...))` - 은 그 호출에서 `UsageError`이고, 대신 쓸 루트 연산을 알려 준다. 자식의 부모 키는 쓰지 않는다: `parent_fk` 컬럼에 대한 `.to()`는 연산을 만들 때 `UsageError`다(§4.2, #9).
 - **새 엔티티, 로드한 엔티티, ref**는 한 타입을 공유하므로, 이들의 오용은 호출 시점에 검사하는 런타임 규칙이다: 새 엔티티에 대한 `.set`은 `UsageError`다(값은 생성자에, owned 자식은 `insert`에 넣는다). ref에 대한 `.set`과 `.delete()`는 `UnloadedReference`를 낸다. 단계에서 만들고 끝내 삽입하지 않은 엔티티는 그 단계가 반환할 때 `UsageError`다. 새 엔티티의 `.delete()`, 로드한 스냅샷이나 stub의 `insert`, 로드한 스냅샷의 `add`, 새 엔티티나 다른 루트의 자식에 대한 `update` / `remove`, 커밋 전 새 엔티티의 `identity` 키 읽기는 `UsageError`다. ref의 `insert`, `add`, `update`, `remove`는 `UnloadedReference`를 낸다. 빈 `.set()`이나 연산 없는 `update(item)`은 아무것도 바꾸지 않고 `version`도 올리지 않는다. `identity` 키를 가진 루트의 owned 자식은 Phase 1a에서 거부한다. 새 루트의 자식에는 `RETURNING`으로 받는 루트의 키가 필요하기 때문이다(`owns_many`를 선언한 `identity` 키 클래스는 `SealError`). 전체 표는 ADR-0010에 있다.
 - **삭제.** `order.delete()`는 유스케이스가 그 행들을 로드했는지와 무관하게 루트와 그 owned 관계의 모든 행을 삭제한다. owned가 아닌 행은 건드리지 않으므로, 삭제된 행을 여전히 참조하는 행이 있으면 커밋이 `ForeignKeyViolation`으로 실패한다(§10.12). 같은 유스케이스에서 그 행을 먼저 삭제하거나 다른 행을 가리키게 한다. DELETE는 엔진이 낸다(`ON DELETE CASCADE` 없음). 삭제되는 루트의 테이블마다 문장 하나가 모든 owned 관계와 루트를 삭제한다: `WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), ... DELETE FROM orders WHERE id = ANY($1)`. 그래서 루트가 자기 owned 테이블을 가리키는 FK(`User.default_address_id`)와 owned 테이블 사이의 FK에는 순서가 필요 없고(NO ACTION FK는 문장 전체가 끝난 뒤 검사한다. PostgreSQL 18), 이 문장은 집계 안을 가리키는 참조를 없애는 모든 변경 뒤에 실행된다(§10.7). `expected_version`은 모든 쓰기와 마찬가지로 로드에서 검사하고, DELETE는 UPDATE처럼 기본 키로 한다. 삭제되는 루트에 대한 동시 `add`는 SERIALIZABLE에서도 REPEATABLE READ에서도 재시도되는 `40001`이다(`add`가 루트의 `version`을 올린다). 이 경합을 `ForeignKeyViolation`으로 바꿀 수 있는 것은 그 증가를 건너뛰거나 READ COMMITTED로 실행하는 Platina 밖의 쓰기 쪽뿐이다. owned가 아닌 행의 동시 삽입(`insert(Payment(order_id=...))`. `version`을 올리지 않는다)은, 그것이 먼저 커밋하면 어느 수준에서든 삭제 쪽에 `ForeignKeyViolation`을 주고, 삭제가 먼저 커밋하면 그 자신이 `40001`을 받는다. `ForeignKeyViolation`은 재시도하지 않는다. 재시도해도 커밋된 그 행을 다시 만나기 때문이다. 한 단계 안에서 한 스냅샷의 삭제와 `.set`은 `ConflictingWrites`다. `chain`에서 앞 단계의 `.set`과 뒤 단계의 `.delete()`는 삭제를 남긴다. 집합 단위의 `Order.where(...).delete()`는 집계 규칙을 결코 조용히 건너뛰지 않는다. 그 규칙을 어떻게 지키는지는 #33에서 정한다. 삭제된 집계의 이벤트는 #23에서 정한다.
 - **연산 모으기.** 관계 연산(`RelOp[Order]`)은 컬럼 연산(`Op[Order]`)이 아니므로, 집합 변경은 이를 타입으로 거부한다. 한 `.set`을 위해 둘을 모으는 리스트는 `list[Op[Order] | RelOp[Order]]`이고, 공개 별칭 `Write[O]`(작업용 이름. 최종 이름은 #13에서 정한다)로 `list[Write[Order]]`라고 쓴다.
@@ -1023,13 +1023,20 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 - 근거: 평범한 어노테이션이면 타입 체커가 클래스 접근(`Order.status`)도 `T`로 본다. 클래스에선 컬럼, 인스턴스에선 `T`로 보이려면 어노테이션 자체가 오버로드된 `__get__`을 가진 디스크립터 타입이어야 한다. SQLAlchemy 2.0의 `Mapped[T]`가 같은 이유로 존재한다. `.to()`, Finder, 프로젝션 키가 모두 이 위에 서 있다. 소유자는 `__get__`의 `owner` 인자에서 오므로, 연산(`Op[Owner]`), 술어, 관계가 자신이 속한 엔티티를 지닌다. 스파이크 0001이 이 모두를 pyright와 mypy에서 확인했다.
 - **소유자를 검사하는 곳**: 타입으로는 수신자가 소유자를 고정하는 곳만 검사한다 - `order.set(...)`, `Entity.where(...)`, `RowSet.set(...)`, `SetChange.set(...)`, `SetChange.emit_each(...)`, 관계 연산, `Repository[E]`의 Finder, `path`, 로드 경로 `relation.load(...)`(#59)와 `Load.after(...).load(...)`([ADR-0011](../adr/0011-row-set-loads.md)) - 그리고 `insert(entity, *children)`에서도 검사한다. 여기서는 소유자를 여러 인자에서 풀지만 `RelOp`의 불변성 때문에 엔티티가 유일한 해로 남는다(mypy에서는 관계의 클래스 접근에 적어 둔 선언 타입이 여전히 이를 넓힐 수 있다, ADR-0004). 한 호출의 여러 인자에서 소유자를 추론해야 하는 곳은 타입으로 검사하지 않는다: 쿼리(`select`/`join`/`where`)는 서술을 만들 때 검증하고(seal에서도 잡을 수 있는지는 #52), `Profile`, `Load`, `Index`, `Check`, `@invariant(fields=...)`는 seal이 검증한다. 이유(스파이크 0001, P-A): 한 호출에 두 엔티티의 컬럼을 주면 pyright는 소유자를 합집합 `Order | Item`으로, mypy는 공통 기반 `Entity`로 추론해, 같은 오용이 한 체커에서만 에러가 된다.
 - **비교 피연산자**(#51, [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)): 컬럼과 비교하는 값은 정확히 `T`이고 숫자 확장(widening)은 없다 - `Order.total.path(Money.amount) >= 0`은 타입 에러이고 §4.2는 `>= Decimal(0)`으로 쓴다(`float` 컬럼에는 타이핑 명세의 `int`에서 `float`로의 승격이 그대로 적용된다). 두 컬럼은 값 타입이 같을 때 `Column` 비교 연산자의 오버로드를 통해 직접 비교되며, null 허용 여부만 다른 경우(`T` 대 `T | None`)는 허용한다. 결과는 두 소유자에 대한 술어다: `Column[O, T] == Column[O2, T]`는 `Pred[O | O2]`이므로, 수신자가 소유자를 고정하는 곳(`Order.where(...)`)은 다른 엔티티의 컬럼을 언급하는 술어를 여전히 거부한다. 두 엔티티가 범위에 있는 곳에서는 쿼리 서술이나 seal이 소유자를 검사한다(ADR-0004 Decision 4). 그곳에서 두 소유자에 대한 술어를 받는 파라미터 타입은 미결이다(쿼리는 #52. 스파이크의 스텁에서 `Load.when`의 `match`는 `Pred[object]`를 받는다). 이 거부는 `Pred`가 소유자에 대해 공변이라는 데 기댄다: `Column`처럼, 그 변성은 `Pred`를 작성할 때 선언하고 타입 테스트로 고정한다(스파이크 0006 O1). 값 형태와 컬럼 형태는 별개의 오버로드다. 체커들의 판단이 갈리는 형태인 `T | Column[O, T]`를 받는 파라미터는 없다(스파이크 0001).
-- 비교의 빈틈(미결. #9에서 정한다. 스파이크 0006):
-  - 타입이 틀린 값과의 `==`, `!=`는 두 체커 모두에게 `bool`이다. 체커는 값의 반사된(reflected) `__eq__`(typeshed: `(object) -> bool`)로 떨어진다. 이 실수는 술어가 필요한 곳(`Order.where`, `Check`, `Load.when`, `select(...).where`)에서만 보고된다. 이것은 체커의 관점이다: 런타임에는 `Column.__eq__`가 먼저 호출되며, `T`가 아닌 값을 받았을 때 그것이 하는 일은 조용한 `bool`로 끝나서는 안 된다.
-  - null을 허용하지 않는 컬럼의 `== None`도 같은 경우다. null을 허용하는 컬럼에서 `== None`은 `Pred`이고 그 SQL 의미(`IS NULL`로 컴파일할지, 명시적 `is_null()`로 대체할지)는 미결이며, `None`과의 순서 비교(`Order.guest_id >= None`)는 SQL에서 결코 참이 될 수 없는데도 두 체커가 모두 받아들인다.
-  - enum 컬럼의 순서 비교를 받아들인다(`Order.paid_with >= PaymentMethod.POINT`). Python의 평범한 `Enum`에는 순서가 없고 SQL의 순서는 `enum_as`에 따라 달라지는데도 그렇다(`IntEnum`과 `StrEnum`에는 순서가 있으며, `StrEnum`의 값 기준 순서는 PostgreSQL 네이티브 enum의 선언 순서와 다를 수 있다).
-  - 임베디드 값 컬럼의 비교를 받아들인다(`Order.total >= Money(...)`, `Order.total == Money(...)`). 값 클래스에는 순서가 있지만(`@value`가 필드에 순서를 매기므로 §4.5의 `wallet.balance < order.total`은 평범한 `bool`이다), 그 컬럼은 SQL 컬럼 여러 개에 걸친다: 이런 비교를 행 비교로 컴파일할지, `path(...)`를 통해서만 허용할지는 미결이다.
-  - set 안의 컬럼(`{Order.amount}`)은 pyright가 거부하고 mypy가 받아들인다(`Column`은 `__hash__` 없이 `__eq__`를 정의하므로 런타임에도 해시할 수 없다).
-  - 숫자 타입이 다른 컬럼끼리의 비교(`Decimal` 대 `int`)에는 아직 설계되지 않은 명시적 캐스트가 필요하며, 그때까지는 타입 에러다.
+- **#9에서 정한 비교**(메인테이너, 2026-11-26. 스파이크 0006이 찾은 빈틈에서 출발한 [스파이크 0008](../spikes/0008-null-comparison-shapes.md)). 타입이 비교를 거부할 수 없는 곳에서는 연산자가 런타임에 거부한다:
+  - **null 검사는 명시적이다.** `col == None`과 `col != None`은 거부하고, null 검사는 `Order.paid_at.is_null()`과 `.is_not_null()`이다. 값이 `None`일 때만 `IS NULL`로 바뀌는 `==`는 값에 따라 의미가 바뀐다. `is_null()`은 null을 허용하는 컬럼에만 있다: self 타입 `Column[O, U | None]` 때문에 null을 허용하지 않는 컬럼에서는 두 체커 모두에서 타입 에러다(pyright `reportAttributeAccessIssue`, mypy `misc`). 타입이 `None`인 피연산자와의 `==` / `!=`는 술어가 아닌 타입(`UseIsNull`. 체커 메시지에 나타나므로 고치는 방법을 따라 이름을 붙였고, `platina`에서 export하지 않는다)을 내므로, 술어가 필요한 모든 곳이 두 체커 모두에서 이를 거부한다. 비교 자체를 두 체커 모두에서 에러로 만드는 형태는 없다 - 맞는 오버로드가 없으면 둘 다 `bool`로 떨어지고, `@deprecated` 오버로드는 mypy에서 따로 켜야 하는 `deprecated` 코드가 필요하다. 런타임에는 연산자가 `is_null()`을 알려 주는 `UsageError`를 낸다. `None == col`(Python이 컬럼의 반사된 `__eq__`를 호출한다), 옵셔널 변수를 거쳐 들어온 `None`, `None`을 받은 `in_`도 마찬가지다. null 검사를 `IS NULL` / `IS NOT NULL`로 컴파일하는 일은 #10과 #16에서 한다.
+  - **`None`과의 순서 비교**(`Order.guest_id >= None`, SQL에서 결코 참이 될 수 없다)는 연산자에서 `UsageError`다. null을 허용하지 않는 컬럼에서는 이미 두 체커 모두에서 연산자 에러이고, null을 허용하는 컬럼에서는 둘 다 `Pred`로 타입을 붙인다. 이를 타입으로 거부하려면 null을 허용하는 컬럼에 두 번째 클래스 접근 타입이 필요하고, 시험해 본 다른 형태들은 옵셔널 타입의 피연산자에서 체커들의 판단을 갈라 놓았다(스파이크 0008).
+  - **enum 컬럼에는 순서 비교가 없다**(Phase 1a. `IntEnum`과 `StrEnum` 포함, `Order.paid_with >= PaymentMethod.POINT`는 `UsageError`): SQL의 순서는 `enum_as`에 따라 달라지고 - `StrEnum`은 값 순서로, PostgreSQL 네이티브 enum은 선언 순서로 정렬한다 - Python의 평범한 `Enum`에는 순서가 없다. `==`, `!=`, `in_`은 남는다. 나중에 허용해도 하위 호환이 깨지지 않는다.
+  - **임베디드 값 컬럼에는 비교가 없다**: `Order.total >= Money(...)`, `Order.total == Money(...)`, `Wallet.balance < Order.total`은 `UsageError`이고, 값의 일부는 그 경로로 비교한다(`Order.total.path(Money.amount) >= Decimal(0)`). 그 컬럼은 SQL 컬럼 여러 개에 걸치고, 행 비교는 값 클래스의 필드 순서로 정렬하게 된다. 로드한 두 값을 Python에서 비교하는 것(`wallet.balance < order.total`, §4.5)은 평범한 `bool`로 남는다.
+  - **enum 순서 비교와 임베디드 비교는 런타임에만 거부한다**(메인테이너, 2026-11-30). 컬럼 타입으로는 구별할 수단이 없다: enum이나 `@value`로 한정한 self 타입은 체커들의 판단을 갈라 놓았다. mypy가 그 자리에서는 한정을 강제하지 않기 때문이다(스파이크 0008 V-E). 피연산자를 기준으로 삼은 첫 번째 오버로드(순서 연산자에는 `other: Enum`, 여섯 연산자 모두에는 `other: DataclassInstance`)는 enum 멤버나 값 객체와의 비교를 두 체커 모두에서 술어가 아닌 타입으로 만들겠지만(스파이크 0008 V-F), 채택하지 않는다: 라이브러리 안에 `overload-overlap` 억제가 열 개 필요하고, `IntEnum` / `StrEnum` 멤버와 순서 비교한 `int` / `str` 컬럼까지 거부하며, 컬럼과 컬럼의 비교(`Wallet.balance < Order.total`, enum 컬럼 대 enum 컬럼)는 여전히 런타임에 맡긴다.
+  - **거부가 일어나는 시점.** 연산자는 술어를 만들 때 `UsageError`를 내므로, 트레이스백은 비교 자체를 가리킨다. `Check`, `Index`, `@invariant(fields=...)` 람다는 seal이 어노테이션을 해석한 뒤에 평가한다: seal은 `UsageError`를 잡아 엔티티, 선언, 람다의 파일과 줄을 알려 주는 `SealError`를 내고, `UsageError`를 `__cause__`로 둔다.
+  - **필드의 타입이 필요한 검사**(enum 컬럼을 다른 enum 컬럼과 순서 비교, 타입이 틀린 값)는 연산자에서 그 필드의 어노테이션만 필요할 때 `annotationlib`의 `FORWARDREF` 형식으로 해석한다(메인테이너, 2026-11-30). 값 타입 자체가 아직 정의되지 않았으면 연산자는 곧바로 `UsageError`를 내고, 타입을 먼저 정의하거나 비교를 seal이 평가하는 람다로 옮기라는 힌트를 준다. 검사를 seal이나 컴파일로 미루는 일은 없다. #9는 이를 실제 디스크립터에 대한 단위 테스트로 고정한다.
+  - **술어에는 진릿값이 없다.** `bool(pred)`는 `UsageError`를 내므로, `if Order.status == s:`, `pred1 and pred2`, 연쇄 비교(`Decimal(0) < Order.amount < Decimal(10)`. 두 체커 모두 `Pred`로 타입을 붙인다)는 다른 뜻이 되는 대신 곧바로 실패한다.
+  - 타입이 틀린 값과의 `==`, `!=`는 두 체커 모두에게 `bool`이다. 체커는 값의 반사된(reflected) `__eq__`(typeshed: `(object) -> bool`)로 떨어진다. 이 실수는 술어가 필요한 곳(`Order.where`, `Check`, `Load.when`, `select(...).where`)에서만 보고된다. 런타임에는 `Column.__eq__`가 먼저 호출되며, `T`가 아닌 값에는 `UsageError`를 내고 `NotImplemented`를 돌려주는 일은 없다.
+  - 남은 빈틈, 받아들임(메인테이너, 2026-11-30): set 안의 컬럼(`{Order.amount}`)은 pyright가 거부하고 mypy가 받아들인다(`Column`은 `__hash__` 없이 `__eq__`를 정의하므로 런타임에 해시할 수 없다). null을 허용하지 않는 컬럼과 비교한 옵셔널 타입의 값(`Order.number == s`, `s: str | None`)은 술어가 필요한 곳에서 pyright가 받아들이고 mypy가 거부하며(스파이크 0008 N10e/f), `None` 값은 런타임에 잡힌다. `Col[object]` 컬럼의 `is_null()`은 pyright만 거부하는데, `Col[object]` 필드는 거기까지 가지 않는다: 타입 매핑에 `object`의 컬럼 타입이 없으므로 seal이 그 선언을 거부한다(#9의 타입 매핑).
+  - **Phase 1a에는 null을 허용하는 임베디드 값이 없다**: `total: Col[Money | None] = embedded(...)`는 `SealError`다(메인테이너, 2026-11-30). 그래서 임베디드 값의 `is_null()`과 null을 허용하는 임베디드 값을 거치는 경로(null을 허용하지 않는 타입이 붙는다, 스파이크 0008)는 생기지 않는다.
+  - 미결: `bool` 컬럼에 대한 술어를 쓰는 방법. ruff의 기본 규칙 E712는 `Order.active == True`를 지적하고 `is`를 제안하는데, 그러면 평범한 `bool`이 된다. #9가 비교 연산자를 만들 때 시험해 본 뒤 정한다.
+  - **숫자 타입이 다른 컬럼끼리의 비교**(`Decimal` 대 `int`)에는 명시적 캐스트가 필요하다. 미룬다(#9, 결정 5): 캐스트를 설계하기 전까지는 타입 에러다.
 - 대가: 어노테이션이 길어지고, `Column`을 쓰는 곳마다 타입 파라미터가 둘이며, 값 객체가 `Col[...]` 필드를 선언하고, 값 객체 일부의 증감은 경로를 거친다(`Wallet.balance.path(Money.amount).add(n)`). `Order.total.amount`는 제네릭 컬럼으로 타입을 붙일 수 없다.
 
 **생성 문법과 생성자 타입**
@@ -1041,9 +1048,10 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   3. 런타임 검사만 (마지막 수단).
 - `.pyi` 스텁 생성은 기각했다. 스텁은 생성자만 덧씌우지 못하고 모듈의 타입을 통째로 대신해서, 필드를 추가하고 다시 생성하기 전까지 에디터가 예전 모습을 보여 준다.
 - 엔티티는 타입 수준에서 해시 가능하다(`frozen_default=True`. 이것이 없으면 `{order}`에 대해 pyright와 mypy의 판단이 갈린다). 런타임 규칙(스파이크 9.4의 데이터를 바탕으로 #54에서 결정, ADR-0003 Decision 4): 동등성은 엔티티 타입과 컬럼 값만 비교한다(임베디드 값 포함. 관계와 로드 상태는 비교하지 않으므로, 같은 값을 가진 stub과 로드된 스냅샷은 같고, 한 행을 두 경로로 로드한 두 스냅샷도 같다). 아직 값이 없는 컬럼(서버 기본값이나 새 엔티티의 `identity` 키)은 양쪽 모두 값이 없을 때만 같다. 해시는 엔티티 타입과 기본 키다(`add` 전의 owned 자식의 부모 키에는 아직 값이 없다: #76). ref는 `UnloadedReference`를 내고, `identity` 키를 가진 새 엔티티는 커밋 전에 해시가 없으며(`UsageError`), chain 뷰는 최신 상태를 비교하고, 이동된 별칭은 `MovedSnapshotAccess`를 낸다. `version`은 컬럼이고 owned 자식이 바뀌면 루트의 버전이 올라가므로, 한 행의 커밋 전과 후의 두 스냅샷은 다르다. 정체성 동등성(타입과 키, Django와 Rails)은 기각했다. 변경 뒤에도 `assert before == after`가 통과해 버린다. `==`는 자식을 비교하지 않는다. 집계 전체의 비교는 테스트 키트 헬퍼다(#27). 남는 대가: `identity` 키 새 엔티티는 커밋 전에 set 원소나 dict 키가 될 수 없고, 값이 같은 두 새 엔티티는 같다고 비교되므로, 엔진과 플래너는 새 행을 `==`가 아니라 객체 정체성으로 구별한다.
-- **owned 자식의 키는 부모가 채운다**(#49): 자식은 이 키를 자신의 필드 지정자 `parent_fk(lambda: Order)`(작업용 이름. #9에서 확정)로 선언하고, 이 키는 생성자 파라미터가 아니며, `Order.items.add(Item(...))`이 채운다. owned가 아닌 관계의 자식은 평범한 필수 파라미터인 `fk(lambda: Order)`를 그대로 쓴다. `fk`에 플래그를 다는 방식(`fk(..., parent=True)`)은 기각했다: 지정자 하나가 두 가지를 뜻하게 되므로 이름을 달리한다("설정으로 의미를 바꾸지 않는다"). 근거: 스파이크 0002에서 모든 owned 자식이 부모 키를 손으로 넘겼고, 한 부모에 다른 부모의 키를 가진 자식을 추가해도 두 체커가 모두 받아들였다. 파라미터가 없으면 새 자식을 다른 부모의 키로 만들 수 없다("감지보다 제거"). [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)이 두 체커에서 확인했다.
+- **owned 자식의 키는 부모가 채운다**(#49): 자식은 이 키를 자신의 필드 지정자 `parent_fk(lambda: Order)`(최종 이름, #9)로 선언하고, 이 키는 생성자 파라미터가 아니며, `Order.items.add(Item(...))`이 채운다. owned가 아닌 관계의 자식은 평범한 필수 파라미터인 `fk(lambda: Order)`를 그대로 쓴다. `fk`에 플래그를 다는 방식(`fk(..., parent=True)`)은 기각했다: 지정자 하나가 두 가지를 뜻하게 되므로 이름을 달리한다("설정으로 의미를 바꾸지 않는다"). 근거: 스파이크 0002에서 모든 owned 자식이 부모 키를 손으로 넘겼고, 한 부모에 다른 부모의 키를 가진 자식을 추가해도 두 체커가 모두 받아들였다. 파라미터가 없으면 새 자식을 다른 부모의 키로 만들 수 없다("감지보다 제거"). [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)이 두 체커에서 확인했다.
 - 새 루트의 owned 자식은 `insert(t, Transfer.legs.add(...), ...)`로 쓰고, owned가 아닌 관계에는 `add`가 없다(#60에서 결정, [ADR-0010](../adr/0010-writes-beyond-set.md)). seal은 `owns_many`, `parent_fk`, `aggregate_root=True`를 서로 대조해 검사한다([ADR-0010](../adr/0010-writes-beyond-set.md)).
-- 미결: `Order.stub(...)`의 키워드는 타입 검사되지 않는다(#50). 추가되기 전 owned 자식의 부모 키 읽기(#76), `parent_fk`와 `owns_many`의 최종 이름, 그리고 여전히 타입 검사를 통과하는, 기존 자식을 다른 부모로 옮기는 일(스파이크 0006 O9)(#9).
+- 자식은 다른 부모로 옮겨지지 않는다(#9): `parent_fk` 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`다. 자식을 다른 부모로 가리키게 하는 모든 방법 - 자식 갱신, 집합 변경, `item.set(...)` - 은 `Item.order_id.to(...)`를 거치므로 검사 하나로 모두 덮이고, 로드한 자식의 `add`는 이미 `UsageError`다([ADR-0010](../adr/0010-writes-beyond-set.md)). 타입은 여전히 이 호출을 받아들인다(스파이크 0006 O9). `.to()`를 타입으로 없애려면 키에 다른 어노테이션이 필요하다.
+- 미결: `Order.stub(...)`의 키워드는 타입 검사되지 않는다(#50). 추가되기 전 owned 자식의 부모 키 읽기(#76).
 
 **의존 로드: 선언형만, 제너레이터 없음**
 - 결정: 추가로 필요한 데이터는 `Load.when`(컬럼 식)이나 `Load.after`(타입 단 순수 함수)로 선언한다. 유스케이스 안에서 `yield`로 데이터를 요청하는 방식은 두지 않는다.
@@ -1085,7 +1093,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 
 **집계 경계: `aggregate_root`와 `owns_many`**
 - 결정: `class Order(Entity, table="orders", aggregate_root=True)`와 `items: Owned[list[Item]] = owns_many(...)`로 집계 경계를 선언한다(`owned=` 플래그 없음. #60에서 결정). 하나의 선언이 다섯 곳에 쓰인다: ① owned 자식의 변경이 루트 `version`을 올림, ② `@event(aggregate=...)`의 순서 번호, ③ 모듈 경계 검사, ④ 어떤 쓰기 연산이 있는지(owned 행은 루트를 통해서만), ⑤ 루트의 `.delete()`가 무엇을 삭제하는지. owned 관계의 자식 쪽은 키를 `parent_fk`로 선언한다(§4.2).
-- [ADR-0010](../adr/0010-writes-beyond-set.md)에서 정했다: 소유는 한 단계 깊이다(owned 자식은 `owns_many`를 선언하지 않으므로, 자식 갱신은 컬럼 연산만 받고 삭제는 한 단계만 연쇄된다). seal은 선언들을 서로 대조해 검사한다 - 평범한 `fk` 위의 `owns_many`, 어느 `owns_many`도 가리키지 않거나 둘이 가리키거나 다른 클래스를 대상으로 하는 `parent_fk`, `aggregate_root=True`가 없는 클래스의 `owns_many`, 그리고 `parent_fk`를 가진 클래스가 집계 루트이거나 자식을 소유하거나 두 번째 `parent_fk`를 가지면 `SealError`다. `parent_fk` 위의 `many_to_one`(자식이 자기 루트를 읽는 것)은 허용한다(최종 이름: #9).
+- [ADR-0010](../adr/0010-writes-beyond-set.md)에서 정했다: 소유는 한 단계 깊이다(owned 자식은 `owns_many`를 선언하지 않으므로, 자식 갱신은 컬럼 연산만 받고 삭제는 한 단계만 연쇄된다). seal은 선언들을 서로 대조해 검사한다 - 평범한 `fk` 위의 `owns_many`, 어느 `owns_many`도 가리키지 않거나 둘이 가리키거나 다른 클래스를 대상으로 하는 `parent_fk`, `aggregate_root=True`가 없는 클래스의 `owns_many`, 그리고 `parent_fk`를 가진 클래스가 집계 루트이거나 자식을 소유하거나 두 번째 `parent_fk`를 가지면 `SealError`다. `parent_fk` 위의 `many_to_one`(자식이 자기 루트를 읽는 것)은 허용한다. `parent_fk`, `owns_many`, `Owned`가 최종 이름이다(#9).
 - 근거: 편집 화면이 주문과 항목을 같이 다룰 때 항목만 바뀐 경우도 요청 사이 낙관적 락에 걸려야 한다(JPA `OPTIMISTIC_FORCE_INCREMENT`). 하지만 모든 FK 자식에 적용하면 게시글에 댓글만 달아도 게시글 행을 갱신하게 되고, SERIALIZABLE 기본값에서 곧 핫 로우가 된다. 그래서 집계에 속한 자식으로만 한정한다.
 
 **큰 집계의 부분 로드**
@@ -1327,7 +1335,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 범위가 넓다는 지적을 반영한 제안에서 출발했고, 메인테이너가 2026-11-26에 #6에서 §9.1-9.4의 판정과 그로부터 나온 결정 이슈의 권고를 보고 확정했다. 1차는 처음으로 동작하는 `app.run`을 기준으로 둘로 나눈다. 어떤 부분이 아직 열려 있는 결정 이슈에 달려 있으면 그 이슈의 결정을 따른다.
 - **Phase 1a - Core execution path**: 순수 유스케이스와 실행 엔진, PostgreSQL 방언, 실행 ID(#9-#22), 그다음 릴리스 파이프라인과 동작하는 0.0.1(#44, #30).
   - 종료 조건: [스파이크 0002](../spikes/0002-use-cases-on-paper.md)의 유스케이스 6(주문 병합, 루트 삭제), 8(계좌 이체, 새 루트 INSERT), 9(프로필 편집)가 PostgreSQL 위 통합 테스트로 로드 배치 1회와 커밋 배치 1회 안에서, 재시도와 실행 ID를 갖춘 SERIALIZABLE로 통과한다.
-  - 그것이 막고 있는 구현 이슈보다 먼저: #49와 #51을 위한 타입 스파이크(완료: [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)); 결정 #48, #54, #57, #58, #59, #60, #61, #63과 #48, #57, #59, #60의 형태를 위한 별도 타입 스파이크(완료: [스파이크 0007](../spikes/0007-phase-1a-type-shapes.md); 메인테이너가 2026-11-26에 `owns_many`, 새 루트의 owned 자식에 대한 후보 B, `Entity.where`의 필수 술어를 정했다. 첫 번째 후속 ADR인 [ADR-0010](../adr/0010-writes-beyond-set.md)(2026-11-26 수락, `.set` 너머의 쓰기, #57과 #60)은 §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12를 바꾸고 1a 종료 조건의 유스케이스 6, 8, 9를 막고 있다. 두 번째인 [ADR-0011](../adr/0011-row-set-loads.md)(2026-11-26 수락됨, #59)은 §4.7과 §8.2의 의존 로드를 바꾸고, 상수 술어를 쓴 부분 `.where` 로드는 유지한다), 그리고 이 결정들이 요구하는 ADR(그중 하나는 #61의 실행 예산); #65 이후의 ADR-0007; #63이 스키마를 고정하기 전에 실행 ID 테이블의 정리 비용(#72). 이 결정들이 구현 이슈에 더하는 것은 각 결정을 따른다.
+  - 그것이 막고 있는 구현 이슈보다 먼저: #49와 #51을 위한 타입 스파이크(완료: [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md))와 #9의 비교 결정을 위한 타입 스파이크([스파이크 0008](../spikes/0008-null-comparison-shapes.md)); 결정 #48, #54, #57, #58, #59, #60, #61, #63과 #48, #57, #59, #60의 형태를 위한 별도 타입 스파이크(완료: [스파이크 0007](../spikes/0007-phase-1a-type-shapes.md); 메인테이너가 2026-11-26에 `owns_many`, 새 루트의 owned 자식에 대한 후보 B, `Entity.where`의 필수 술어를 정했다. 첫 번째 후속 ADR인 [ADR-0010](../adr/0010-writes-beyond-set.md)(2026-11-26 수락, `.set` 너머의 쓰기, #57과 #60)은 §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12를 바꾸고 1a 종료 조건의 유스케이스 6, 8, 9를 막고 있다. 두 번째인 [ADR-0011](../adr/0011-row-set-loads.md)(2026-11-26 수락됨, #59)은 §4.7과 §8.2의 의존 로드를 바꾸고, 상수 술어를 쓴 부분 `.where` 로드는 유지한다), 그리고 이 결정들이 요구하는 ADR(그중 하나는 #61의 실행 예산); #65 이후의 ADR-0007; #63이 스키마를 고정하기 전에 실행 ID 테이블의 정리 비용(#72). 이 결정들이 구현 이슈에 더하는 것은 각 결정을 따른다.
   - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. outbox가 들어오기 전(#23)까지 이벤트를 내는 유스케이스는 조용히 버리지 않고 거부한다. 시점(seal 또는 실행)은 #21에서 정한다.
 - **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27), §9.5 측정(#28), 테스트로서의 문서 예제(#29). 종료 조건: 도입 3단계(§6).
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
@@ -1371,18 +1379,19 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 ```
 platina/
 ├── core/                    # ── IO 없음 (import-linter로 강제) ──
-│   ├── schema/              # Entity·@value 메타데이터, 타입 매핑, 레지스트리, seal 검증
+│   ├── model/               # 선언: Entity·@value·@event, 필드 지정자, 필드 디스크립터(Column[Owner, T] / T), @usecase·@step, Repository, 가변 레지스트리, seal의 순수 검사
+│   ├── schema/              # 고정된 엔티티 메타데이터: 필드, 관계, 평가된 Check·Index 식, 타입 매핑, seal된 엔티티 맵
 │   ├── expr/                # 불변 표현식 AST (frozen dataclass + slots), 구조적 해시
-│   ├── snapshot/            # 불변 스냅샷, ref 자리표시자, 이동 표시, 필드 디스크립터(Column[Owner, T] / T)
-│   ├── changes/             # 필드 연산(.to/.add/items.add…), 단계 내 +, chain, 최종 차이 계산
-│   ├── plan/                # 로드 계획(Load/Profile/when/after/recursive), 로드 단계 DAG
+│   ├── snapshot/            # 스냅샷 저장소와 상태(새 / 로드됨 / ref / chain 뷰), 이동 표시, 호출 컨텍스트
+│   ├── changes/             # 필드 연산(.to/.add/items.add…), RowSet, Bound, 단계 내 +, chain, 최종 차이 계산
+│   ├── plan/                # 로드 계획(Load/Profile/when/after/recursive), 로드 단계 DAG, 실행 옵션, seal된 유스케이스 기록
 │   ├── planner/             # 커밋 플래너: 의존성 그래프 → 위상 정렬 → 배치
 │   ├── engine/              # 실행 엔진: Command를 yield하는 상태 기계 (재시도·백오프 포함)
 │   └── errors.py            # 예외 계층 (구조화된 필드 포함)
 ├── sql/                     # ── IO 없음 ──
 │   ├── compiler/            # AST → SQL 공통 부분, 컴파일 캐시
 │   └── dialects/
-│       ├── base.py          # DialectCapabilities, 전략 선택
+│       ├── base.py          # 전략 선택. dialect 포트(Dialect, CompiledSQL, DialectCapabilities)는 코어에 있다(ADR-0012, #16)
 │       └── postgresql/      # PG 방언 (MySQL은 나중에 여기 형제로)
 ├── app/                     # ── 껍데기 ── App, seal 조립, run/query (ADR-0001)
 ├── runners/                 # ── 껍데기 ──
@@ -1390,12 +1399,14 @@ platina/
 │   └── sync_.py             # async_.py에서 자동 생성 (직접 수정 금지)
 ├── drivers/psycopg/         # 연결 풀, 파이프라인, COPY, 타입 어댑터, SQLSTATE → 예외 매핑
 ├── outbox/                  # 이벤트 로그, 소비자 체크포인트(xid 워터마크), 프로젝션·process·then 디스패처
-├── migrate/                 # [extra] 레지스트리 → SQLAlchemy MetaData 변환, Alembic 연동, drift 검사
+├── migrate/                 # [extra] seal된 엔티티 맵(core/schema) → SQLAlchemy MetaData 변환, Alembic 연동, drift 검사
 ├── codegen/                 # TypedSQL 타입 추론, platina pull, import-linter 계약 생성
 ├── testing/                 # 사용자용 테스트 키트 + 방언 호환성 스위트
 ├── integrations/fastapi/
 └── cli/                     # platina check / gen / migrate / pull / contracts
 ```
+
+코어의 하위 패키지가 서로를 import하는 순서는 [ADR-0012](../adr/0012-layering-inside-the-core.md)(#9)가 정한다. 선언(`model`)과 엔진은 맨 위에서 서로 독립인 형제이고, 값은 가운데, 고정된 메타데이터(`schema`)와 AST(`expr`)는 아래에 있다. 10.9의 `SealedRegistry`는 그것을 만드는 `app`에 있으므로, `app` 아래의 패키지는 그 코어 부분(`schema`의 엔티티 맵, `plan`의 seal된 유스케이스 기록)을 받는다. `plan`과 `planner`가 함께 쓰는 방언 포트는 `changes`나 그 아래에 둔다. 그 패키지는 #16이 `Dialect`의 시그니처를 정할 때 확정한다.
 
 ### 10.4 레이어 규칙
 
@@ -1414,6 +1425,28 @@ layers = [
     "sql",
     "core",
 ]
+
+# 코어 내부 (ADR-0012). TYPE_CHECKING import도 센다
+[[tool.importlinter.contracts]]
+name = "core layers: declarations | engine -> values -> metadata (ADR-0012)"
+type = "layers"
+containers = ["platina.core"]
+exhaustive = true
+layers = [
+    "model | engine",        # 선언 | 엔진: 서로 독립인 형제
+    "planner | plan",
+    "changes",
+    "snapshot",
+    "schema",                # 고정된 엔티티 메타데이터, 타입 매핑, 평가된 검사와 인덱스
+    "expr",                  # AST, Pred, ColumnRef
+    "errors",
+]
+
+[[tool.importlinter.contracts]]
+name = "core: declarations never import the commit planner (ADR-0012)"
+type = "forbidden"
+source_modules = ["platina.core.model"]
+forbidden_modules = ["platina.core.planner"]
 ```
 
 - import-linter는 우리 패키지 사이의 레이어만 검사한다. 영역마다 어떤 *외부* 모듈을 쓸 수 있는지는 `tools/guards/archlint.py`가 강제한다: 코어(`core`, `sql`)는 허용 목록에 있는 표준 라이브러리 모듈만 import하고(그래서 psycopg, anyio, asyncio, socket, threading, time, random, os, logging, sqlalchemy, alembic 등은 쓸 수 없다), `async`가 없으며, 시계나 난수 ID 함수를 부르지 않는다. psycopg는 `drivers`에서만, SQLAlchemy와 Alembic은 `migrate`(선택 extra)에서만 import한다.
@@ -1436,7 +1469,7 @@ class Rollback: bounded = False
 class ResolveClaim: run_id: RunId; bounded = False       # CommitUnknown 뒤: BEGIN + claim만. 시도가 아님 (ADR-0008 Decision 6)
 class Sleep:    seconds: float; bounded = True           # 재시도 백오프. 끝나는 시점(now + seconds)으로 마감을 적용
 
-# core/engine/run.py  (IO 없음)
+# core/engine/run.py  (IO 없음). uc: core/plan의 seal된 유스케이스 기록(ADR-0012)
 def run_usecase(uc: Usecase, args: Bound, policy: RetryPolicy, d: Dialect
                ) -> Generator[Command, Reply, RunResult]:
     pending: RunResult | None = None                        # 커밋 전에 계산해 둔 결과 (시도를 넘어 유지)
@@ -1574,12 +1607,12 @@ ChangeSet
 ```
 
 - 순환이 생기면 `CommitCycle` 에러로 어떤 행·제약 때문인지 보고하고, `DEFERRABLE INITIALLY DEFERRED` 제약을 안내한다.
-- `insert(root, *children)`는 루트의 Insert와 자식마다 하나씩의 Insert이며, FK 간선으로 순서가 정해진다. `root.delete()`는 루트 테이블마다 하나의 `AggregateDelete`이고, 삭제되는 루트들에 걸쳐 배치로 묶인다(`WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), c2 AS (DELETE FROM tickets WHERE order_id = ANY($1)) DELETE FROM orders WHERE id = ANY($1)`). 루트가 자기 owned 테이블을 가리키는 FK와 owned 테이블 사이의 FK는 그 안에서 순서가 필요 없다. NO ACTION FK는 문장 전체가 끝난 뒤 검사하기 때문이다. 삭제되는 루트의 owned 자식에 대해 chain의 앞 단계에서 온 RowOp(Update, `remove`에서 온 Delete, `add`에서 온 Insert)는 버려진다. 그 문장이 이를 덮기 때문이다(자식의 `parent_fk`를 바꾸는 연산은 #9가 이동을 정할 때까지 대신 `UsageError`다). 한 단계 안의 그런 쌍은 에러이고, 결코 버려지지 않는다([ADR-0010](../adr/0010-writes-beyond-set.md)).
+- `insert(root, *children)`는 루트의 Insert와 자식마다 하나씩의 Insert이며, FK 간선으로 순서가 정해진다. `root.delete()`는 루트 테이블마다 하나의 `AggregateDelete`이고, 삭제되는 루트들에 걸쳐 배치로 묶인다(`WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), c2 AS (DELETE FROM tickets WHERE order_id = ANY($1)) DELETE FROM orders WHERE id = ANY($1)`). 루트가 자기 owned 테이블을 가리키는 FK와 owned 테이블 사이의 FK는 그 안에서 순서가 필요 없다. NO ACTION FK는 문장 전체가 끝난 뒤 검사하기 때문이다. 삭제되는 루트의 owned 자식에 대해 chain의 앞 단계에서 온 RowOp(Update, `remove`에서 온 Delete, `add`에서 온 Insert)는 버려진다. 그 문장이 이를 덮기 때문이다(자식의 `parent_fk`를 바꾸는 연산은 없다: 그 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`다, #9). 한 단계 안의 그런 쌍은 에러이고, 결코 버려지지 않는다([ADR-0010](../adr/0010-writes-beyond-set.md)).
 - 플래너는 순수 함수라 속성 기반 테스트의 주 대상이다(§11.3).
 
 ### 10.8 스냅샷, ref, 이동 표시
 
-- 엔티티 스냅샷은 seal 시점에 엔티티마다 생성하는 **slots 클래스**(내부 값은 튜플)다. 엔티티는 `Entity`를 상속하는데(ADR-0003) `__init_subclass__`는 `__slots__`를 추가할 수 없으므로, slots 클래스는 `Entity` 메타클래스가 만들거나 별도 스냅샷 클래스로 만든다. 필드 접근은 디스크립터를 거치고, 클래스에서 접근하면 `Column[Owner, T]`, 인스턴스에서 접근하면 `T`를 돌려준다.
+- 엔티티 스냅샷은 seal 시점에 엔티티마다 생성하는 **slots 클래스**(내부 값은 튜플)다. 엔티티는 `Entity`를 상속하는데(ADR-0003) `__init_subclass__`는 `__slots__`를 추가할 수 없으므로, slots 클래스는 `Entity` 메타클래스가 만들거나 별도 스냅샷 클래스로 만든다. 필드 접근은 디스크립터를 거치고, 클래스에서 접근하면 `Column[Owner, T]`, 인스턴스에서 접근하면 `T`를 돌려준다. 디스크립터는 선언이므로 필드 지정자와 함께 `core/model`에 둔다(#9: 클래스 접근이 다른 코어 패키지를 위한 술어와 연산을 만든다). `core/snapshot`은 디스크립터가 읽는 저장소와 상태를 둔다. #9는 새 엔티티와 stub의 저장소를 만든다. 그 생성자, 동등성, 해시에 필요하기 때문이다. ref, 로드한 스냅샷, chain 뷰, 이동 표시는 #11에서 만든다. `Entity.ref` / `where` / `stub` / `set` / `delete`는 #9가 최종 시그니처로 선언하므로, 예약된 이름을 가진 필드는 타입 에러이자 클래스 생성 에러다. #11 / #13이 이를 구현하기 전까지는 구현할 이슈를 알려 주는 `NotImplementedError`를 낸다(`UsageError`가 아니다: 호출한 쪽은 실수하지 않았다). 이를 지키는 것은 아직 이 에러를 내는 메서드 목록을 고정하는 단위 테스트이므로, 하나를 구현하는 변경은 그 목록을 줄여야 한다(메인테이너, 2026-11-30). 코어의 하위 패키지가 서로를 import하는 순서는 [ADR-0012](../adr/0012-layering-inside-the-core.md)가 정하고, import-linter가 이를 강제한다.
 - **ref**는 같은 클래스의 "로드되지 않은" 인스턴스다. 식별 정보(PK나 Finder 키)만 갖고, 필드를 읽으면 `UnloadedReference`를 낸다. 실행기가 로드 계획을 만들 때 ref를 수집한다.
 - **chain 뷰**: `chain(order, wallet)`이 돌려주는 값은 chain의 최신 상태를 가리키는 뷰 객체다(타입상 원래 엔티티). `c.run`에 넘길 때 그 시점의 불변 스냅샷으로 바뀌고, 블록을 벗어나면 최종 상태로 고정되며 `.set`과 `.delete()`는 `ChainClosed`를 낸다.
 - **이동 표시**: `chain(order, ...)`은 현재 단계의 `contextvars` 기록에 "이 스냅샷 객체는 이동됨"을 남긴다. 같은 이름 재바인딩으로 대부분의 원본 참조는 구조적으로 사라지고, 이 표시는 chain 전에 만든 별칭을 막는다. 디스크립터가 필드를 읽을 때와 `__eq__`·`__hash__`가 실행될 때 이 표시를 확인해 `MovedSnapshotAccess`를 낸다. 표시는 단계 스코프별이라, 같은 스냅샷을 다른 코루틴·스레드가 쓰는 데는 영향이 없다.
@@ -1591,7 +1624,7 @@ ChangeSet
 - import 중에는 가변 레지스트리에 엔티티·Repository·usecase가 등록된다.
 - `seal()`은 검증을 모두 통과하면 **불변 `SealedRegistry`**를 만들고, 이후 등록 시도는 에러다. free-threaded 환경에서도 런타임에 공유되는 메타데이터에 락이 필요 없다.
 - seal 검증 단계: ① 엔티티·관계·제약 해석(지연 어노테이션 평가) → ② 로드 계획 해석·컴파일 → ③ 모듈 경계 → ④ 불변식과 집합 변경 충돌 → ⑤ DTO·`@query` 매핑 → ⑥ (선택) DB 카탈로그와의 drift 비교.
-- 단계가 있는 곳(ADR-0001): 순수 검사(①, ③, ④, ⑤ 중 SQL이 필요 없는 부분)는 `core/schema`에 있고, `app`이 seal을 조립하며 SQL이 필요한 단계(②는 `platina.sql`을 거쳐, ⑥은 껍데기에서)를 돌린 뒤 `SealedRegistry`를 만든다. 공개 이름은 `platina/__init__.py`가 `core`, `sql`, `app`에서만 재수출한다.
+- 단계가 있는 곳(ADR-0001, ADR-0012): 순수 검사(①, ③, ④, ⑤ 중 SQL이 필요 없는 부분)와 가변 레지스트리는 `core/model`에 있다. `app`이 seal을 조립하며 SQL이 필요한 단계(②는 `platina.sql`을 거쳐, ⑥은 껍데기에서)를 돌린 뒤 `SealedRegistry`를 만들고, `SealedRegistry`는 `app`에 있다. 그 고정된 엔티티 메타데이터는 `core/schema`의 것이고 seal된 유스케이스 기록은 `core/plan`의 것이다. `outbox`, `migrate`, `codegen`은 `SealedRegistry`가 아니라 이 부분들을 받는다. 공개 이름은 `platina/__init__.py`가 `core`, `sql`, `app`에서만 재수출한다.
 
 ### 10.10 확장 지점: 명시적 플러그인
 
@@ -1637,7 +1670,7 @@ PlatinaError
 (사용자 도메인 예외는 감싸지 않고 그대로 전파)
 ```
 
-`IdempotencyKeyReuse`(#58)와 `RunTimeout`(#61)은 결정됐고, 각각 #22와 #17에서 `platina.core.errors`에 추가한다. `ForeignKeyViolation`(23503, 그리고 RESTRICT 외래 키에서 오는 23001)은 [ADR-0010](../adr/0010-writes-beyond-set.md)에서 결정했다. `UniqueViolation`, `CheckViolation`처럼 드라이버가 SQLSTATE로 타입을 정하는 `DatabaseError`이고, 재시도하지 않는다 - 유스케이스가 읽지 않은 행에 달려 있기 때문이다. owned가 아닌 행을 손으로 넘긴 키로 직접 쓰고, 삭제가 그런 행을 유스케이스에 맡기게 되면 흔해진다. PostgreSQL의 진단 정보는 참조하는 테이블과 제약을 알려 준다. 이 에러는 제약 이름이 #25의 이름 규칙을 따르면 참조하는 엔티티와 필드를(그렇지 않으면 테이블을) 알려 주고, 그 행들을 먼저 삭제하거나 다른 행을 가리키게 하라는 힌트를 준다. 엔진은 이 에러를 그것을 낸 psycopg 호출이 아니라 문장의 위치로 귀속시킨다(파이프라인에서는 뒤의 호출이 이를 낼 수 있다). #18에서 추가한다. 쓰기의 `UsageError`(새 엔티티에 대한 `.set`이나 `.delete()`, 로드한 스냅샷의 `insert`, owned 자식을 직접 씀, 만들고 끝내 삽입하지 않은 엔티티)는 `hint`를 가진 평범한 `UsageError`다(ADR-0010).
+`IdempotencyKeyReuse`(#58)와 `RunTimeout`(#61)은 결정됐고, 각각 #22와 #17에서 `platina.core.errors`에 추가한다. `ForeignKeyViolation`(23503, 그리고 RESTRICT 외래 키에서 오는 23001)은 [ADR-0010](../adr/0010-writes-beyond-set.md)에서 결정했다. `UniqueViolation`, `CheckViolation`처럼 드라이버가 SQLSTATE로 타입을 정하는 `DatabaseError`이고, 재시도하지 않는다 - 유스케이스가 읽지 않은 행에 달려 있기 때문이다. owned가 아닌 행을 손으로 넘긴 키로 직접 쓰고, 삭제가 그런 행을 유스케이스에 맡기게 되면 흔해진다. PostgreSQL의 진단 정보는 참조하는 테이블과 제약을 알려 준다. 이 에러는 제약 이름이 #25의 이름 규칙을 따르면 참조하는 엔티티와 필드를(그렇지 않으면 테이블을) 알려 주고, 그 행들을 먼저 삭제하거나 다른 행을 가리키게 하라는 힌트를 준다. 엔진은 이 에러를 그것을 낸 psycopg 호출이 아니라 문장의 위치로 귀속시킨다(파이프라인에서는 뒤의 호출이 이를 낼 수 있다). #18에서 추가한다. 쓰기의 `UsageError`(새 엔티티에 대한 `.set`이나 `.delete()`, 로드한 스냅샷의 `insert`, owned 자식을 직접 씀, 만들고 끝내 삽입하지 않은 엔티티)는 `hint`를 가진 평범한 `UsageError`다(ADR-0010). #9의 거부된 비교와 자식 이동(§8.2)도 마찬가지다: `None`과의 비교(힌트가 `is_null()` / `is_not_null()`을 알려 준다), enum 컬럼의 순서 비교, 임베디드 값 컬럼의 비교(힌트가 `path(...)`를 알려 준다), 술어의 진릿값, `parent_fk` 컬럼에 대한 `.to()`. 각각은 술어나 연산을 만드는 연산자가 낸다. seal이 평가하는 `Check`, `Index`, `@invariant(fields=...)` 람다 안에서 연산자가 실행되면, seal은 선언을 알려 주는 `SealError`를 내고 `UsageError`를 `__cause__`로 둔다.
 
 모든 예외는 메시지 외에 구조화된 필드(`usecase`, `entity`, `field`, `location`, `hint`, 그리고 추가 줄을 담는 `details`)를 가진다. CLI·IDE 연동이나 테스트 단언에서 문자열 파싱이 필요 없다. 필드의 타입, 생성자, 렌더링은 [ADR-0006](../adr/0006-exception-fields-and-rendering.md)이 정한다.
 
@@ -1837,6 +1870,7 @@ assert_type(order.set(Order.items.add(item)), Changes)
 assert_type(insert(Transfer(amount=money), Transfer.legs.add(leg)), Changes)   # ADR-0010
 assert_type(order.delete(), Changes)
 assert_type(Wallet.user_id == Order.user_id, Pred[Wallet | Order])  # 두 소유자에 대한 술어
+assert_type(Order.paid_at.is_null(), Pred[Order])                # null을 허용하는 컬럼의 null 검사 (#9)
 
 # tests/typing/fail_misuse.py — 각 줄이 지정한 코드 [pyright 규칙, mypy 코드]의 타입 에러여야 함
 # fmt: off
@@ -1854,11 +1888,14 @@ Order.where(Order.user_id == Wallet.user_id)  # expect-error[reportArgumentType,
 rows = Order.where()                          # expect-error[reportCallIssue, reportUnknownVariableType, call-arg]: row set에는 술어가 필요
 order.set(Order.payments.add(payment))        # expect-error[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownArgumentType, attr-defined]: owned가 아님, 쓰기 연산 없음
 insert(transfer, Transfer.amount.to(money))   # expect-error[reportArgumentType, arg-type]: insert는 owned 자식의 add만 받는다
+Order.number.is_null()                        # expect-error[reportAttributeAccessIssue, reportUnknownMemberType, misc]: null을 허용하지 않음
+Order.where(Order.paid_at == None)            # expect-error[reportArgumentType, arg-type]: == None은 술어가 아님. is_null()
+assert Order.created_at >= None               # expect-error[reportOperatorIssue, operator]: null을 허용하지 않는 컬럼을 None과 순서 비교
 # fmt: on
 ```
 
 - `tools/typetests.py`가 두 체커를 돌려 표시한 줄마다 검사한다: 각 체커가 그 줄에 에러를 내야 하고, 그 줄의 에러는 모두 나열한 코드 중 하나여야 한다(`report`로 시작하면 pyright 규칙, 나머지는 mypy 코드). 코드가 없으면 엉뚱한 이유(이름 오타)로 실패하는 줄도 통과해 버린다.
-- 위 코드는 스파이크 0001이 관찰한 코드이고(§9.1), 부모 키와 비교 줄은 스파이크 0006이, 쓰기 줄(`insert`, `delete`, `where`, 관계 연산; ADR-0010)은 스파이크 0007이 관찰한 코드다. 일부 줄은 체커마다 코드를 둘 이상 갖는다. mypy는 불변성 줄에 `misc`(frozen)와 `arg-type`(`__set__`의 `Never` instance)을 둘 다 내고, pyright strict는 `append` 줄에 `reportUnknownMemberType`을, 맨 `+` 식에 `reportUnusedExpression`을 더한다(`_ = ...`로 쓰면 대신 `reportUnknownVariableType`이 된다).
+- 위 코드는 스파이크 0001이 관찰한 코드이고(§9.1), 부모 키와 비교 줄은 스파이크 0006이, 쓰기 줄(`insert`, `delete`, `where`, 관계 연산; ADR-0010)은 스파이크 0007이, null 검사 줄(#9)은 스파이크 0008이 관찰한 코드다. 타입으로 할 수 없는 §8.2의 거부 - null을 허용하는 컬럼과 `None`의 순서 비교, enum 순서 비교, 임베디드 값의 비교, `parent_fk` 컬럼에 대한 `.to()`, 술어의 진릿값 - 는 여기가 아니라 연산자의 단위 테스트로 고정한다. 일부 줄은 체커마다 코드를 둘 이상 갖는다. mypy는 불변성 줄에 `misc`(frozen)와 `arg-type`(`__set__`의 `Never` instance)을 둘 다 내고, pyright strict는 `append` 줄에 `reportUnknownMemberType`을, 맨 `+` 식에 `reportUnusedExpression`을 더한다(`_ = ...`로 쓰면 대신 `reportUnknownVariableType`이 된다).
 - 마커가 줄을 길게 만든다. `ruff format`은 문장을 줄바꿈해 에러가 나는 줄에서 마커를 떼어 놓으므로, 실패 파일은 오용 블록을 `# fmt: off` / `# fmt: on`으로 감싼다.
 - 거부되는 비교는 `assert` 문 안에 둔다. pyright strict는 타입을 얻지 못한 식을 다른 방식으로 쓰면 코드를 하나 더 붙인다(맨 식에는 `reportUnusedExpression`, 대입에는 `reportUnknownVariableType`, 호출 인자에는 `reportUnknownArgumentType`). `assert` 안에서는 두 체커 모두 연산자 코드만 내고, 받아들여진 비교는 아무것도 내지 않으므로 그 줄이 실패한다(스파이크 0006).
 

@@ -218,6 +218,43 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   release procedure and the re-registration of the trusted publishers after the repository
   moves), `docs/architecture.md` and `AGENTS.md` describe it. The wheel and the sdist now
   carry `LICENSE` (`license-files` in `pyproject.toml`; before, neither did).
+- The maintainer's decisions on #9 (2026-11-26) and spike 0008 (design 9.6, null tests and
+  comparisons with `None` under pyright and mypy; write-up
+  `docs/spikes/0008-null-comparison-shapes.md`, reproduced by type-reviewer):
+  - Null tests are `col.is_null()` / `col.is_not_null()`, typed on nullable columns only.
+  - `col == None` / `!= None` are rejected: typed as a non-predicate, so a place that needs a
+    predicate rejects them, and a `UsageError` at run time.
+  - Ordering against `None`, enum ordering (`IntEnum` / `StrEnum` included) and comparisons on an
+    embedded value column are `UsageError`s raised by the operator; seal turns one raised inside a
+    `Check` / `Index` / `@invariant` lambda into a `SealError`. Value operands of enum ordering
+    and embedded comparisons are not rejected by type as well (spike 0008 V-F not taken).
+  - The non-predicate type of `== None` is `UseIsNull`, not exported from `platina`.
+  - A check that needs a field's type resolves that field's annotation at the operator
+    (`annotationlib`, `FORWARDREF`); a value type not defined yet is a `UsageError` at once,
+    never deferred to seal.
+  - A nullable embedded value (`Col[Money | None] = embedded(...)`) is a `SealError` in Phase 1a.
+  - A predicate has no truth value.
+  - The numeric cast is deferred. How a predicate on a `bool` column is written is open
+    (decided after a probe when #9 builds the comparison operators).
+  - `Entity.ref` / `where` / `stub` / `set` / `delete` raise `NotImplementedError` naming the
+    delivering issue until #11 / #13; a unit test pins the remaining list.
+  - The residual gaps of spike 0008 are accepted; seal rejects a `Col[object]` field.
+  - A child never moves to another parent: `.to()` on a `parent_fk` column is a `UsageError`,
+    which replaces ADR-0010's interim planner rule.
+  - `parent_fk`, `owns_many` and `Owned` are the final names.
+  - The field descriptors are placed with the declarations, not in `core/snapshot` (in
+    `core/model`, ADR-0012).
+  - Design 4.2, 4.4, 8.2, 9.6, 10.3, 10.8, 10.12 and 11.8 (EN + KO), ADR-0003, ADR-0004 and
+    ADR-0010 amended in place, and `docs/architecture.md` were updated.
+- ADR-0012 (accepted, #9): layering inside `platina.core`. A second exhaustive import-linter
+  contract orders the subpackages: the declarations (`model`) and `engine` as independent
+  siblings, then `planner | plan`, `changes`, `snapshot`, `schema` (frozen metadata), `expr`
+  (AST), `errors`; a `forbidden` contract keeps `model` from importing `planner`. The empty
+  `platina.core.model` package is added, the `schema` / `snapshot` docstrings follow the ADR,
+  `SealedRegistry` is placed in `app`, and the dialect port waits for #16. ADR-0001 is amended
+  in place (pure checks and the mutable registry in `core/model`); design 10.3, 10.4, 10.8 and
+  10.9, `docs/architecture.md` and the architecture rule describe it.
+
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
   keywords instead of an `@entity` decorator, are created with the keyword constructor
