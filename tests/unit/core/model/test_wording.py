@@ -58,11 +58,7 @@ def test_wording_compared_record_hint_by_record_kind(kind, expected):
             "build a new Money with its constructor; to change an entity's embedded value, "
             "write the whole value (`Order.total.to(Money(...))`)",
         ),
-        (
-            "event",
-            "build a new Money with its constructor; to change an entity's embedded value, "
-            "write the whole value (`Order.total.to(Money(...))`)",
-        ),
+        ("event", "build a new Money with its constructor"),
     ],
 )
 def test_wording_written_record_hint_by_record_kind(kind, expected):

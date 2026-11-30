@@ -452,3 +452,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     `Col[...]`": Python could not evaluate it even in part, so it came back as one forward
     reference. The error now says the annotation could not be evaluated when the class was
     created, names `Later`, and suggests `Col[Annotated[Later | None, 7]]`.
+- Two messages of `@event` worded for another kind (#9): `.to()` / `.add()` on an event's field
+  gave the hint of a value's field ("to change an entity's embedded value, write the whole
+  value"), and an event is never embedded; the hint is now only "build a new <Event> with its
+  constructor". Calling `__init__` again on a built event said "called on a event"; it now says
+  "an event", as do the other messages that name the declaring kind.

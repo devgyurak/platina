@@ -286,28 +286,32 @@ def _declared_column(cls: type[object], name: str, attr: object) -> Col[Any]:
 
 
 def _reject_specifier_kind(
-    cls: type[object], name: str, spec: FieldSpec, kinds: tuple[FieldKind, ...], kind: str
+    cls: type[object],
+    name: str,
+    spec: FieldSpec,
+    kinds: tuple[FieldKind, ...],
+    kind: DeclaringKind,
 ) -> None:
     if spec.kind not in kinds:
         allowed = " or ".join(f"`{k}(...)`" for k in kinds)
         raise UsageError(
-            f"{cls.__qualname__}.{name} is declared with {spec.kind}(...), which a {kind} "
+            f"{cls.__qualname__}.{name} is declared with {spec.kind}(...), which {a(kind)} "
             "cannot have",
             entity=cls,
             field=name,
-            hint=f"a {kind}'s fields are declared with {allowed} or a bare `Col[...]`",
+            hint=f"{a(kind)}'s fields are declared with {allowed} or a bare `Col[...]`",
         )
 
 
 def _reject_server_default(
-    cls: type[object], name: str, spec: FieldSpec, kind: str, *, allowed: bool
+    cls: type[object], name: str, spec: FieldSpec, kind: DeclaringKind, *, allowed: bool
 ) -> None:
     if spec.server_default is not None and not allowed:
         raise UsageError(
-            f"{cls.__qualname__}.{name} has a server default, which a {kind} cannot have",
+            f"{cls.__qualname__}.{name} has a server default, which {a(kind)} cannot have",
             entity=cls,
             field=name,
-            hint=f"a {kind} is complete when it is built: give a default with `column(default=...)`",
+            hint=f"{a(kind)} is complete when it is built: give a default with `column(default=...)`",
         )
 
 
@@ -436,7 +440,7 @@ def _record_init(
     def __init__(self: object, /, *args: object, **kwargs: object) -> None:
         if self.__dict__:
             raise UsageError(
-                f"{cls.__qualname__}.__init__ was called on a {kind} that is already built",
+                f"{cls.__qualname__}.__init__ was called on {a(kind)} that is already built",
                 entity=cls,
                 hint=f"build a new {cls.__qualname__}(...) instead",
             )

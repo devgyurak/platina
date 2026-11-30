@@ -131,6 +131,14 @@ def test_column_to_on_a_field_of_an_event_hint_says_build_a_new_one():
     assert "build a new OrderPaid" in str(raised.value.hint)
 
 
+def test_column_to_on_a_field_of_an_event_hint_says_nothing_of_embedded_values():
+    """An event is never embedded: the hint does not tell how to write an embedded value."""
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        OrderPaid.total.to(Money(amount=Decimal(1)))
+    assert raised.value.hint == "build a new OrderPaid with its constructor"
+
+
 def test_column_to_of_an_operand_on_a_field_of_a_value_reports_not_an_entity_first():
     # when / then
     with pytest.raises(UsageError, match="not an entity"):

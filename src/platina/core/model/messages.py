@@ -84,8 +84,7 @@ _WRITTEN_RECORD_HINTS: Mapping[RecordKind, str] = types.MappingProxyType(
     {
         "value": "build a new {owner} with its constructor; to change an entity's embedded "
         "value, write the whole value (`Order.total.to(Money(...))`)",
-        "event": "build a new {owner} with its constructor; to change an entity's embedded "
-        "value, write the whole value (`Order.total.to(Money(...))`)",
+        "event": "build a new {owner} with its constructor",
     }
 )
 
