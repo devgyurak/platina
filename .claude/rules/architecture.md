@@ -33,7 +33,9 @@ core                                  sans-I/O: model, engine, planner, plan, ch
   injected ID source (ADR-0002). Widening the allowlist is the maintainer's call.
 - **Inside the core** a second exhaustive contract orders the subpackages (ADR-0012):
   `model | engine` > `planner | plan` > `changes` > `snapshot` > `schema` > `expr` > `errors`,
-  and a `forbidden` contract keeps `model` from importing `planner`. The declarations and the
+  and a `forbidden` contract keeps `model` from importing `planner`. Inside `model`, a second
+  `forbidden` contract keeps the modules `fields` delegates to (`kinds`, `messages`, `checks`,
+  `comparisons`, `class_access`) from importing `fields` back. The declarations and the
   engine never import each other; lower values hold references (`ColumnRef`, `RelationRef`), never declaration
   objects; `TYPE_CHECKING` imports count. `SealedRegistry` lives in `app`; packages below it
   receive the core parts (the entity map of `schema`, the sealed use-case records of `plan`).

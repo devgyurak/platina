@@ -42,7 +42,9 @@ errors                exception hierarchy
 ```
 
 `engine`, `planner` and `plan` are still empty, so the order binds the code that comes next. A `forbidden`
-contract keeps `model` from importing `planner`. `TYPE_CHECKING` imports count. The
+contract keeps `model` from importing `planner`, and another keeps the modules `fields` delegates to
+(`kinds`, `messages`, `checks`, `comparisons`, `class_access`) from importing `fields` back.
+`TYPE_CHECKING` imports count. The
 `SealedRegistry` lives in `app`; the shell packages below it receive the core parts (the entity
 map of `schema`, the sealed use-case records of `plan`). The dialect port's package waits for
 #16 (`changes` or lower). Public re-exports live in
@@ -79,7 +81,7 @@ map of `schema`, the sealed use-case records of `plan`). The dialect port's pack
 
 | What | Where |
 |---|---|
-| Layer order between packages, and between the core's subpackages (ADR-0012, plus a `forbidden` contract `model -> planner`) | import-linter, `[tool.importlinter]` in `pyproject.toml` |
+| Layer order between packages, and between the core's subpackages (ADR-0012, plus `forbidden` contracts for `model -> planner` and, inside `model`, for the modules below `fields` -> `fields`) | import-linter, `[tool.importlinter]` in `pyproject.toml` |
 | External modules and calls per zone (A101-A106; the core imports only `CORE_ALLOWED`) | `tools/guards/archlint.py` |
 | Public type surface under pyright and mypy | `tools/typetests.py` over `tests/typing/` |
 | Unit tests on free-threaded CPython with the GIL off, each test on several threads (ADR-0002's counter included, with an unsafe control counter that must race; no silent single-thread fallback, no warnings) | `tools/freethreaded.py` (`make test-unit-ft`, CI) |
