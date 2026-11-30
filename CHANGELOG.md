@@ -381,3 +381,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - `Col[Annotated["Later", 7]]` was declared, although a quoted name is never evaluated (`.add()`
     and `.path()` then failed with "not defined yet"). A quoted type of `Annotated` is now
     rejected like `Col["Later"]`.
+  - `Col[Annotated[Later, 7] | None]` with `Later` defined after the class was rejected as "not
+    `Col[...]`": Python could not evaluate it even in part, so it came back as one forward
+    reference. The error now says the annotation could not be evaluated when the class was
+    created, names `Later`, and suggests `Col[Annotated[Later | None, 7]]`.

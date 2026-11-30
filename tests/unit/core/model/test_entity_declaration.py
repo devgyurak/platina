@@ -270,6 +270,25 @@ def test_entity_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(a
     assert repr(untyped(declared).amount) == "<Column Fielded.amount>"
 
 
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Col[typing.Annotated[Later, 7] | None]",
+        "Col[typing.Optional[typing.Annotated[Later, 7]]]",
+        "Col[typing.Annotated[typing.Annotated[Later, 1], 2]]",
+    ],
+    ids=["union", "optional", "nested-annotated"],
+)
+def test_entity_with_col_not_evaluated_at_creation_raises_usage_error_naming_the_name(annotation):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_entity_with_field(f"amount: {annotation}")
+    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "could not be evaluated when the class was created: `Later` is not defined yet" in str(
+        raised.value
+    )
+
+
 def test_entity_col_without_annotation_raises_usage_error():
     # when / then
     with pytest.raises(UsageError) as raised:

@@ -144,3 +144,22 @@ def test_event_inheriting_post_init_raises_usage_error():
     with pytest.raises(UsageError) as raised:
         declare_event_inheriting_post_init()
     assert raised.value.entity.__name__ == "Checked"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Col[typing.Annotated[Later, 7] | None]",
+        "Col[typing.Optional[typing.Annotated[Later, 7]]]",
+        "Col[typing.Annotated[typing.Annotated[Later, 1], 2]]",
+    ],
+    ids=["union", "optional", "nested-annotated"],
+)
+def test_event_with_col_not_evaluated_at_creation_raises_usage_error_naming_the_name(annotation):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_with_field(f"amount: {annotation}")
+    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "could not be evaluated when the class was created: `Later` is not defined yet" in str(
+        raised.value
+    )

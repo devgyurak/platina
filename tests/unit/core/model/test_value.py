@@ -18,6 +18,7 @@ from tests.support.fields import (
     Price,
     Version,
     declare_box,
+    declare_in_fresh_module,
     declare_plain_subclass_of_value,
     declare_value_decorated_twice,
     declare_value_defining,
@@ -354,6 +355,54 @@ def test_value_annotation_not_col_raises_usage_error():
     with pytest.raises(UsageError) as raised:
         declare_value_with_annotation_not_col()
     assert (raised.value.entity.__name__, raised.value.field) == ("NotCol", "amount")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Col[typing.Annotated[Later, 7] | None]",
+        "Col[typing.Optional[typing.Annotated[Later, 7]]]",
+        "Col[typing.Annotated[typing.Annotated[Later, 1], 2]]",
+    ],
+    ids=["union", "optional", "nested-annotated"],
+)
+def test_value_with_col_not_evaluated_at_creation_raises_usage_error_naming_the_name(annotation):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_in_fresh_module("Box", f"inner: {annotation}")
+    assert (raised.value.entity.__name__, raised.value.field) == ("Box", "inner")  # type: ignore[union-attr]
+    assert "could not be evaluated when the class was created: `Later` is not defined yet" in str(
+        raised.value
+    )
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Col[typing.Annotated[Later, 7] | None]",
+        "Col[typing.Optional[typing.Annotated[Later, 7]]]",
+        "Col[typing.Annotated[typing.Annotated[Later, 1], 2]]",
+    ],
+    ids=["union", "optional", "nested-annotated"],
+)
+def test_value_with_col_not_evaluated_at_creation_hint_says_define_the_name_first(annotation):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_in_fresh_module("Box", f"inner: {annotation}")
+    assert "define `Later` before the class" in str(raised.value.hint)
+
+
+def test_value_with_later_name_in_a_form_python_evaluates_in_part_is_declared():
+    # when
+    box = declare_in_fresh_module("Box", "inner: Col[Annotated[Later | None, 7]]").get("Box")
+    # then
+    assert box(inner=None).inner is None
+
+
+def test_value_annotated_with_an_undefined_name_not_in_col_says_not_col():
+    # when / then
+    with pytest.raises(UsageError, match=r"is annotated Later, not Col\[\.\.\.\]"):
+        declare_in_fresh_module("Box", "inner: Later")
 
 
 @pytest.mark.parametrize(

@@ -93,6 +93,8 @@ def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> t
         )
     written_as = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)
     for name, annotation in annotations.items():
+        if isinstance(annotation, annotationlib.ForwardRef) and _names_col(written_as[name]):
+            raise _not_evaluated(cls, name, written_as[name], annotation)
         if typing.get_origin(annotation) is not Col:
             # #9's relations part lifts this for Rel[...] / Owned[...] annotations.
             relation = written_as[name].startswith(("Rel[", "Owned["))
@@ -128,6 +130,39 @@ def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> t
             hint=f"annotate it: `{stray[0]}: Col[...] = column(...)`",
         )
     return tuple(annotations)
+
+
+def _names_col(written: str) -> bool:
+    """Whether the annotation as written is ``Col[...]`` (``platina.Col[...]`` included)."""
+    return written.split("[", 1)[0].rsplit(".", 1)[-1] == "Col"
+
+
+def _not_evaluated(
+    cls: type[object], name: str, written: str, annotation: annotationlib.ForwardRef
+) -> UsageError:
+    """``Col[...]`` that ``annotationlib`` could not evaluate even in part.
+
+    A name defined later inside a shape Python cannot build with a placeholder for it
+    (``Col[Annotated[Later, 7] | None]``) turns the whole annotation into one forward reference
+    (maintainer, 2026-11-30). Evaluating it names the missing name.
+    """
+    try:
+        annotation.evaluate()
+    except NameError as error:
+        missing = error.name
+    else:
+        missing = None
+    undefined = "" if missing is None else f": `{missing}` is not defined yet"
+    later = "the name" if missing is None else f"`{missing}`"
+    return UsageError(
+        f"{cls.__qualname__}.{name}'s annotation {written} could not be evaluated when the class "
+        f"was created{undefined}",
+        entity=cls,
+        field=name,
+        hint=f"define {later} before the class, or write the annotation in a form Python "
+        "evaluates in part, such as `Col[Annotated[Later | None, 7]]` rather than "
+        "`Col[Annotated[Later, 7] | None]`",
+    )
 
 
 def _has_quoted_name(tp: object) -> bool:
