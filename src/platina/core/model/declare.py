@@ -24,14 +24,7 @@ from platina.core.model.fields import (
     immutable_field,
     is_field,
 )
-
-ENTITY_MARKER = "__platina_entity__"
-"""The attribute ``Entity`` sets on itself; ``@value`` and ``@event`` refuse its subclasses."""
-
-
-def is_entity_class(cls: type[object], /) -> bool:
-    """Whether ``cls`` is ``Entity`` or derives from it."""
-    return any(ENTITY_MARKER in base.__dict__ for base in cls.__mro__)
+from platina.core.schema.types import is_entity_class
 
 
 def reject_entity(cls: type[object], decorator: str, /) -> None:

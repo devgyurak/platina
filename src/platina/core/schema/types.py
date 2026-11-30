@@ -18,6 +18,9 @@ type EnumAs = Literal["text", "native"]
 VALUE_CLASS_MARKER = "__platina_value__"
 """The class attribute ``@value`` sets; read through :func:`is_value_class`."""
 
+ENTITY_MARKER = "__platina_entity__"
+"""The attribute ``Entity`` sets on itself; read through :func:`is_entity_class`."""
+
 
 class Id(UUID, Generic[_E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
     """The key of an entity ``E`` (``Col[Id[Order]]``): a UUID tied to its entity by type.
@@ -32,3 +35,8 @@ class Id(UUID, Generic[_E]):  # noqa: UP046 - PEP 695 cannot declare variance (A
 def is_value_class(tp: object) -> bool:
     """Whether ``tp`` was declared with ``@value`` itself (a subclass does not inherit the mark)."""
     return isinstance(tp, type) and tp.__dict__.get(VALUE_CLASS_MARKER) is True
+
+
+def is_entity_class(cls: type[object], /) -> bool:
+    """Whether ``cls`` is ``Entity`` or derives from it."""
+    return any(ENTITY_MARKER in base.__dict__ for base in cls.__mro__)

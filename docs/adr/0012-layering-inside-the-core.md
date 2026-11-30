@@ -67,7 +67,7 @@ imports count: there is no `exclude_type_checking_imports`.
 | `changes` | `Op`, `RelOp`, `AddOp`, `Changes`, `RowSet`, `Bound` (`then` adds one to a `Changes`, 4.6), `insert` / `emit` / `then`, `+`, `chain`, the final diff |
 | `snapshot` | snapshot storage and states (new / loaded / ref / chain view), move marks, and the invocation context the engine installs (ADR-0002's ID source) |
 | `schema` | frozen entity metadata: field, relation and entity information; the `Check` / `Index` / server-default expressions seal evaluated; the type mapping as data; the sealed entity map |
-| `expr` | the expression AST, `Pred`, `ColumnRef`, `UseIsNull` |
+| `expr` | the expression AST (base `Node`), the public operand marker `Expr[O]` that `Column` and `Pred` derive from, `Pred`, `ColumnRef`, `UseIsNull` |
 | `errors` | the exception hierarchy (imports nothing from `platina`) |
 
 Two things are not placed yet:
@@ -204,3 +204,5 @@ one, 2026-11-30):
   receives core parts, not the `SealedRegistry`; the `model` package and the `forbidden`
   contract are created with the acceptance.
 - 2026-11-30 - accepted by the maintainer.
+- 2026-11-30 - amended in place (#9's column operations, spike 0011): the `expr` row names the AST base
+  `Node` and the public operand marker `Expr[O]` (one class, covariant in its owner).

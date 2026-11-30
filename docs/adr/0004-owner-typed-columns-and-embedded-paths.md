@@ -55,11 +55,17 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    `Column[Order, Decimal]`. Increments of a part of a value object go through the path:
    `wallet.set(Wallet.balance.path(Money.amount).add(-order.total.amount))`. Whole-value writes are
    unchanged (`Order.total.to(Money(...))`). There is no other syntax for the same increment.
+   `path()` checks at the call that its receiver is an `embedded(...)` field and its argument a
+   field of that value class (`UsageError`; a path goes one field deep), and in Phase 1a a part is
+   not assigned: `Order.total.path(Money.amount).to(x)` type-checks and is a `UsageError` whose
+   hint is the whole-value write (maintainer, 2026-11-30; #33 revisits it).
 3. **Variance.** `Column`'s owner parameter is covariant and its value parameter invariant, and
    type tests pin both under pyright and mypy. It is fixed with old-style type variables with
    declared variance and an inline `# noqa: UP046` (#9): PEP 695 inference follows the members
    present, and with the first implementation's members it made the value parameter covariant in
-   both checkers (spike 0009). `Col[T]` is invariant, inferred from `__get__` and `__set__`; `Id[E]`
+   both checkers (spike 0009). `Column` derives from the public operand marker `Expr[O]`, one class
+   declared covariant in its owner, which `Pred` derives from too; the pins hold with it (spike
+   0011). `Col[T]` is invariant, inferred from `__get__` and `__set__`; `Id[E]`
    is declared invariant. `Op[O]` is **covariant**, like `Pred[O]` (maintainer, 2026-11-30): the
    spikes pinned every verdict with the stubs' empty `Op`, which both checkers infer covariant,
    and `Column.to()` returns `Op[_O_co]`. The same holds for the types ADR-0010 adds, each declared and pinned:
@@ -88,8 +94,13 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    description is built. Whether seal can also catch it, and the exact moment, are open (#52).
 
 ## Consequences
-- The design's own fallback syntax holds and rejects misuse in both checkers; no lambda and no
-  runtime rule for paths.
+- The design's own fallback syntax holds and rejects misuse in both checkers, with no lambda. The
+  call still checks a path (amended 2026-11-30): a caller the types did not stop would otherwise
+  fail only inside `app.run`, far from the cause.
+- An increment (`.add()`) is typed by three self-typed overloads, `self: Column[O, int]` /
+  `float` / `Decimal`, which both checkers resolve the same way; a constrained type variable made
+  them disagree (spike 0011). Keys and `version` typed `Col[int]` pass the types; the call rejects
+  a primary, foreign or parent key and `version`.
 - Operations of the wrong entity are type errors at every receiver-fixed place (the item 3 gap of
   spike 0001 is closed), and `Finder(Order.number)` is `Finder[Order, str]`, as 4.3 already wrote.
 - `Column` has two type parameters wherever users name it (`assert_type(Order.status,
@@ -219,3 +230,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   (maintainer, 2026-11-30).
 - 2026-11-30 - amended in place with #9's entities: Decision 3 adds `Op[O]`, declared covariant
   (maintainer, 2026-11-30), next to `RelOp` / `AddOp` / `RowSet` (invariant).
+- 2026-11-30 - amended in place, without changing the direction (#9's column operations, spike
+  0011): `Column` derives from the operand marker `Expr[O]`; `path()` gets a run-time check of its
+  receiver and argument, replacing "no runtime rule for paths"; a write through a path is rejected
+  in Phase 1a; `.add()` is typed by three self-typed overloads.

@@ -1,0 +1,51 @@
+"""Marker probe: lines both checkers must reject (codes recorded per variant)."""
+
+from decimal import Decimal
+
+from platina import Col, Entity, Id, column, embedded, pk, value
+from platina.core.expr.pred import Pred
+
+IMPORT_MARKER
+
+
+@value
+class Money:
+    amount: Col[Decimal]
+    currency: Col[str] = column(default="KRW")
+
+
+class Order(Entity, table="orders"):
+    id: Col[Id[Order]] = pk()
+    number: Col[str]
+    total: Col[Money] = embedded(prefix="total_")
+
+
+class Wallet(Entity, table="wallets"):
+    id: Col[Id[Wallet]] = pk()
+    balance: Col[Money] = embedded(prefix="balance_")
+
+
+def takes_owned(x: OWNED[Order], /) -> None: ...
+def takes_any(x: ANY_EXPR, /) -> None: ...
+def where(*preds: Pred[Order]) -> None: ...
+
+
+class SetChange[O]:
+    def emit_each(self, **fields: OWNED[O]) -> None: ...
+
+
+def narrow(x: OWNED[object]) -> OWNED[Order]:
+    return x  # expect-error[?]: the marker is covariant, not contravariant
+
+
+def probe(sc: SetChange[Order], pw: Pred[Wallet]) -> None:
+    takes_owned(Wallet.balance)  # expect-error[?]: another entity's column
+    sc.emit_each(b=Wallet.balance)  # expect-error[?]: receiver-fixed owner
+    takes_any("A-1")  # expect-error[?]: a value is not an operand
+    takes_owned(pw)  # expect-error[?]: another entity's predicate
+    where(Order.number.desc())  # expect-error[?]: an ordering is not a predicate
+    where(Order.number)  # expect-error[?]: a column is not a predicate
+    Order.total.path(
+        Wallet.balance
+    )  # expect-error[?]: a path step must be a field of the value class
+    Order.number.to(1)  # expect-error[?]: a value of the wrong type

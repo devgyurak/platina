@@ -1,0 +1,36 @@
+"""Marker probe, round 2: the marker does not narrow to Column / Pred; server_default takes a node."""
+
+from typing import Any
+
+from platina import Col, Column, Entity, Id, column, pk
+from platina.core.expr.nodes import Node
+from platina.core.expr.pred import Pred
+
+IMPORT_MARKER
+
+
+class Order(Entity, table="orders"):
+    id: Col[Id[Order]] = pk()
+    number: Col[str]
+
+
+def to_column(x: OWNED[Order]) -> Column[Order, Any]:
+    return x  # expect: rejected
+
+
+def to_pred(x: OWNED[Order]) -> Pred[Order]:
+    return x  # expect: rejected
+
+
+def node_default(n: Node) -> None:
+    column(server_default=Order.number)  # expect: rejected (a column is not a node)
+
+
+class SetChange[O]:
+    def emit_each(self, **fields: OWNED[O]) -> None: ...
+
+
+def broad(sc: SetChange[Order], p: Pred[Order]) -> None:
+    sc.emit_each(
+        a=p, b=Order.number.desc()
+    )  # recorded: a receiver-fixed X[O] parameter accepts a predicate and an ordering

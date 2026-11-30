@@ -333,6 +333,26 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - Design 4.2, 8.2 and 10.8 (+ KO), ADR-0002 / ADR-0003 / ADR-0004 (amended in place), the
     architecture doc and spike 0010 describe it; the pytest `norecursedirs` keeps pytest's
     defaults so a `.hypothesis` directory is not collected.
+- Column operations and the operand marker (#9, third part; spike 0011, reproduced by
+  type-reviewer). Not exported from `platina`.
+  - `Expr[O]` in `core/expr/operand`: the public operand marker, one class declared covariant in
+    its owner; `Column` and `Pred` derive from it. The AST base formerly named `Expr` is `Node`,
+    and `column(server_default=...)` takes a `Node` (`server_now()` returns one).
+  - `ColumnRef(owner, name, part)`: a path into an embedded value nests the value's field.
+  - `Column.to(value)` and `Column.add(delta)` build `Op[O]`, a frozen `ref` / `kind` / `value`
+    record with no public constructor (`Op()` and `Op(...)` are type errors and `TypeError`s). `.add()` has three
+    self-typed overloads (`int`, `float`, `Decimal`), so any other column is a type error in
+    both checkers.
+  - `Column.path(field)` builds a path column (`Order.total.path(Money.amount)`), and
+    `value_type()` follows it to the value's field.
+  - `UsageError` at the call: `.to()` on the primary key, a parent key, `version` or through a
+    path (an accepted residual gap: it type-checks); `.add()` on a primary, foreign or parent key,
+    `version`, a whole embedded value, a nullable or a non-numeric column; `.to()` and `.add()`
+    on a field of a `@value` or an `@event` (an accepted residual gap: it type-checks as an
+    `Op` of that class); a column, path or predicate as the value; `path()` on a
+    receiver that is not an embedded field, on a path, or with a field of another class.
+  - Design 4.4, 8.2, 10.8 and 11.8 (+ KO), ADR-0004 and ADR-0012 (amended in place) and the
+    architecture doc describe it.
 
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
