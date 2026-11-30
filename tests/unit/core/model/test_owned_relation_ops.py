@@ -16,7 +16,7 @@ from decimal import Decimal
 
 import pytest
 
-from platina import UsageError
+from platina import Entity, UsageError
 from platina.core.changes.types import AddOp, RelOp, build_rel_op
 from platina.core.expr.refs import RelationRef
 from tests.support.fields import Money
@@ -33,6 +33,7 @@ from tests.support.relations import (
     new_order,
     new_user,
     root_whose_child_is_defined_as,
+    root_whose_child_module_lacks_the_child,
 )
 
 ITEMS = RelationRef(Order, "items")
@@ -265,7 +266,7 @@ def test_owned_relation_op_resolves_the_child_class_on_every_call():
     assert (seen.op.ref, seen.op.item) == (RelationRef(seen.root, "children"), seen.child)  # type: ignore[attr-defined]
 
 
-@pytest.mark.parametrize("later", [int, Money], ids=["int", "value-class"])
+@pytest.mark.parametrize("later", [int, Money, Entity], ids=["int", "value-class", "entity-base"])
 def test_owned_relation_op_whose_later_child_name_is_not_an_entity_raises_usage_error(later):
     """Class creation rejects an evaluated element that is not an entity; a name defined after the
     class is left to the call (and seal)."""
@@ -273,5 +274,16 @@ def test_owned_relation_op_whose_later_child_name_is_not_an_entity_raises_usage_
     root = root_whose_child_is_defined_as(later)
     # when / then
     with pytest.raises(UsageError, match="does not name an entity") as raised:
+        root.children.add(new_item())
+    assert (raised.value.entity, raised.value.field) == (root, "children")
+
+
+def test_owned_relation_op_whose_child_annotation_stopped_evaluating_raises_usage_error():
+    """``Owned[list[mod.Later]]`` passed class creation while ``mod`` was unbound; once ``mod`` is
+    bound without ``Later`` the annotation no longer evaluates even in part."""
+    # given
+    root = root_whose_child_module_lacks_the_child()
+    # when / then
+    with pytest.raises(UsageError, match="not defined yet") as raised:
         root.children.add(new_item())
     assert (raised.value.entity, raised.value.field) == (root, "children")

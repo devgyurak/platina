@@ -419,6 +419,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   part): the copy machinery built an empty `Column` and its immutable `__setattr__` read the
   missing reference. A class access is immutable, so `copy` and `deepcopy` of a `Column` (a path
   column included) now give the same object, as they do for the relation class access.
+- A `Col[models.Money]` whose module was bound but did not have `Money` yet (a partly loaded
+  module) raised a raw `AttributeError` when the class was created (#9's third part). It is now
+  the "could not be evaluated" `UsageError`, naming the missing attribute, as for a missing name.
   - `Col[Annotated[Later, 7] | None]` with `Later` defined after the class was rejected as "not
     `Col[...]`": Python could not evaluate it even in part, so it came back as one forward
     reference. The error now says the annotation could not be evaluated when the class was

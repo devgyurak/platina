@@ -71,8 +71,36 @@ def test_entity_relation_is_declared(line, name, kind):
             "later",
             RelColumn,
         ),
+        ("later: Rel[None | Later] = many_to_one(via=lambda: Holder.later_id)", "later", RelColumn),
+        (
+            "later: Rel[Later | None | None] = many_to_one(via=lambda: Holder.later_id)",
+            "later",
+            RelColumn,
+        ),
+        ("later: Rel[models.Later] = many_to_one(via=lambda: Holder.later_id)", "later", RelColumn),
+        (
+            "later: Rel[models.Later | None] = many_to_one(via=lambda: Holder.later_id)",
+            "later",
+            RelColumn,
+        ),
+        (
+            "later: Owned[list[models.Later]] = owns_many(lambda: Child.holder_id)",
+            "later",
+            OwnedRelation,
+        ),
     ],
-    ids=["owned-child", "one-to-many-target", "many-to-one-target", "nullable-target", "optional"],
+    ids=[
+        "owned-child",
+        "one-to-many-target",
+        "many-to-one-target",
+        "nullable-target",
+        "optional",
+        "none-first",
+        "none-twice",
+        "dotted",
+        "dotted-nullable",
+        "dotted-owned",
+    ],
 )
 def test_entity_relation_to_a_class_defined_after_it_is_declared(line, name, kind):
     """``Child``, ``Note`` and ``Later`` are defined after ``Holder``: ``annotationlib`` keeps
@@ -192,6 +220,9 @@ def test_entity_relation_specifier_under_the_other_relation_annotation_raises_us
         "rel: Owned[list[typing.Annotated[Child, 1]]] = owns_many(lambda: Child.holder_id)",
         "rel: Owned[list[list[Child]]] = owns_many(lambda: Child.holder_id)",
         "rel: Rel[list[Note | None]] = one_to_many(lambda: Note.holder_id)",
+        "rel: Rel[list[User | Money]] = one_to_many(lambda: Note.holder_id)",
+        "rel: Owned[typing.List[Child]] = owns_many(lambda: Child.holder_id)",
+        "rel: Rel[typing.List[Note]] = one_to_many(lambda: Note.holder_id)",
     ],
     ids=[
         "owned-without-list",
@@ -205,6 +236,9 @@ def test_entity_relation_specifier_under_the_other_relation_annotation_raises_us
         "owned-annotated-element",
         "owned-nested-list",
         "one-to-many-nullable-element",
+        "one-to-many-evaluated-union-element",
+        "owned-typing-list",
+        "one-to-many-typing-list",
     ],
 )
 def test_entity_collection_relation_not_exactly_a_list_of_one_raises_usage_error(line):
@@ -228,8 +262,14 @@ def test_entity_many_to_one_under_a_list_raises_usage_error(annotation):
 
 @pytest.mark.parametrize(
     "annotation",
-    ["Rel[User | Note]", "Rel[typing.Annotated[User, 1]]", "Rel[User | Note | None]"],
-    ids=["union", "annotated", "union-with-none"],
+    [
+        "Rel[User | Note]",
+        "Rel[typing.Annotated[User, 1]]",
+        "Rel[User | Note | None]",
+        "Rel[User | Money]",
+        "Rel[typing.Annotated[User, 1] | None]",
+    ],
+    ids=["union", "annotated", "union-with-none", "evaluated-union", "evaluated-annotated-or-none"],
 )
 def test_entity_many_to_one_not_exactly_one_entity_or_none_raises_usage_error(annotation):
     # when / then
@@ -315,7 +355,7 @@ def test_entity_relation_not_evaluated_at_creation_raises_usage_error_naming_the
     [
         (
             "rel: Rel[typing.Annotated[Later, 7] | None] = many_to_one(via=lambda: Holder.later_id)",
-            "`Rel[Annotated[Later | None, 7]]`",
+            "`Rel[Later]` or `Rel[Later | None]`",
         ),
         (
             "rel: Owned[list[typing.Annotated[Later, 7] | None]] = owns_many("
@@ -459,3 +499,55 @@ def test_value_col_with_a_relation_specifier_raises_usage_error(line):
     with pytest.raises(UsageError, match="a relation specifier") as raised:
         declare_value_with_relation(line)
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "user")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("line", "fragment"),
+    [
+        (
+            "rel: Owned[list[Child | Note]] = owns_many(lambda: Child.holder_id)",
+            r"takes exactly Owned\[list\[E\]\]",
+        ),
+        (
+            "rel: Rel[list[Note, Note]] = one_to_many(lambda: Note.holder_id)",
+            r"takes exactly Rel\[list\[E\]\]",
+        ),
+    ],
+    ids=["owned", "one-to-many"],
+)
+def test_entity_collection_relation_shape_message_names_the_exact_form(line, fragment):
+    # when / then
+    with pytest.raises(UsageError, match=fragment):
+        declare_holder(line)
+
+
+@pytest.mark.parametrize(
+    ("line", "fragment"),
+    [
+        ("rel: Rel[None] = many_to_one(via=lambda: Holder.user_id)", "but None is not"),
+        ("rel: Owned[list[object]] = owns_many(lambda: Child.holder_id)", "but object is not"),
+        ("rel: Rel[int] = many_to_one(via=lambda: Holder.later_id)", "but int is not"),
+    ],
+    ids=["none", "object", "int"],
+)
+def test_entity_relation_to_a_class_that_is_not_an_entity_message_names_it(line, fragment):
+    # when / then
+    with pytest.raises(UsageError, match=fragment):
+        declare_holder(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "rel: Rel[typing.Missing] = many_to_one(via=lambda: Holder.user_id)",
+        "rel: Owned[list[typing.Missing]] = owns_many(lambda: Child.holder_id)",
+    ],
+    ids=["many-to-one", "owned"],
+)
+def test_entity_relation_to_a_missing_attribute_of_a_bound_module_raises_usage_error(line):
+    """``models.User`` while ``models`` is bound but has no ``User`` yet (a partly loaded module):
+    a ``UsageError`` naming the attribute, not a raw ``AttributeError``."""
+    # when / then
+    with pytest.raises(UsageError, match="`Missing` is not defined yet") as raised:
+        declare_holder(line)
+    assert (raised.value.entity.__name__, raised.value.field) == ("Holder", "rel")  # type: ignore[union-attr]

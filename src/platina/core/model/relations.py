@@ -33,7 +33,7 @@ from platina.core.changes.types import AddOp, Op, RelOp, build_rel_op
 from platina.core.errors import UsageError
 from platina.core.expr.refs import RelationRef
 from platina.core.model.fields import immutable_field
-from platina.core.schema.types import is_entity_class
+from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
 _O_co = TypeVar("_O_co", covariant=True)
 _O = TypeVar("_O")
@@ -306,9 +306,11 @@ def _child_class(ref: RelationRef, operation: str) -> type[object]:
     """``E`` of ``Owned[list[E]]``, resolved now: a child defined after the root resolves on a
     later call (nothing is cached), and one still undefined is a ``UsageError``."""
     annotation = annotationlib.get_annotations(ref.owner, format=annotationlib.Format.FORWARDREF)
-    (collection,) = typing.get_args(annotation[ref.name])
-    (child,) = typing.get_args(collection)
-    if isinstance(child, type) and is_entity_class(child):
+    # A name that stopped evaluating since the class was created turns the whole annotation into
+    # one forward reference: then the child is not defined yet either.
+    collection = (typing.get_args(annotation[ref.name]) or (None,))[0]
+    child = (typing.get_args(collection) or (annotationlib.ForwardRef("?"),))[0]
+    if isinstance(child, type) and is_entity_class(child) and ENTITY_MARKER not in vars(child):
         return child
     written = annotationlib.get_annotations(ref.owner, format=annotationlib.Format.STRING)
     if isinstance(child, annotationlib.ForwardRef):

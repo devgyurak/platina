@@ -19,6 +19,7 @@ annotations.
 
 import dataclasses
 import re
+import types
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -315,6 +316,24 @@ def declare_root_of_undefined_child() -> FreshModule:
     """A fresh module with ``class Root(Entity)`` whose ``children`` is ``Owned[list[Later]]``;
     ``Later`` is not defined in it (``define_later_child`` defines it)."""
     return FreshModule(_UNDEFINED_CHILD_SOURCE)
+
+
+_DOTTED_CHILD_SOURCE = """
+from platina import Col, Entity, Id, Owned, owns_many, pk
+
+
+class Root(Entity, table="roots"):
+    id: Col[Id[Root]] = pk()
+    children: Owned[list[mod.Later]] = owns_many(lambda: mod.Later.root_id)
+"""
+
+
+def root_whose_child_module_lacks_the_child() -> Any:
+    """``Root`` whose ``Owned[list[mod.Later]]`` passed class creation while ``mod`` was unbound,
+    after ``mod`` is bound to an empty namespace: the annotation no longer evaluates."""
+    module = FreshModule(_DOTTED_CHILD_SOURCE)
+    module.define("mod", types.SimpleNamespace())
+    return module.get("Root")
 
 
 def root_whose_child_is_defined_as(later: object) -> Any:

@@ -392,6 +392,15 @@ def test_value_with_col_not_evaluated_at_creation_hint_says_define_the_name_firs
     assert "define `Later` before the class" in str(raised.value.hint)
 
 
+def test_value_col_of_a_missing_attribute_of_a_bound_module_raises_usage_error():
+    """``Col[models.Money]`` while ``models`` is bound but has no ``Money`` yet: a ``UsageError``
+    naming the attribute, not a raw ``AttributeError``."""
+    # when / then
+    with pytest.raises(UsageError, match="`Missing` is not defined yet") as raised:
+        declare_in_fresh_module("Box", "inner: Col[typing.Missing]")
+    assert (raised.value.entity.__name__, raised.value.field) == ("Box", "inner")  # type: ignore[union-attr]
+
+
 def test_value_with_later_name_in_a_form_python_evaluates_in_part_is_declared():
     # when
     box = declare_in_fresh_module("Box", "inner: Col[Annotated[Later | None, 7]]").get("Box")

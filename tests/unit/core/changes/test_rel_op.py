@@ -144,6 +144,16 @@ def test_rel_op_shallow_copy_holds_the_same_child():
     assert copied.item is op.item
 
 
+@pytest.mark.parametrize(("kind", "cls"), [("add", AddOp), ("remove", RelOp), ("update", RelOp)])
+def test_rel_op_shallow_copy_keeps_its_class(kind, cls):
+    # given
+    op = build_rel_op(REF, kind, new_item(), ())
+    # when
+    copied = copy.copy(op)
+    # then
+    assert type(copied) is cls
+
+
 @pytest.mark.parametrize("deep", [copy.deepcopy, pickle.dumps], ids=["deepcopy", "pickle"])
 def test_rel_op_deep_copy_or_pickle_raises_usage_error_for_its_child(deep):
     # given

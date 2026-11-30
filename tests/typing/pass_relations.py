@@ -126,7 +126,8 @@ class Payment(Entity, table="payments"):
 class Wide(Entity, table="wides", aggregate_root=True):
     """A child annotation wider than the target's owner type-checks (an accepted residual gap,
     design 8.2): ``Column`` is covariant in its owner, so ``E`` of ``owns_many`` / ``one_to_many``
-    is only a lower bound. Each of these is rejected when the class is created (#9 part C2)."""
+    is only a lower bound. Each of these, declared alone, is rejected when the class is created
+    (#9 part C2)."""
 
     id: Col[Id[Wide]] = pk()
     # Rejected at class creation: object is not an entity class.

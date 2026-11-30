@@ -164,6 +164,8 @@ def _not_evaluated(
         annotation.evaluate()
     except NameError as error:
         missing = error.name
+    except AttributeError as error:  # `models.User` while `models` is only partly loaded
+        missing = error.name
     else:
         missing = None
     undefined = "" if missing is None else f": `{missing}` is not defined yet"
@@ -491,8 +493,9 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
                 hint="name the entity class the relation points to",
             )
         if isinstance(target, type) and not is_entity_class(target):
+            label = "None" if target is types.NoneType else target.__qualname__
             raise UsageError(
-                f"{cls.__qualname__}.{name} is annotated {written}, but {target.__qualname__} is "
+                f"{cls.__qualname__}.{name} is annotated {written}, but {label} is "
                 "not an entity class",
                 entity=cls,
                 field=name,
@@ -504,7 +507,8 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
 def _list_of_one(shape: object) -> tuple[object, ...] | None:
     """``(E,)`` for exactly ``list[E]`` with ``E`` a name, else ``None``."""
     args = typing.get_args(shape)
-    if typing.get_origin(shape) is not list or len(args) != 1 or not _is_name(args[0]):
+    exact = type(shape) is types.GenericAlias and typing.get_origin(shape) is list  # not List[E]
+    if not exact or len(args) != 1 or not _is_name(args[0]):
         return None
     return args
 
@@ -515,7 +519,7 @@ def _one_row(shape: object) -> tuple[object, ...] | None:
     if isinstance(shape, annotationlib.ForwardRef):
         parts = [part.strip() for part in shape.__forward_arg__.split("|")]
         names = [part for part in parts if part != "None"]
-        one = len(names) == 1 and len(parts) <= 2 and _is_dotted_name(names[0])
+        one = len(names) == 1 and _is_dotted_name(names[0])  # `None` may repeat, as when evaluated
         return (shape,) if one else None
     if typing.get_origin(shape) in (typing.Union, types.UnionType):
         args = typing.get_args(shape)
@@ -528,7 +532,7 @@ def _is_name(tp: object) -> bool:
     """A class, or a reference to a name defined later (``Item``, ``models.Item``)."""
     if isinstance(tp, annotationlib.ForwardRef):
         return _is_dotted_name(tp.__forward_arg__)
-    return isinstance(tp, type) and typing.get_origin(tp) is None
+    return isinstance(tp, type)
 
 
 def _is_dotted_name(text: str) -> bool:
@@ -538,7 +542,7 @@ def _is_dotted_name(text: str) -> bool:
 _EVALUABLE = types.MappingProxyType(
     {
         "Col": "`Col[Annotated[Later | None, 7]]` rather than `Col[Annotated[Later, 7] | None]`",
-        "Rel": "`Rel[Annotated[Later | None, 7]]` rather than `Rel[Annotated[Later, 7] | None]`",
+        "Rel": "`Rel[Later]` or `Rel[Later | None]`: the target entity, named plainly",
         "Owned": "`Owned[list[Later]]`: the child entity, named plainly",
     }
 )
