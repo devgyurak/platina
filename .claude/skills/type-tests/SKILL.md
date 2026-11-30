@@ -63,5 +63,9 @@ shows the decided shape - `Entity` base, `Order(...)`, `Column[Owner, T]` with f
 stub with the decided comparison operands and the parent-set key of owned children:
 `spikes/0006-parent-fk-and-column-operands/lib.pyi` (`Column`'s comparison overloads, `parent_fk`)
 with `pass_parent_fk.py` / `fail_parent_fk.py` and `pass_operands.py` / `fail_operands.py`.
+Spike 0008 (`docs/spikes/0008-null-comparison-shapes.md`) adds the null tests decided on #9:
+variant V-D6 of `spikes/0008-null-comparison-shapes/make_variants.py` (`is_null()` /
+`is_not_null()` by a self type, `None` overloads on `==` / `!=` only) with `pass_null.py` /
+`fail_null.py`; its `impl_check.py` shows the suppressions the inline-typed `.py` form needs.
 Rewrite them under `src/` and `tests/typing/` through the feature loop (#9); never move or import
 the spike files.

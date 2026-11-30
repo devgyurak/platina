@@ -9,9 +9,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 ## Context
 - The package list of design section 10.3 has no place for `App`, `seal()` or the names users
   import from `platina` (section 4 imports `App`, `usecase`, `Load`, ... from the top package).
-- Section 10.9 puts seal validation in `core/schema`, but one of its steps - "resolve and compile
-  load plans" - needs `platina.sql`, and the layer contract of section 10.4 forbids `core` from
-  importing `sql`.
+- Section 10.9 put seal validation in `core/schema` (at the time; ADR-0012 moved the pure
+  checks to `core/model`), but one of its steps - "resolve and compile load plans" - needs
+  `platina.sql`, and the layer contract of section 10.4 forbids `core` from importing `sql`.
 - `App.run` / `App.query` hand engine generators to the runners, so `App` must sit above
   `runners`; the FastAPI integration, the CLI and the user test kit (`app_with_db`) use `App`, so
   it must sit below them.
@@ -23,10 +23,13 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - Add a shell package **`platina.app`** with its own layer between
   `cli | integrations | testing` and `runners | outbox | migrate | codegen`. It holds `App`, the
   `seal()` orchestration and `run` / `query` / `read`.
-- **Seal is split by purity:** `core/schema` keeps the pure checks that need no SQL (entities,
-  relations, constraints, module boundaries, invariant-vs-set-change conflicts, projection keys)
-  and builds the registry; `app` orchestrates seal: core checks -> load-plan compilation through
-  `platina.sql` -> optional catalog drift check (shell) -> the immutable `SealedRegistry`.
+- **Seal is split by purity:** `core/model` (the declarations, ADR-0012) keeps the pure checks
+  that need no SQL (entities, relations, constraints, module boundaries, invariant-vs-set-change
+  conflicts, projection keys) and the mutable registry; `app` orchestrates seal: core checks ->
+  load-plan compilation through `platina.sql` -> optional catalog drift check (shell) -> the
+  immutable `SealedRegistry`, which lives in `app`. Its frozen entity metadata is `core/schema`'s
+  and its sealed use-case records are `core/plan`'s, so the packages below `app` receive those
+  parts, never the `SealedRegistry` (ADR-0012).
 - **`outbox` receives the executor; it never imports `runners`.** `outbox` declares a small
   Protocol for "execute this bound use case under this run ID and return the result"; `app`
   builds the workers and passes them its own run function. `outbox` stays a sibling of `runners`
@@ -53,8 +56,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 ## Alternatives considered
 - `App` in `runners`: mixes the registry and seal orchestration into the I/O loop package, and
   `outbox` (a sibling) also needs `App`'s registry.
-- Let `core/schema` import `sql`: breaks the core/sql ordering that keeps the AST and plans free
-  of dialect code.
+- Let the core's seal checks import `sql`: breaks the core/sql ordering that keeps the AST and
+  plans free of dialect code.
 - Seal entirely in `sql`: `sql` would then own module boundaries and invariants, which are not SQL
   concerns.
 - Move `outbox` above `runners`: works, but couples the dispatcher to one runner implementation
@@ -65,3 +68,6 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - 2026-11-25 - review: added how `outbox` executes use cases (injected executor) and limited the
   root re-exports to `core`, `sql` and `app`.
 - 2026-11-25 - accepted by the maintainer; design sections 4.10, 10.3, 10.4 and 10.9 updated.
+- 2026-11-30 - amended in place after ADR-0012, without changing the direction: the pure checks
+  and the mutable registry are in `core/model`, not `core/schema` (which keeps the frozen
+  metadata), and the `SealedRegistry` is placed in `app`. The split by purity is unchanged.

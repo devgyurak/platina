@@ -1,3 +1,4 @@
-"""Immutable snapshots, ref placeholders, move marks and the field descriptors
-(``Column[Owner, T]`` on the class, ``T`` on the instance) (design section 10.8). Pure.
+"""Snapshot storage and states (new / loaded / ref / chain view), move marks and the invocation
+context the engine installs (ADR-0002's ID source); the field descriptors in ``model`` read
+through it (design section 10.8; ADR-0012). Pure.
 """

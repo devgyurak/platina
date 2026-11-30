@@ -118,3 +118,27 @@ layers = [
     "sql",
     "core",
 ]
+
+# Inside the core (ADR-0012): the declarations and the engine are independent siblings on top,
+# the values in the middle, the frozen metadata and the AST below. `TYPE_CHECKING` imports count.
+[[tool.importlinter.contracts]]
+name = "core layers: declarations | engine -> values -> metadata (ADR-0012)"
+type = "layers"
+containers = ["platina.core"]
+exhaustive = true
+layers = [
+    "model | engine",
+    "planner | plan",
+    "changes",
+    "snapshot",
+    "schema",
+    "expr",
+    "errors",
+]
+
+# The layers alone would let the declarations import the commit planner, which they never need.
+[[tool.importlinter.contracts]]
+name = "core: declarations never import the commit planner (ADR-0012)"
+type = "forbidden"
+source_modules = ["platina.core.model"]
+forbidden_modules = ["platina.core.planner"]
