@@ -280,7 +280,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     `returning(...)` built from the key raises at that line; `repr()` does not raise.
   - ADR-0010's "one new entity inserted twice" includes `add`: one child added twice, or to two
     roots, is `ConflictingWrites`.
-  - `@invariant(fields=...)` naming a `parent_fk` column is a `SealError` (#9's seal stage).
+  - `@invariant(fields=...)` naming a `parent_fk` column is a `SealError` (#9's seal stage). When
+    an `@invariant` method runs on an instance is a new decision issue, #91.
   - Direction for stubs (#27, #50): a child inside `Order.stub(items=[...])` carries the root's
     key, `Item.stub()` alone has no value for it, a different `order_id=` is a `UsageError`.
   - Design 4.2, 4.4, 4.6, 8.2, 10.8 and 10.12 (EN + KO), ADR-0003 and ADR-0010 amended in place,

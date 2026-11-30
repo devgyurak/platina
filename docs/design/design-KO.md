@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=487b0ee45c30 translation-sha256=f4a27232bcf4 -->
+<!-- i18n: source=docs/design/design.md source-sha256=9867730df8c1 translation-sha256=71699d578384 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1057,7 +1057,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - 기각: `UnloadedReference`(새 자식은 ref가 아니고, 그 클래스의 힌트는 행을 로드하라는 것이다). 변경을 만들 때 생성한 객체에 키를 채우기(불변성을 깨고, 두 부모에 추가한 자식은 어느 키가 이기는지 규칙이 필요해진다). 부모 키를 `==`에서 빼기(어떤 유스케이스도 필요로 하지 않은, #54 규칙의 예외). 대가: 생성한 자식과 나중에 그 행에 대해 만들어지는 스냅샷은 같지 않다. 서버 기본값을 가진 새 엔티티와 마찬가지다.
   - stub(방향. #27과 #50을 위해): `Order.stub(items=[...])` 안의 자식은 루트의 키를 가진다. `order_id=` 없이 단독으로 만든 `Item.stub()`은 그 키에 값이 없다(생성한 자식의 상태이고, 읽으면 같은 `UsageError`다). 지어낸 id를 갖지 않는다. 명시한 `order_id=`가 루트의 키와 다르면 `UsageError`다. stub은 로드한 스냅샷이므로, 로드한 스냅샷이 값이 없는 컬럼을 갖는 곳은 이곳뿐이다. 읽기 규칙은 여기에도 그대로 적용된다.
   - `parent_fk` 컬럼을 이름으로 드는 `@invariant(fields=...)`는 `SealError`다(#9의 seal 단계): 이 컬럼은 결코 바뀌지 않고 `add` 전에는 값이 없으므로 보호할 것이 없다. `self.order_id`를 읽는 메서드 본문은 위의 읽기 규칙에 해당한다.
-- 미결: `Order.stub(...)`의 키워드는 타입 검사되지 않는다(#50). `@invariant` 메서드가 인스턴스에서 언제 실행되는지(생성 시, `.set` 시, 커밋 시)는 정하지 않았다.
+- 미결: `Order.stub(...)`의 키워드는 타입 검사되지 않는다(#50). `@invariant` 메서드가 인스턴스에서 언제 실행되는지(생성 시, `.set` 시, 커밋 시)는 정하지 않았다(#91).
 
 **의존 로드: 선언형만, 제너레이터 없음**
 - 결정: 추가로 필요한 데이터는 `Load.when`(컬럼 식)이나 `Load.after`(타입 단 순수 함수)로 선언한다. 유스케이스 안에서 `yield`로 데이터를 요청하는 방식은 두지 않는다.
@@ -1349,7 +1349,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
   - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24).
 - **2차**: async 프로젝션, `then`·`@process`와 작업 파이프라인, 배치 유스케이스와 집합 변경(#33. 집합 단위 삭제와 `insert_all`은 [ADR-0010](../adr/0010-writes-beyond-set.md)를 따른다), 마이그레이션 충실도(rename, 파생 이름, CHECK·부분 인덱스 변경, #70), `platina pull`(#71). 1차에는 외부 세계와의 경계가 없다. 스파이크 0002의 유스케이스 넷에 필요한 `@process` 핸들러는 여기서 들어온다.
-- **이후**: MySQL·MariaDB 방언, saga 헬퍼, free-threaded 공식 지원
+- **이후**: MySQL·MariaDB 방언, saga 헬퍼, free-threaded 공식 지원, 사용자 정의 컬럼 타입의 공개 선언 API(#88), 숫자 타입이 다른 컬럼끼리 비교하기 위한 명시적 캐스트(#89)
 - `platina pull`이 들어오기 전까지 도입 0단계(§6)는 조회 경로뿐이고, 손으로 쓴 엔티티는 drift 검사로 기존 스키마와 대조한다. §6은 최종 상태를 설명한다.
 
 ### 9.7 기타
