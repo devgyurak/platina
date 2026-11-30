@@ -32,6 +32,7 @@ from tests.support.entities import (
     layout_of,
     new_shown,
 )
+from tests.support.operations import untyped
 from tests.support.string_declarations import declare_entity_with_string_annotations
 
 RESERVED = ["ref", "where", "stub", "set", "delete"]
@@ -232,6 +233,13 @@ def test_entity_quoted_type_inside_col_raises_usage_error(annotation):
     with pytest.raises(UsageError) as raised:
         declare_entity_with_field(f"amount: Col[{annotation}]")
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+
+
+def test_entity_with_string_metadata_in_annotated_is_declared():
+    # when
+    declared = declare_entity_with_field('amount: Col[typing.Annotated[int, "x"]]')
+    # then
+    assert repr(untyped(declared).amount) == "<Column Fielded.amount>"
 
 
 def test_entity_col_without_annotation_raises_usage_error():

@@ -526,6 +526,18 @@ def test_value_string_annotation_message_names_both_causes(declare):
 
 @pytest.mark.parametrize(
     "annotation",
+    ['Annotated[int, "x"]', 'list[Annotated[int, "x"]]'],
+    ids=["annotated", "nested-annotated"],
+)
+def test_value_with_string_metadata_in_annotated_is_declared(annotation):
+    # when
+    box = declare_box(annotation).get("Box")
+    # then
+    assert box(inner=1).inner == 1
+
+
+@pytest.mark.parametrize(
+    "annotation",
     ['"Later"', '"Decimal"', 'list["X"]', 'Optional["Later"]'],
     ids=["undefined", "defined", "nested", "optional"],
 )

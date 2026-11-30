@@ -132,7 +132,13 @@ def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> t
 
 def _has_quoted_name(tp: object) -> bool:
     """A string inside the annotation: ``Col["Later"]`` (a forward reference without an owner,
-    which ``annotationlib`` never evaluates) or ``Col[list["X"]]`` (a plain string)."""
+    which ``annotationlib`` never evaluates) or ``Col[list["X"]]`` (a plain string).
+
+    Only the type of an ``Annotated[...]`` is read: its metadata is not a type, so
+    ``Col[Annotated[int, "x"]]`` quotes nothing.
+    """
+    if typing.get_origin(tp) is typing.Annotated:
+        return _has_quoted_name(typing.get_args(tp)[0])
     if isinstance(tp, str):
         return True
     if isinstance(tp, annotationlib.ForwardRef):

@@ -372,3 +372,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `"23514"` (#18, ADR-0006 amended by ADR-0013). Guards A102 and A104 allow psycopg and asyncio
   only in `platina.drivers.psycopg`. The `spike` dependency group no longer carries psycopg (it
   comes with the defaults).
+
+### Fixed
+- A field annotated `Col[Annotated[int, "x"]]` (string metadata) was rejected when its class was
+  created as if it quoted a type (#9's first part). The quoted-type check now reads only the type
+  of an `Annotated[...]`, not its metadata, on entities, `@value` and `@event` alike.

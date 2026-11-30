@@ -18,6 +18,7 @@ from tests.support.events import (
     declare_event_with_post_init,
     declare_plain_subclass_of_event,
 )
+from tests.support.operations import untyped
 from tests.support.string_declarations import declare_event_with_string_annotations
 
 
@@ -59,6 +60,15 @@ def test_event_quoted_annotation_raises_usage_error():
     with pytest.raises(UsageError) as raised:
         declare_event_with_field('amount: "Col[Decimal]"')
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+
+
+def test_event_with_string_metadata_in_annotated_is_declared():
+    # given
+    declared = declare_event_with_field('amount: Col[typing.Annotated[int, "x"]]')
+    # when
+    event = untyped(declared)(amount=1)
+    # then
+    assert event.amount == 1
 
 
 @pytest.mark.parametrize(
