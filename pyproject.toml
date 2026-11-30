@@ -5,6 +5,7 @@ description = "An ORM whose domain code never touches the database: declared loa
 readme = "README.md"
 requires-python = ">=3.14"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 1 - Planning",
     "Framework :: AnyIO",

@@ -69,7 +69,7 @@ listed by the `docs-sync` rule updated, the GitHub issue closed by the PR.
 ADRs are lightweight: one is needed only for an expensive-to-reverse decision the design document
 does not settle, and it is accepted when the maintainer reads it and is convinced (`write-adr`).
 
-Tracking: every roadmap item is a GitHub issue (#1-#84 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82 and #84 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
+Tracking: every roadmap item is a GitHub issue (#1-#86 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85 and #86 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
 the phases follow design section 9.6, decided in #6), with its design sections,
 scope checklist and dependencies, labelled by type (`feature`, `spike`, `test`, `ci`,
 `documentation`) and area (`area:*`). `needs-decision` marks issues waiting on the maintainer,
@@ -82,8 +82,10 @@ the `commit` skill. Do not commit or push unless asked.
 
 Branch protection (GitHub rulesets): `develop` changes only via PR with the code owner's
 (@devgyurak) approval - the maintainer may bypass-merge; `main` accepts no direct pushes from
-anyone, only PRs from `develop`. Releases are `vX.Y.Z` git tags on `main`. Agents never push to
-`main`/`develop`, approve, merge or tag.
+anyone, only PRs from `develop`. Releases are git tags on `main`: `vX.Y.ZrcN` publishes to
+TestPyPI, `vX.Y.Z` to PyPI plus a GitHub Release from its `CHANGELOG.md` section
+(`.github/workflows/release.yml`, `tools/release.py`; the version comes from the tag, never bump
+`pyproject.toml`). Agents never push to `main`/`develop`, approve, merge, tag or publish.
 
 `develop` is the default branch and both rulesets are active (`docs/workflow.md` section 8); the
 local pre-push hook (`make hooks-install`) is a second line. Do not change GitHub settings,
