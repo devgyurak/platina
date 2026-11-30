@@ -1,0 +1,34 @@
+"""Types the metadata and the type mapping recognise (design section 4.2; ADR-0012).
+
+They live in ``schema`` because the type mapping reads them and ``schema`` cannot import the
+declarations in ``model``.
+"""
+
+from typing import Generic, Literal, TypeVar
+from uuid import UUID
+
+_E = TypeVar("_E")
+
+type Generated = Literal["uuid7", "identity"]
+"""How ``pk(generated=...)`` fills a new entity's key."""
+
+type EnumAs = Literal["text", "native"]
+"""How ``column(enum_as=...)`` stores an enum: its values as text, or a PostgreSQL enum type."""
+
+VALUE_CLASS_MARKER = "__platina_value__"
+"""The class attribute ``@value`` sets; read through :func:`is_value_class`."""
+
+
+class Id(UUID, Generic[_E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
+    """The key of an entity ``E`` (``Col[Id[Order]]``): a UUID tied to its entity by type.
+
+    Invariant in ``E``: entities do not inherit from each other (ADR-0003), and ``Id[Order]`` is
+    never an ``Id[User]``.
+    """
+
+    __slots__ = ()
+
+
+def is_value_class(tp: object) -> bool:
+    """Whether ``tp`` was declared with ``@value`` itself (a subclass does not inherit the mark)."""
+    return isinstance(tp, type) and tp.__dict__.get(VALUE_CLASS_MARKER) is True

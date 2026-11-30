@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=aeeeb1625a52 translation-sha256=046c3dd45931 -->
+<!-- i18n: source=README.md source-sha256=1de909a32fbd translation-sha256=e6ee61b57347 -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -29,14 +29,15 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 
 ## 상태
 
-**설계 확정, 구현은 막 시작함.** 지금은 예외 계층(`platina.PlatinaError`와 하위 클래스)과
-내부 psycopg 드라이버만 있고, 위 코드는 목표 문법이며 동작하는 API가 아니다. Platina는 libpq를
+**설계 확정, 구현은 막 시작함.** 지금은 예외 계층(`platina.PlatinaError`와 하위 클래스),
+내부 psycopg 드라이버, 첫 필드 선언(`Col` / `Column`, `@value`, 컬럼 필드 지정자, #9)만 있고,
+위 코드는 목표 문법이며 동작하는 API가 아니다. Platina는 libpq를
 번들하지 않은 `psycopg[pool]`에 의존한다. 그 옆에 `psycopg[binary]`를 설치하거나 시스템
-libpq 14+를 둔다([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). 스파이크 네 개가
-끝났다: 타입 표면([`docs/spikes/0001-type-surface.md`](docs/spikes/0001-type-surface.md)),
+libpq 14+를 둔다([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). 실험은
+[`docs/spikes/`](docs/spikes/)에 있고, 그중에는 타입 표면([`docs/spikes/0001-type-surface.md`](docs/spikes/0001-type-surface.md)),
 종이 위에 옮긴 실제 유스케이스 10개([`docs/spikes/0002-use-cases-on-paper.md`](docs/spikes/0002-use-cases-on-paper.md)),
 SSI 동시성([`docs/spikes/0003-ssi-internal-tables.md`](docs/spikes/0003-ssi-internal-tables.md)),
-Alembic 왕복([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alembic-round-trip.md)).
+Alembic 왕복([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alembic-round-trip.md))이 있다.
 설계 문서의 나머지 측정이 프로토타입의 나머지보다 먼저다.
 
 - 설계 문서: [`docs/design/design.md`](docs/design/design.md) (한국어: [`design-KO.md`](docs/design/design-KO.md))

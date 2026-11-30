@@ -1,0 +1,46 @@
+"""The names ``platina`` exports (ADR-0001): one object each, defined in the core.
+
+``__all__`` is pinned exactly here; the exception names are the list
+``tests/unit/core/test_errors.py`` also reads (``tests/support/errors.py``).
+"""
+
+import importlib
+
+import pytest
+
+import platina
+from tests.support.errors import EXCEPTION_NAMES
+
+# #9 part B1: the field descriptors, specifiers and @value, with the module that defines each.
+FIELD_NAMES = [
+    ("Col", "platina.core.model.fields"),
+    ("Column", "platina.core.model.fields"),
+    ("Id", "platina.core.schema.types"),
+    ("value", "platina.core.model.value"),
+    ("column", "platina.core.model.specifiers"),
+    ("pk", "platina.core.model.specifiers"),
+    ("fk", "platina.core.model.specifiers"),
+    ("parent_fk", "platina.core.model.specifiers"),
+    ("embedded", "platina.core.model.specifiers"),
+    ("version_column", "platina.core.model.specifiers"),
+    ("server_now", "platina.core.expr.nodes"),
+]
+
+
+@pytest.mark.parametrize(("name", "module"), FIELD_NAMES)
+def test_platina_field_name_is_the_core_object(name, module):
+    # given
+    defining = importlib.import_module(module)
+    # when
+    exported = getattr(platina, name)
+    # then
+    assert exported is getattr(defining, name)
+
+
+def test_platina_all_lists_exactly_the_exceptions_and_the_field_names():
+    # given
+    field_names = set(dict(FIELD_NAMES))
+    # when
+    public = set(platina.__all__)
+    # then
+    assert public == set(EXCEPTION_NAMES) | field_names

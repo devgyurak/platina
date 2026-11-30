@@ -29,10 +29,12 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 ## Status
 
 **Design settled, implementation just started.** Only the exception hierarchy
-(`platina.PlatinaError` and its subclasses) and the internal psycopg driver exist so far; the
+(`platina.PlatinaError` and its subclasses), the internal psycopg driver and the first field
+declarations (`Col` / `Column`, `@value` and the column field specifiers, #9) exist so far; the
 code above is the target syntax, not a working API. Platina depends on `psycopg[pool]` without a
 bundled libpq: install `psycopg[binary]` next to it, or a system libpq 14+
-([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). Four spikes are done: the type surface
+([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). The experiments are in
+[`docs/spikes/`](docs/spikes/), among them the type surface
 ([`docs/spikes/0001-type-surface.md`](docs/spikes/0001-type-surface.md)), ten real use cases on
 paper ([`docs/spikes/0002-use-cases-on-paper.md`](docs/spikes/0002-use-cases-on-paper.md)), SSI
 concurrency ([`docs/spikes/0003-ssi-internal-tables.md`](docs/spikes/0003-ssi-internal-tables.md))
