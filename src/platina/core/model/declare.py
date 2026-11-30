@@ -18,7 +18,7 @@ from typing import Any, Never
 
 from platina.core.errors import UsageError
 from platina.core.model.fields import NO_DEFAULT, Col, FieldSpec, immutable_field, is_field
-from platina.core.model.kinds import DeclaringKind, DescriptorKind, FieldKind
+from platina.core.model.kinds import DeclaringKind, DescriptorKind, FieldKind, RelationKind
 from platina.core.model.messages import (
     EVALUABLE,
     RELATION_SHAPES,
@@ -84,8 +84,21 @@ def reject_inherited_fields(cls: type[object], kind: DeclaringKind, /) -> None:
 
 def annotated_fields(cls: type[object], /, *, kind: DeclaringKind) -> tuple[str, ...]:
     """The names of ``cls``'s own fields in declaration order, after the annotation checks;
-    with ``relations`` (an entity) ``Rel[...]`` / ``Owned[...]`` are fields too."""
+    with ``relations`` (an entity) ``Rel[...]`` / ``Owned[...]`` are fields too. The rules run
+    name by name, so the first mistake in declaration order is the one reported."""
     annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+    _reject_string_annotations(cls, annotations)
+    written_as = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)
+    for name, annotation in annotations.items():
+        _reject_unevaluated(cls, name, annotation, written_as[name])
+        _reject_relation_on_record(cls, name, annotation, written_as[name], kind)
+        _reject_not_a_field(cls, name, annotation, written_as[name], kind)
+        _reject_quoted_name(cls, name, annotation, written_as[name])
+    _reject_unannotated(cls, annotations)
+    return tuple(annotations)
+
+
+def _reject_string_annotations(cls: type[object], annotations: dict[str, Any]) -> None:
     written = [name for name, annotation in annotations.items() if isinstance(annotation, str)]
     if written:
         raise UsageError(
@@ -96,35 +109,50 @@ def annotated_fields(cls: type[object], /, *, kind: DeclaringKind) -> tuple[str,
             hint="remove the quotes or the `from __future__ import annotations`: Python 3.14 "
             "evaluates annotations lazily without them",
         )
-    written_as = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)
-    for name, annotation in annotations.items():
-        if isinstance(annotation, annotationlib.ForwardRef) and _names_field(written_as[name]):
-            raise _not_evaluated(cls, name, written_as[name], annotation)
-        origin = typing.get_origin(annotation)
-        if origin in (Rel, Owned) and kind != "entity":
-            raise UsageError(
-                f"{cls.__qualname__}.{name} is annotated {written_as[name]}: {a(kind)} "
-                "has no relations",
-                entity=cls,
-                field=name,
-                hint=f"declare relations on an entity; {a(kind)}'s fields are `Col[...]`",
-            )
-        if origin not in (Col, Rel, Owned):
-            raise UsageError(
-                f"{cls.__qualname__}.{name} is annotated {written_as[name]}, not Col[...]",
-                entity=cls,
-                field=name,
-                hint=field_annotation_hint(kind, name),
-            )
-        if _has_quoted_name(annotation):
-            raise UsageError(
-                f"{cls.__qualname__}.{name} quotes a type inside its annotation "
-                f"({written_as[name]})",
-                entity=cls,
-                field=name,
-                hint="remove the quotes: Python 3.14 evaluates annotations lazily, so a name "
-                "defined later in the module needs none",
-            )
+
+
+def _reject_unevaluated(cls: type[object], name: str, annotation: object, written: str) -> None:
+    if isinstance(annotation, annotationlib.ForwardRef) and _names_field(written):
+        raise _not_evaluated(cls, name, written, annotation)
+
+
+def _reject_relation_on_record(
+    cls: type[object], name: str, annotation: object, written: str, kind: DeclaringKind
+) -> None:
+    if typing.get_origin(annotation) in (Rel, Owned) and kind != "entity":
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written}: {a(kind)} has no relations",
+            entity=cls,
+            field=name,
+            hint=f"declare relations on an entity; {a(kind)}'s fields are `Col[...]`",
+        )
+
+
+def _reject_not_a_field(
+    cls: type[object], name: str, annotation: object, written: str, kind: DeclaringKind
+) -> None:
+    if typing.get_origin(annotation) not in (Col, Rel, Owned):
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written}, not Col[...]",
+            entity=cls,
+            field=name,
+            hint=field_annotation_hint(kind, name),
+        )
+
+
+def _reject_quoted_name(cls: type[object], name: str, annotation: object, written: str) -> None:
+    if _has_quoted_name(annotation):
+        raise UsageError(
+            f"{cls.__qualname__}.{name} quotes a type inside its annotation ({written})",
+            entity=cls,
+            field=name,
+            hint="remove the quotes: Python 3.14 evaluates annotations lazily, so a name "
+            "defined later in the module needs none",
+        )
+
+
+def _reject_unannotated(cls: type[object], annotations: dict[str, Any]) -> None:
+    """A ``Col`` or a relation in the class body without an annotation."""
     stray = [
         name
         for name, attr in cls.__dict__.items()
@@ -137,7 +165,6 @@ def annotated_fields(cls: type[object], /, *, kind: DeclaringKind) -> tuple[str,
             field=stray[0],
             hint=unannotated_hint(_descriptor_kind(cls.__dict__[stray[0]]), stray[0]),
         )
-    return tuple(annotations)
 
 
 def _names_field(written: str) -> bool:
@@ -214,10 +241,28 @@ def field(
     """The ``Col`` of field ``name``: created for a bare annotation, checked otherwise."""
     attr = cls.__dict__.get(name, NO_DEFAULT)
     if attr is NO_DEFAULT:
-        col: Col[Any] = Col(FieldSpec("column"))
-        setattr(cls, name, col)
-        col.__set_name__(cls, name)
-        return col
+        return _created_column(cls, name)
+    _reject_relation_specifier(cls, name, attr, kind)
+    col = _declared_column(cls, name, attr)
+    spec = col.spec()
+    _reject_specifier_kind(cls, name, spec, kinds, kind)
+    _reject_server_default(cls, name, spec, kind, allowed=server_default)
+    _reject_both_defaults(cls, name, spec)
+    _reject_unhashable_default(cls, name, spec)
+    return col
+
+
+def _created_column(cls: type[object], name: str) -> Col[Any]:
+    """The ``Col`` of a bare annotation, set on the class and named."""
+    col: Col[Any] = Col(FieldSpec("column"))
+    setattr(cls, name, col)
+    col.__set_name__(cls, name)
+    return col
+
+
+def _reject_relation_specifier(
+    cls: type[object], name: str, attr: object, kind: DeclaringKind
+) -> None:
     if is_relation_field(attr):
         raise UsageError(
             f"{cls.__qualname__}.{name} is annotated Col[...] but declared with "
@@ -226,6 +271,10 @@ def field(
             field=name,
             hint=RELATION_SPECIFIER_ON_COL_HINTS[kind],
         )
+
+
+def _declared_column(cls: type[object], name: str, attr: object) -> Col[Any]:
+    """``attr`` itself, after checking it is a field specifier's ``Col`` (not a plain default)."""
     if not is_field(attr):
         raise UsageError(
             f"{cls.__qualname__}.{name} has a plain default",
@@ -233,7 +282,12 @@ def field(
             field=name,
             hint=f"give the default through the field specifier: `{name}: Col[...] = column(default=...)`",
         )
-    spec = attr.spec()
+    return attr
+
+
+def _reject_specifier_kind(
+    cls: type[object], name: str, spec: FieldSpec, kinds: tuple[FieldKind, ...], kind: str
+) -> None:
     if spec.kind not in kinds:
         allowed = " or ".join(f"`{k}(...)`" for k in kinds)
         raise UsageError(
@@ -243,13 +297,21 @@ def field(
             field=name,
             hint=f"a {kind}'s fields are declared with {allowed} or a bare `Col[...]`",
         )
-    if spec.server_default is not None and not server_default:
+
+
+def _reject_server_default(
+    cls: type[object], name: str, spec: FieldSpec, kind: str, *, allowed: bool
+) -> None:
+    if spec.server_default is not None and not allowed:
         raise UsageError(
             f"{cls.__qualname__}.{name} has a server default, which a {kind} cannot have",
             entity=cls,
             field=name,
             hint=f"a {kind} is complete when it is built: give a default with `column(default=...)`",
         )
+
+
+def _reject_both_defaults(cls: type[object], name: str, spec: FieldSpec) -> None:
     if spec.server_default is not None and spec.default is not NO_DEFAULT:
         raise UsageError(
             f"{cls.__qualname__}.{name} has both a default and a server default",
@@ -258,6 +320,9 @@ def field(
             hint="keep one: `column(default=...)` (set by the constructor) or "
             "`column(server_default=...)` (set by the database)",
         )
+
+
+def _reject_unhashable_default(cls: type[object], name: str, spec: FieldSpec) -> None:
     if spec.default is not NO_DEFAULT and not _hashable(spec.default):
         raise UsageError(
             f"{cls.__qualname__}.{name} has an unhashable default "
@@ -266,7 +331,6 @@ def field(
             field=name,
             hint="use an immutable default (a tuple, a frozenset, a value object)",
         )
-    return attr
 
 
 def _hashable(default: object) -> bool:
@@ -332,13 +396,43 @@ def claim_record(cls: type[object], names: tuple[str, ...], /) -> None:
 def record_members(
     cls: type[object], names: tuple[str, ...], kind: DeclaringKind, /, *, ordered: bool
 ) -> dict[str, object]:
-    """The generated members of a value or an event, stored in the instance ``__dict__``."""
+    """The generated members of a value or an event, stored in the instance ``__dict__``. Each
+    function is built for ``cls`` alone, since :func:`install` names it after the class."""
     signature = keyword_signature(cls, names)
+    fields_of = _fields_of(names)
+    members: dict[str, object] = {
+        "__init__": _record_init(cls, kind, signature),
+        "__eq__": _record_eq(fields_of),
+        "__hash__": _record_hash(fields_of),
+        "__setattr__": _record_setattr(),
+        "__delattr__": _record_delattr(),
+        "__signature__": signature,
+        "__match_args__": (),
+    }
+    if ordered:
+        members |= _record_ordering(fields_of)
+    if "__repr__" not in cls.__dict__:
+        members["__repr__"] = _record_repr(names, fields_of)
+    members["__init_subclass__"] = _record_init_subclass(cls, kind)
+    return members
+
+
+type _FieldsOf = Callable[[object], tuple[object, ...]]
+
+
+def _fields_of(names: tuple[str, ...]) -> _FieldsOf:
+    """The field values of an instance, in declaration order."""
 
     def fields_of(instance: object) -> tuple[object, ...]:
         stored = instance.__dict__
         return tuple(stored[name] for name in names)
 
+    return fields_of
+
+
+def _record_init(
+    cls: type[object], kind: DeclaringKind, signature: inspect.Signature
+) -> Callable[..., None]:
     def __init__(self: object, /, *args: object, **kwargs: object) -> None:
         if self.__dict__:
             raise UsageError(
@@ -348,13 +442,27 @@ def record_members(
             )
         self.__dict__.update(bind(cls, signature, args, kwargs))
 
+    return __init__
+
+
+def _record_eq(fields_of: _FieldsOf) -> Callable[[object, object], bool]:
     def __eq__(self: object, other: object, /) -> bool:
         if type(other) is not type(self):
             return NotImplemented
         return fields_of(self) == fields_of(other)
 
+    return __eq__
+
+
+def _record_hash(fields_of: _FieldsOf) -> Callable[[object], int]:
     def __hash__(self: object, /) -> int:
         return hash(fields_of(self))
+
+    return __hash__
+
+
+def _record_ordering(fields_of: _FieldsOf) -> dict[str, object]:
+    """``__lt__`` / ``__le__`` / ``__gt__`` / ``__ge__`` by the field tuple."""
 
     def ordering(
         compare: Callable[[tuple[object, ...], tuple[object, ...]], bool],
@@ -366,17 +474,40 @@ def record_members(
 
         return method
 
+    return {
+        "__lt__": ordering(lambda a, b: a < b),
+        "__le__": ordering(lambda a, b: a <= b),
+        "__gt__": ordering(lambda a, b: a > b),
+        "__ge__": ordering(lambda a, b: a >= b),
+    }
+
+
+def _record_repr(names: tuple[str, ...], fields_of: _FieldsOf) -> Callable[[object], str]:
     def __repr__(self: object, /) -> str:
         shown = ", ".join(
             f"{name}={value!r}" for name, value in zip(names, fields_of(self), strict=True)
         )
         return f"{type(self).__qualname__}({shown})"
 
+    return __repr__
+
+
+def _record_setattr() -> Callable[[object, str, object], Never]:
     def __setattr__(self: object, name: str, value: object, /) -> Never:
         raise immutable_field(type(self), name)
 
+    return __setattr__
+
+
+def _record_delattr() -> Callable[[object, str], Never]:
     def __delattr__(self: object, name: str, /) -> Never:
         raise immutable_field(type(self), name, verb="deleted")
+
+    return __delattr__
+
+
+def _record_init_subclass(cls: type[object], kind: DeclaringKind) -> classmethod[Any, ..., Never]:
+    """A subclass of the record is rejected when it is defined."""
 
     def __init_subclass__(subclass: type[object], /, **kwargs: object) -> Never:
         raise UsageError(
@@ -386,27 +517,8 @@ def record_members(
             f"{cls.__qualname__} in a field",
         )
 
-    members: dict[str, object] = {
-        "__init__": __init__,
-        "__eq__": __eq__,
-        "__hash__": __hash__,
-        "__setattr__": __setattr__,
-        "__delattr__": __delattr__,
-        "__signature__": signature,
-        "__match_args__": (),
-    }
-    if ordered:
-        members |= {
-            "__lt__": ordering(lambda a, b: a < b),
-            "__le__": ordering(lambda a, b: a <= b),
-            "__gt__": ordering(lambda a, b: a > b),
-            "__ge__": ordering(lambda a, b: a >= b),
-        }
-    if "__repr__" not in cls.__dict__:
-        members["__repr__"] = __repr__
     name_after(cls, "__init_subclass__", __init_subclass__)
-    members["__init_subclass__"] = classmethod(__init_subclass__)
-    return members
+    return classmethod(__init_subclass__)
 
 
 def relation_names(cls: type[object], names: tuple[str, ...], /) -> tuple[str, ...]:
@@ -422,7 +534,21 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
     annotation = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)[name]
     written = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)[name]
     owned = typing.get_origin(annotation) is Owned
-    expected = RELATION_SPECIFIERS[owned]
+    attr = _declared_relation(cls, name, written, owned=owned)
+    kind = attr.spec().kind
+    _reject_specifier_mismatch(cls, name, written, kind, owned=owned)
+    (shape,) = typing.get_args(annotation)
+    _reject_list_on_many_to_one(cls, name, written, kind, shape)
+    for target in _shape_targets(cls, name, written, kind, shape):
+        _reject_entity_base_target(cls, name, written, target)
+        _reject_non_entity_target(cls, name, written, target)
+    return attr
+
+
+def _declared_relation(
+    cls: type[object], name: str, written: str, *, owned: bool
+) -> Rel[Any] | Owned[Any]:
+    """The class attribute, after checking it is a relation specifier's ``Rel`` / ``Owned``."""
     attr = cls.__dict__.get(name, NO_DEFAULT)
     if not is_relation_field(attr):
         declared = (
@@ -436,9 +562,14 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
             f"{cls.__qualname__}.{name} is annotated {written} but has {declared}",
             entity=cls,
             field=name,
-            hint=f"declare it with {expected}",
+            hint=f"declare it with {RELATION_SPECIFIERS[owned]}",
         )
-    kind = attr.spec().kind
+    return attr
+
+
+def _reject_specifier_mismatch(
+    cls: type[object], name: str, written: str, kind: RelationKind, *, owned: bool
+) -> None:
     if owned != (kind == "owns_many"):
         raise UsageError(
             f"{cls.__qualname__}.{name} is annotated {written} but declared with {kind}(...)",
@@ -447,7 +578,11 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
             hint="an owned relation is `Owned[list[E]] = owns_many(...)`; a relation that is not "
             "owned is `Rel[...]` with many_to_one(via=...) or one_to_many(...)",
         )
-    (shape,) = typing.get_args(annotation)
+
+
+def _reject_list_on_many_to_one(
+    cls: type[object], name: str, written: str, kind: RelationKind, shape: object
+) -> None:
     if kind == "many_to_one" and any(typing.get_origin(member) is list for member in _rows(shape)):
         raise UsageError(
             f"{cls.__qualname__}.{name} is annotated {written}, but many_to_one(...) is one row",
@@ -456,6 +591,12 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
             hint="annotate it `Rel[E]`, or `Rel[E | None]` over a nullable key; the rows that "
             "point here are `Rel[list[E]] = one_to_many(...)`",
         )
+
+
+def _shape_targets(
+    cls: type[object], name: str, written: str, kind: RelationKind, shape: object
+) -> tuple[object, ...]:
+    """The entity names in ``T``, after checking ``T`` has exactly the shape ``kind`` takes."""
     targets = _one_row(shape) if kind == "many_to_one" else _list_of_one(shape)
     if targets is None:
         exact = RELATION_SHAPES[kind]
@@ -467,25 +608,29 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
             hint=f"annotate it `{exact}`, where E names one entity class: no `Annotated`, union "
             "or alias around it",
         )
-    for target in targets:
-        if isinstance(target, type) and ENTITY_MARKER in target.__dict__:
-            raise UsageError(
-                f"{cls.__qualname__}.{name} is annotated {written}, but Entity is the base of "
-                "entities, not one",
-                entity=cls,
-                field=name,
-                hint="name the entity class the relation points to",
-            )
-        if isinstance(target, type) and not is_entity_class(target):
-            label = "None" if target is types.NoneType else target.__qualname__
-            raise UsageError(
-                f"{cls.__qualname__}.{name} is annotated {written}, but {label} is "
-                "not an entity class",
-                entity=cls,
-                field=name,
-                hint="a relation points to an entity: name its class",
-            )
-    return attr
+    return targets
+
+
+def _reject_entity_base_target(cls: type[object], name: str, written: str, target: object) -> None:
+    if isinstance(target, type) and ENTITY_MARKER in target.__dict__:
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written}, but Entity is the base of "
+            "entities, not one",
+            entity=cls,
+            field=name,
+            hint="name the entity class the relation points to",
+        )
+
+
+def _reject_non_entity_target(cls: type[object], name: str, written: str, target: object) -> None:
+    if isinstance(target, type) and not is_entity_class(target):
+        label = "None" if target is types.NoneType else target.__qualname__
+        raise UsageError(
+            f"{cls.__qualname__}.{name} is annotated {written}, but {label} is not an entity class",
+            entity=cls,
+            field=name,
+            hint="a relation points to an entity: name its class",
+        )
 
 
 def _list_of_one(shape: object) -> tuple[object, ...] | None:

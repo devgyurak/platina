@@ -31,16 +31,16 @@ import inspect
 import types
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Never, Self, dataclass_transform
+from typing import Any, Never, Self, dataclass_transform
 from uuid import UUID
 
 from platina.core.changes.types import Changes, Op, RelOp, RowSet
 from platina.core.errors import UsageError
 from platina.core.expr.pred import Pred
 from platina.core.model import declare
-from platina.core.model.fields import FieldSpec, immutable_field
+from platina.core.model.fields import Col, FieldSpec, immutable_field
 from platina.core.model.kinds import FieldKind
-from platina.core.model.relations import is_relation_field
+from platina.core.model.relations import Owned, Rel, is_relation_field
 from platina.core.model.specifiers import (
     column,
     embedded,
@@ -159,6 +159,28 @@ def _pending(cls: type[object], name: str) -> NotImplementedError:
 
 
 def _declare(cls: type[Entity], table: object, aggregate_root: object) -> None:
+    """The class-creation rules of an entity, in order, then its layout and claims."""
+    _reject_bases(cls)
+    checked_table = _checked_table(cls, table)
+    checked_root = _checked_aggregate_root(cls, aggregate_root)
+    _reject_reserved(cls)
+    declare.reject_generated(cls, _GENERATED, "Entity")
+    declare.reject_generated(cls, _INTERNAL, "Entity")
+    declare.reject_post_init(cls, "Entity")
+    declared = declare.annotated_fields(cls, kind="entity")
+    relation_names = declare.relation_names(cls, declared)
+    checked = _checked_members(cls, declared, relation_names)
+    names = tuple(name for name in declared if name not in relation_names)
+    relations = tuple(item for item in checked if is_relation_field(item))
+    cols = tuple(item for item in checked if not is_relation_field(item))
+    specs = tuple(col.spec() for col in cols)
+    key = _key_index(cls, names, specs)
+    _reject_key_generation(cls, names[key], specs[key])
+    layout = _layout(cls, checked_table, checked_root, names, specs, key)
+    _claim(cls, cols, relations, layout)
+
+
+def _reject_bases(cls: type[object]) -> None:
     if cls.__bases__ != (Entity,):
         bases = ", ".join(base.__qualname__ for base in cls.__bases__)
         raise UsageError(
@@ -167,35 +189,43 @@ def _declare(cls: type[Entity], table: object, aggregate_root: object) -> None:
             hint="declare each entity directly on Entity; share code through functions, not "
             "base classes",
         )
+
+
+def _checked_table(cls: type[object], table: object) -> str:
     if not isinstance(table, str) or not table:
         raise UsageError(
             f"{cls.__qualname__}'s table= must be a non-empty string, got {table!r}",
             entity=cls,
             hint=f'class {cls.__qualname__}(Entity, table="...")',
         )
+    return table
+
+
+def _checked_aggregate_root(cls: type[object], aggregate_root: object) -> bool:
     if not isinstance(aggregate_root, bool):
         raise UsageError(
             f"{cls.__qualname__}'s aggregate_root= must be True or False, got {aggregate_root!r}",
             entity=cls,
             hint="aggregate_root=True declares the root of an aggregate (ADR-0010)",
         )
-    _reject_reserved(cls)
-    declare.reject_generated(cls, _GENERATED, "Entity")
-    declare.reject_generated(cls, _INTERNAL, "Entity")
-    declare.reject_post_init(cls, "Entity")
-    declared = declare.annotated_fields(cls, kind="entity")
-    relation_names = declare.relation_names(cls, declared)
-    # One pass in declaration order, so the first mistake is reported whatever its kind.
-    checked = [
+    return aggregate_root
+
+
+def _checked_members(
+    cls: type[object], declared: tuple[str, ...], relation_names: tuple[str, ...]
+) -> list[Col[Any] | Rel[Any] | Owned[Any]]:
+    """Each field and relation, checked in one pass in declaration order, so the first mistake
+    is reported whatever its kind."""
+    return [
         declare.relation(cls, name)
         if name in relation_names
         else declare.field(cls, name, kinds=_KINDS, kind="entity", server_default=True)
         for name in declared
     ]
-    names = tuple(name for name in declared if name not in relation_names)
-    relations = tuple(item for item in checked if is_relation_field(item))
-    cols = tuple(item for item in checked if not is_relation_field(item))
-    specs = tuple(col.spec() for col in cols)
+
+
+def _key_index(cls: type[object], names: tuple[str, ...], specs: tuple[FieldSpec, ...]) -> int:
+    """The position of the one ``pk()`` field."""
     keys = [index for index, spec in enumerate(specs) if spec.kind == "pk"]
     if len(keys) != 1:
         found = ", ".join(names[index] for index in keys) or "none"
@@ -204,24 +234,46 @@ def _declare(cls: type[Entity], table: object, aggregate_root: object) -> None:
             entity=cls,
             hint='declare the key once: `id: Col[Id[Order]] = pk()` (or pk(generated="identity"))',
         )
-    key_spec = specs[keys[0]]
-    if key_spec.generated not in ("uuid7", "identity"):
+    return keys[0]
+
+
+def _reject_key_generation(cls: type[object], name: str, spec: FieldSpec) -> None:
+    if spec.generated not in ("uuid7", "identity"):
         raise UsageError(
-            f"{cls.__qualname__}.{names[keys[0]]} has pk(generated={key_spec.generated!r})",
+            f"{cls.__qualname__}.{name} has pk(generated={spec.generated!r})",
             entity=cls,
-            field=names[keys[0]],
+            field=name,
             hint='generated= is "uuid7" (client-side, the default) or "identity" (the database)',
         )
+
+
+def _layout(
+    cls: type[object],
+    table: str,
+    aggregate_root: bool,
+    names: tuple[str, ...],
+    specs: tuple[FieldSpec, ...],
+    key: int,
+) -> Layout:
     parameters = tuple(name for name, spec in zip(names, specs, strict=True) if _is_parameter(spec))
-    layout = Layout(
+    return Layout(
         table=table,
         aggregate_root=aggregate_root,
         names=names,
         specs=specs,
-        key=keys[0],
+        key=key,
         signature=declare.keyword_signature(cls, parameters),
         parameters=frozenset(parameters),
     )
+
+
+def _claim(
+    cls: type[object],
+    cols: tuple[Col[Any], ...],
+    relations: tuple[Rel[Any] | Owned[Any], ...],
+    layout: Layout,
+) -> None:
+    """Install the readers and the layout: the entity now owns its fields and relations."""
     for index, col in enumerate(cols):
         col.claim(_reader(cls, index, layout))
     for relation in relations:
