@@ -18,14 +18,16 @@ import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Generic, Literal, Never, Self, TypeIs, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, Never, Self, TypeIs, TypeVar, overload
 
 from platina.core.changes.types import Op, build_op
 from platina.core.errors import UsageError
-from platina.core.expr.nodes import Node
+from platina.core.expr.nodes import Compare, CompareOp, InValues, IsNull, Node, Param
 from platina.core.expr.operand import Expr, is_operand
+from platina.core.expr.pred import Pred, UseIsNull, build_pred
 from platina.core.expr.refs import ColumnRef
-from platina.core.schema.types import EnumAs, Generated, is_entity_class
+from platina.core.model.checks import accepts, mismatch_hint, runtime_class, without_none
+from platina.core.schema.types import EnumAs, Generated, is_entity_class, is_value_class
 
 _O_co = TypeVar("_O_co", covariant=True)
 _T = TypeVar("_T")
@@ -62,6 +64,14 @@ class FieldSpec:
 
 type Reader = Callable[[object, str], object]
 """Reads the value of field ``name`` from an instance of a claimed class."""
+
+
+def _column_in(column: Column[Any, Any], /, *values: object) -> Pred[Any]:
+    """``Order.status.in_(PAID, SHIPPED)``: the run-time ``Column.in_``. The types require one
+    value, so a list is starred (``in_(*skus)``); an empty unpacking is valid here and builds a
+    predicate that is always false (maintainer, 2026-12-01). Defined outside the class so that
+    both checkers check it (the class shows them the typed signature)."""
+    return _in(column, values)
 
 
 class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
@@ -145,6 +155,16 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
                 f"{_field_label(ref)} is the version column, which the engine sets",
                 "the engine bumps version on every write; check it with expected_version",
             )
+        if value is None:
+            _, nullable = without_none(value_type(self, operation=f"{_field_label(ref)}.to()"))
+            if not nullable:
+                raise _usage(
+                    ref,
+                    f"{_field_label(ref)} is never NULL, so .to(None) cannot be written",
+                    "pass a value, or declare the column nullable (`Col[T | None]`)",
+                )
+        else:
+            _check_value(self, value, f"{_field_label(ref)}.to()")
         return build_op(ref, "to", value)
 
     @overload
@@ -173,7 +193,7 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
                 "embedded value through its path (`Wallet.balance.path(Money.amount).add(...)`)",
             )
         declared = value_type(self, operation=f"{_field_label(ref)}.add()")
-        base, nullable = _without_none(declared)
+        base, nullable = without_none(declared)
         if not any(base is number for number in _NUMBERS):
             raise _usage(
                 ref,
@@ -187,6 +207,7 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
                 "assign the new value with .to(...) after reading it, or declare the column "
                 "non-null",
             )
+        _check_value(self, delta, f"{_field_label(ref)}.add()")
         return build_op(ref, "add", delta)
 
     def path[U](self, field: Column[_T, U], /) -> Column[_O_co, U]:
@@ -218,7 +239,7 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
                 "pass the value's field by class access: `Order.total.path(Money.amount)`",
             )
         part = field.__platina_ref__
-        holder, nullable = _without_none(value_type(self, operation=f"{_field_label(ref)}.path()"))
+        holder, nullable = without_none(value_type(self, operation=f"{_field_label(ref)}.path()"))
         if nullable:
             raise _usage(
                 ref,
@@ -234,6 +255,128 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
             )
         result: Column[_O_co, U] = Column(ColumnRef(ref.owner, ref.name, part))
         return result
+
+    # --- comparisons (design 8.2; spike 0008 V-D6) ----------------------------------------
+    # A value is exactly ``T``; two columns compare when their value types are equal, up to
+    # nullability; ``== None`` / ``!= None`` are typed ``UseIsNull`` (not a predicate). The
+    # ``override`` / ``reportIncompatibleMethodOverride`` suppressions are spike 0001 L2:
+    # ``__eq__`` / ``__ne__`` return a predicate, not the ``bool`` of ``object``.
+
+    def is_null[U](self: Column[_O_co, U | None], /) -> Pred[_O_co]:
+        """``Order.paid_at.is_null()``: only on a nullable column (a type error otherwise)."""
+        return _null_test(self, negated=False)
+
+    def is_not_null[U](self: Column[_O_co, U | None], /) -> Pred[_O_co]:
+        """``Order.paid_at.is_not_null()``."""
+        return _null_test(self, negated=True)
+
+    @overload  # type: ignore[override]  # spike 0001 L2: __eq__ does not return bool
+    def __eq__(self, other: None, /) -> UseIsNull: ...
+    @overload
+    def __eq__[O2](self, other: Column[O2, _T], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __eq__[O2](self, other: Column[O2, _T | None], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __eq__[O2, U](
+        self: Column[_O_co, U | None], other: Column[O2, U], /
+    ) -> Pred[_O_co | O2]: ...
+    @overload
+    def __eq__(self, other: _T, /) -> Pred[_O_co]: ...
+    def __eq__(self, other: object, /) -> Pred[Any] | UseIsNull:  # pyright: ignore[reportIncompatibleMethodOverride]  # spike 0001 L2
+        return _compare(self, "eq", other)
+
+    @overload  # type: ignore[override]  # spike 0001 L2: __ne__ does not return bool
+    def __ne__(self, other: None, /) -> UseIsNull: ...
+    @overload
+    def __ne__[O2](self, other: Column[O2, _T], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __ne__[O2](self, other: Column[O2, _T | None], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __ne__[O2, U](
+        self: Column[_O_co, U | None], other: Column[O2, U], /
+    ) -> Pred[_O_co | O2]: ...
+    @overload
+    def __ne__(self, other: _T, /) -> Pred[_O_co]: ...
+    def __ne__(self, other: object, /) -> Pred[Any] | UseIsNull:  # pyright: ignore[reportIncompatibleMethodOverride]  # spike 0001 L2
+        return _compare(self, "ne", other)
+
+    @overload
+    def __lt__[O2](self, other: Column[O2, _T], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __lt__[O2](self, other: Column[O2, _T | None], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __lt__[O2, U](
+        self: Column[_O_co, U | None], other: Column[O2, U], /
+    ) -> Pred[_O_co | O2]: ...
+    @overload
+    def __lt__(self, other: _T, /) -> Pred[_O_co]: ...
+    def __lt__(self, other: object, /) -> Pred[Any]:
+        return _compare(self, "lt", other)
+
+    @overload
+    def __le__[O2](self, other: Column[O2, _T], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __le__[O2](self, other: Column[O2, _T | None], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __le__[O2, U](
+        self: Column[_O_co, U | None], other: Column[O2, U], /
+    ) -> Pred[_O_co | O2]: ...
+    @overload
+    def __le__(self, other: _T, /) -> Pred[_O_co]: ...
+    def __le__(self, other: object, /) -> Pred[Any]:
+        return _compare(self, "le", other)
+
+    @overload
+    def __gt__[O2](self, other: Column[O2, _T], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __gt__[O2](self, other: Column[O2, _T | None], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __gt__[O2, U](
+        self: Column[_O_co, U | None], other: Column[O2, U], /
+    ) -> Pred[_O_co | O2]: ...
+    @overload
+    def __gt__(self, other: _T, /) -> Pred[_O_co]: ...
+    def __gt__(self, other: object, /) -> Pred[Any]:
+        return _compare(self, "gt", other)
+
+    @overload
+    def __ge__[O2](self, other: Column[O2, _T], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __ge__[O2](self, other: Column[O2, _T | None], /) -> Pred[_O_co | O2]: ...
+    @overload
+    def __ge__[O2, U](
+        self: Column[_O_co, U | None], other: Column[O2, U], /
+    ) -> Pred[_O_co | O2]: ...
+    @overload
+    def __ge__(self, other: _T, /) -> Pred[_O_co]: ...
+    def __ge__(self, other: object, /) -> Pred[Any]:
+        return _compare(self, "ge", other)
+
+    if TYPE_CHECKING:
+
+        def in_(self, value: _T, /, *values: _T) -> Pred[_O_co]:
+            """``Order.status.in_(PAID, SHIPPED)``; a list is starred (``in_(*skus)``)."""
+            ...
+
+    else:
+        in_ = _column_in
+
+    # Unhashable: ``__eq__`` builds predicates. Spelled with an annotation so that pyright sees
+    # ``None`` too (``= None`` alone under ``type: ignore`` leaves pyright with ``object``'s).
+    __hash__: None = None  # type: ignore[assignment]  # pyright: ignore[reportIncompatibleMethodOverride]  # unhashable on purpose, design 8.2
+
+    def __bool__(self) -> bool:
+        """A column has no truth value (maintainer, 2026-12-01): ``if Order.active:`` and
+        ``not Order.active`` raise instead of being always true / false."""
+        ref = self.__platina_ref__
+        access = _access(ref)
+        hint = (
+            f"to branch on a value, read it from an instance "
+            f"(`{ref.owner.__qualname__.lower()}.{_field_path(ref)}`)"
+        )
+        if _is_bool_column(self):
+            hint = f"`not {access}` is `{access} == False` (and `{access} == True`); {hint}"
+        raise _usage(ref, f"the column {_field_label(ref)} has no truth value", hint)
 
     def __setattr__(self, name: str, value: object, /) -> Never:
         raise _immutable_column(self.__platina_ref__)
@@ -378,6 +521,10 @@ def _is_defined(tp: object) -> bool:
         return _is_defined(typing.get_args(tp)[0])
     if isinstance(tp, annotationlib.ForwardRef):
         return False
+    if isinstance(tp, typing.TypeAliasType):  # `type MaybeLater = Later | None` before `Later`
+        return _is_defined(
+            annotationlib.call_evaluate_function(tp.evaluate_value, annotationlib.Format.FORWARDREF)
+        )
     if typing.get_origin(tp) in (typing.Union, types.UnionType):
         return all(_is_defined(arg) for arg in typing.get_args(tp))
     return True
@@ -454,36 +601,12 @@ def _reject_record_owner(ref: ColumnRef, operation: str) -> None:
 
 # The two helpers below take ``object`` on purpose: they guard callers the types did not stop
 # (untyped code), and pyright strict calls the same checks on the typed parameters unnecessary.
-def _is_column(value: object) -> bool:
+def _is_column(value: object) -> TypeIs[Column[Any, Any]]:
     return isinstance(value, Column)
 
 
 def _same(first: object, second: object) -> bool:
     return first is second
-
-
-def _members(tp: object) -> tuple[object, ...]:
-    """The members of ``tp`` as the type checkers see it: ``Annotated[...]`` stripped, a PEP 695
-    ``type`` alias replaced by its value (``FORWARDREF``) and unions flattened; one member for a
-    type that is not a union."""
-    if typing.get_origin(tp) is typing.Annotated:
-        return _members(typing.get_args(tp)[0])
-    if isinstance(tp, typing.TypeAliasType):
-        value = annotationlib.call_evaluate_function(
-            tp.evaluate_value, annotationlib.Format.FORWARDREF
-        )
-        return _members(value)
-    if typing.get_origin(tp) in (typing.Union, types.UnionType):
-        return tuple(member for arg in typing.get_args(tp) for member in _members(arg))
-    return (tp,)
-
-
-def _without_none(tp: object) -> tuple[object, bool]:
-    """``(T, nullable)``: the one member of ``tp`` that is not ``None`` (``tp`` itself when there
-    are several), and whether ``None`` is a member."""
-    members = _members(tp)
-    rest = tuple(member for member in members if member is not type(None))
-    return (rest[0] if len(rest) == 1 else tp), len(rest) < len(members)
 
 
 def _type_name(tp: object) -> str:
@@ -502,3 +625,175 @@ _KIND_NAMES: Mapping[FieldKind, str] = types.MappingProxyType(
         "version": "the version column",
     }
 )
+
+
+# --------------------------------------------------------------------------- comparisons
+
+_SYMBOLS: Mapping[CompareOp, str] = types.MappingProxyType(
+    {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
+)
+_ORDERING: tuple[CompareOp, ...] = ("lt", "le", "gt", "ge")
+
+
+def _compare(column: Column[Any, Any], op: CompareOp, other: object) -> Pred[Any]:
+    """The shared run-time body of the six operators. Checks, in order: the kind of either
+    column (a field of a value or an event, a whole embedded value, enum ordering), ``None``, an
+    operand that is not a column, and the value type (maintainer, 2026-12-01)."""
+    ref = column.__platina_ref__
+    operation = f"{_field_label(ref)} {_SYMBOLS[op]}"
+    _reject_compared_kind(column, op, operation)
+    if _is_column(other):
+        _reject_compared_kind(other, op, operation)
+    if other is None:
+        _, nullable = without_none(value_type(column, operation=operation))
+        if op not in ("eq", "ne") and nullable:
+            raise _usage(
+                ref,
+                f"{operation} None is never true in SQL",
+                f"test for NULL with {_access(ref)}.is_null()",
+            )
+        if nullable:
+            test = "is_null()" if op == "eq" else "is_not_null()"
+            raise _usage(
+                ref,
+                f"{operation} None is not a null test",
+                f"write {_access(ref)}.{test}",
+            )
+        raise _usage(
+            ref,
+            f"{operation} None: {_field_label(ref)} is never NULL",
+            "the column is not nullable, so the comparison is never true; remove it",
+        )
+    if _is_column(other):
+        right_ref = column_ref(other)
+        left_class = _value_class(column, operation)
+        right_class = _value_class(other, operation)
+        if left_class is not right_class:
+            raise _usage(
+                ref,
+                f"{operation} {_field_label(right_ref)} compares {left_class.__qualname__} "
+                f"with {right_class.__qualname__}",
+                "columns compare only when their value types are the same (a numeric cast is "
+                "#89's)",
+            )
+        return build_pred(Compare(op, ref, right_ref))
+    if is_operand(other):
+        raise _usage(
+            ref,
+            f"{operation} takes a value or a column, not {type(other).__qualname__}",
+            "compare a column with a value or another column; pass predicates to where(...)",
+        )
+    _check_value(column, other, operation)
+    return build_pred(Compare(op, ref, Param(other)))
+
+
+def _null_test(column: Column[Any, Any], *, negated: bool) -> Pred[Any]:
+    ref = column.__platina_ref__
+    operation = f"{_field_label(ref)}.{'is_not_null' if negated else 'is_null'}()"
+    _reject_compared_kind(column, "eq", operation)
+    _, nullable = without_none(value_type(column, operation=operation))
+    if not nullable:
+        raise _usage(
+            ref,
+            f"{operation}: {_field_label(ref)} is never NULL",
+            "the column is not nullable, so the test has one answer; remove it",
+        )
+    return build_pred(IsNull(ref, negated))
+
+
+def _in(column: Column[Any, Any], values: tuple[object, ...]) -> Pred[Any]:
+    ref = column.__platina_ref__
+    operation = f"{_field_label(ref)}.in_()"
+    _reject_compared_kind(column, "eq", operation)
+    for value in values:
+        if value is None:
+            _, nullable = without_none(value_type(column, operation=operation))
+            raise _usage(
+                ref,
+                f"{operation} takes no None",
+                f"test for NULL with {_access(ref)}.is_null() next to the in_()"
+                if nullable
+                else f"{_field_label(ref)} is never NULL; remove the None",
+            )
+        if is_operand(value):
+            raise _usage(
+                ref,
+                f"{operation} takes values, not {type(value).__qualname__}",
+                "pass plain values; compare columns with == instead",
+            )
+    cls = _value_class(column, operation)
+    if not values:
+        return build_pred(InValues(ref, ()))
+    for value in values:
+        if not accepts(cls, value):
+            raise _usage(
+                ref,
+                f"{operation} takes {cls.__qualname__} values, not {type(value).__qualname__}",
+                mismatch_hint(cls, value),
+            )
+    return build_pred(InValues(ref, tuple(Param(value) for value in values)))
+
+
+def _reject_compared_kind(column: Column[Any, Any], op: CompareOp, operation: str) -> None:
+    """The kind rules of a compared column: a field of a value or an event, a whole embedded
+    value, and ordering on an enum (design 8.2)."""
+    ref = column.__platina_ref__
+    if not is_entity_class(ref.owner):
+        owner = ref.owner.__qualname__
+        # A path is the way to a field of an embedded value; an event's field has none.
+        hint = (
+            f"compare an entity's column; a part of an embedded value through its path "
+            f"(`Order.total.path({owner}.<field>)`)"
+            if is_value_class(ref.owner)
+            else "compare an entity's column"
+        )
+        raise _usage(ref, f"{operation} compares a field of {owner}, which is not an entity", hint)
+    if _spec(_leaf(ref)).kind == "embedded":
+        raise _usage(
+            ref,
+            f"{operation} compares a whole embedded value, {_field_label(ref)}",
+            "compare a part through its path: `Order.total.path(Money.amount) >= Decimal(0)`",
+        )
+    if op in _ORDERING:
+        base, _ = without_none(value_type(column, operation=operation))
+        if isinstance(base, type) and issubclass(base, enum.Enum):
+            raise _usage(
+                ref,
+                f"{operation} orders an enum column, which Phase 1a does not",
+                "compare enum members with ==, != or in_(); SQL orders a native enum by "
+                "declaration and a text one by value",
+            )
+
+
+def _value_class(column: Column[Any, Any], operation: str) -> type:
+    """The run-time class of ``column``'s values; a ``UsageError`` when Phase 1a has no column
+    type for its declared type (the type mapping's list, #9's registry part)."""
+    declared = value_type(column, operation=operation)
+    cls = runtime_class(declared)
+    if cls is None:
+        raise _usage(
+            column.__platina_ref__,
+            f"{operation}: Phase 1a has no column type for {_type_name(declared)}",
+            "declare the field with a column type (the type mapping lists them)",
+        )
+    return cls
+
+
+def _check_value(column: Column[Any, Any], value: object, operation: str) -> None:
+    """The one "value is a ``T``" check of comparisons, ``in_``, ``.to()`` and ``.add()``."""
+    cls = _value_class(column, operation)
+    if not accepts(cls, value):
+        raise _usage(
+            column.__platina_ref__,
+            f"{operation} takes a value of type {cls.__qualname__}, not {type(value).__qualname__}",
+            mismatch_hint(cls, value),
+        )
+
+
+def _is_bool_column(column: Column[Any, Any]) -> bool:
+    """For a hint only: whether the column holds ``bool`` (never raises)."""
+    try:
+        declared = value_type(column, operation="bool()")
+    except UsageError:
+        return False
+    return without_none(declared)[0] is bool

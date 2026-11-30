@@ -155,11 +155,11 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    - At the top of `Profile(...)` / `Load(...)`, the owner is the parameter's entity, which only
      seal knows. There the flat form (`Profile(Order.items, Item.allocations)`) is a `SealError`
      (spike 0007 R15).
-7. **`in_([])` matches no row.** How `in_` compiles (one array parameter, so the statement text
-   does not depend on the list's length) is #10's. #10 and #51 also decide two open questions:
-   - `None` in the list (`= ANY` never matches NULL, and a negation would recreate the `NOT IN`
-     trap);
-   - whether an empty list of refs skips its statement.
+7. **An empty `in_` matches no row.** `in_` takes `(value, *values)` (#9, maintainer
+   2026-12-01), so a list is starred and the empty case is `in_(*[])`, a predicate that is always
+   false; `None` among the values is a `UsageError` (design 8.2). How `in_` compiles (one array
+   parameter, so the statement text does not depend on the list's length) is #10's, and #10 and
+   #51 decide whether an empty list of refs skips its statement.
 
 ## Consequences
 - **Transactions.**
@@ -295,3 +295,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   allows `E` for one ref and any subtype of `Sequence[E]` (`list[E]`, `tuple[E, ...]`) for a list.
 - 2026-11-30 - amended in place: #9's relations part builds `Relation` / `RelColumn` /
   `OwnedRelation`, so it declares and pins their variance; only `LoadAfter` stays with #14.
+- 2026-12-01 - amended in place (#9's comparisons): point 7 spells the empty case `in_(*[])`
+  after `in_(value, *values)`, and `None` among the values is a `UsageError`, no longer open.

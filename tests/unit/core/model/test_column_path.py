@@ -14,13 +14,12 @@ from decimal import Decimal
 import pytest
 
 from platina import Column, UsageError
-from platina.core.expr.pred import Pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model.fields import column_ref
 from tests.support.entities import Order
 from tests.support.events import OrderPaid
 from tests.support.fields import Money, Price
-from tests.support.operations import Meter, Nest, Outer, Wallet, untyped
+from tests.support.operations import Meter, Nest, Outer, Wallet, expr_operand, untyped
 
 
 def test_column_path_returns_a_column():
@@ -131,11 +130,20 @@ def test_column_path_on_a_field_that_is_not_embedded_raises_usage_error(receiver
     assert (raised.value.entity, raised.value.field) == (entity, name)
 
 
-@pytest.mark.parametrize("field", ["amount", Decimal(1), Pred()], ids=["name", "value", "pred"])
+@pytest.mark.parametrize("field", ["amount", Decimal(1)], ids=["name", "value"])
 def test_column_path_with_a_field_that_is_not_a_column_raises_usage_error(field):
     # when / then
     with pytest.raises(UsageError) as raised:
         Order.total.path(field)
+    assert (raised.value.entity, raised.value.field) == (Order, "total")
+
+
+def test_column_path_with_a_predicate_as_the_field_raises_usage_error():
+    # given
+    predicate = expr_operand("pred")
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        Order.total.path(untyped(predicate))
     assert (raised.value.entity, raised.value.field) == (Order, "total")
 
 

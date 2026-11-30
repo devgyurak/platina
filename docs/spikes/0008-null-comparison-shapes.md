@@ -350,6 +350,12 @@ Consequence for the design:
   `Col[object]` field, because the type mapping has no column type for it.
 - How a predicate on a `bool` column is written is decided after a probe when #9 builds the comparison operators.
 
+*Superseded in two points (design 8.2, maintainer 2026-12-01):* `Column` is unhashable spelled
+`__hash__: None = None`, because the `__hash__ = None  # type: ignore[assignment]` above leaves
+pyright with `object`'s hash, so both checkers accepted `{Order.amount}` (measured on the real
+`Column`); and a predicate on a `bool` column is written with `==` (`Order.active == True`, with
+`# noqa: E712` under ruff). The real form of V-D6 is `src/platina/core/model/fields.py`.
+
 ## Reproduction
 
 ### Round 1 - V-A, V-B, V-C, V-D

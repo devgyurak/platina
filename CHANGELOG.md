@@ -387,6 +387,28 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     "has no relations" (formerly "not supported yet").
   - Design 4.2, 4.4, 8.2, 10.8 and 11.8 (+ KO), ADR-0004, ADR-0011 and ADR-0012 (amended in
     place) and the architecture doc describe it.
+- Comparisons (#9, fifth part; shapes measured under both checkers and the database facts
+  against PostgreSQL 18, reproduced by the maintainer). `Pred` and the nodes are not exported.
+  - `Column`'s six comparison operators (spike 0008's V-D6): a value of exactly `T` or a column of
+    the same value type gives `Pred[O]` / `Pred[O | O2]`; `== None` / `!= None` are typed
+    `UseIsNull`, so every place that requires a predicate rejects them. `is_null()` /
+    `is_not_null()` exist on a nullable column only. `in_(value, *values)` takes at least one
+    value by type (a list is starred); an empty unpacking at run time is always false.
+  - `Pred[O]` holds an AST node (`Compare`, `IsNull`, `InValues` over `ColumnRef`s and `Param`
+    values), is equal and hashed by it, has no public constructor and no truth value.
+  - One run-time "value is a `T`" check for the comparisons, `in_`, `.to()` and `.add()`: `Id[E]`
+    takes a `UUID`, a number column no `bool`, a `date` column exactly a `date`; a type Phase 1a
+    has no column type for (`Literal`, `list[str]`, `object`, `Any`, other unions) is a
+    `UsageError`. `.to(None)` on a non-null column is a `UsageError`.
+  - `UsageError` at the operator: `None` (naming `is_null()` on a nullable column, "never NULL"
+    on a non-null one), ordering against `None`, enum ordering, a whole embedded value, a field of
+    a `@value` or an `@event`, and two columns of different value types. A column has no truth
+    value (`if Order.active:`, `not Order.active`) and is unhashable (`__hash__: None`).
+  - A predicate on a `bool` column is written `Order.active == True` (with `# noqa: E712` under
+    ruff).
+  - Design 4.3, 4.12, 8.2, 10.8 and 11.8 (+ KO), ADR-0011 point 7 (amended in place: the empty
+    `in_(*[])`, `None` a `UsageError`), the architecture doc and the notes on spikes 0002 and 0008
+    describe it; 4.12 indexes `r.updated(...)` by a column.
 
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
