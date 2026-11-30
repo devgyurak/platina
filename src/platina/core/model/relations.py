@@ -86,8 +86,7 @@ class _ClassAccess:
             f"the relation {_label(ref)} is a class access and is not pickled",
             entity=ref.owner,
             field=ref.name,
-            hint=f"read it again from its class (`{_label(ref)}`); what is serialised is the "
-            "operation it builds",
+            hint=f"read it again from its class (`{_label(ref)}`)",
         )
 
     def __setattr__(self, name: str, value: object, /) -> Never:

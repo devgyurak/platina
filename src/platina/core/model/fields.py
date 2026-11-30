@@ -103,8 +103,8 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
             f"the column {_field_label(ref)} is a class access and is not pickled",
             entity=ref.owner,
             field=_field_path(ref),
-            hint=f"read it again from its class (`{ref.owner.__qualname__}.{ref.name}`); what "
-            "is serialised is the operation it builds (`Op`)",
+            hint=f"read it again from its class (`{_access(ref)}`); what is serialised is the "
+            "operation it builds (`Op`)",
         )
 
     def to(self, value: _T, /) -> Op[_O_co]:
@@ -399,6 +399,12 @@ def _field_label(ref: ColumnRef) -> str:
 def _field_path(ref: ColumnRef) -> str:
     """``"total.amount"`` for ``Order.total.path(Money.amount)``, the field's name otherwise."""
     return ref.name if ref.part is None else f"{ref.name}.{_field_path(ref.part)}"
+
+
+def _access(ref: ColumnRef) -> str:
+    """The class access that names ``ref``: ``Order.total.path(Money.amount)`` for a path."""
+    base = f"{ref.owner.__qualname__}.{ref.name}"
+    return base if ref.part is None else f"{base}.path({_access(ref.part)})"
 
 
 def _leaf(ref: ColumnRef) -> ColumnRef:
