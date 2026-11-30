@@ -225,8 +225,15 @@ def test_entity_quoted_annotation_raises_usage_error():
 
 @pytest.mark.parametrize(
     "annotation",
-    ['"Later"', '"Decimal"', 'list["X"]', 'Optional["Later"]'],
-    ids=["undefined", "defined", "nested", "optional"],
+    [
+        '"Later"',
+        '"Decimal"',
+        'list["X"]',
+        'Optional["Later"]',
+        'typing.Annotated["Later", 7]',
+        'typing.Annotated[typing.Annotated["Later", 1], 2]',
+    ],
+    ids=["undefined", "defined", "nested", "optional", "annotated", "nested-annotated"],
 )
 def test_entity_quoted_type_inside_col_raises_usage_error(annotation):
     # when / then
@@ -235,9 +242,20 @@ def test_entity_quoted_type_inside_col_raises_usage_error(annotation):
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
 
 
-def test_entity_with_string_metadata_in_annotated_is_declared():
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        'typing.Annotated[int, "x"]',
+        'list[typing.Annotated[int, "x"]]',
+        "typing.Annotated[Later, 7]",
+        'typing.Literal["a", "b"]',
+        'typing.Annotated[typing.Literal["a"], "m"]',
+    ],
+    ids=["string-metadata", "nested-metadata", "later-name", "literal", "annotated-literal"],
+)
+def test_entity_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(annotation):
     # when
-    declared = declare_entity_with_field('amount: Col[typing.Annotated[int, "x"]]')
+    declared = declare_entity_with_field(f"amount: Col[{annotation}]")
     # then
     assert repr(untyped(declared).amount) == "<Column Fielded.amount>"
 

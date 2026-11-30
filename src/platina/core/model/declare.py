@@ -134,17 +134,24 @@ def _has_quoted_name(tp: object) -> bool:
     """A string inside the annotation: ``Col["Later"]`` (a forward reference without an owner,
     which ``annotationlib`` never evaluates) or ``Col[list["X"]]`` (a plain string).
 
-    Only the type of an ``Annotated[...]`` is read: its metadata is not a type, so
-    ``Col[Annotated[int, "x"]]`` quotes nothing.
+    Only the type of an ``Annotated[...]`` is read, and nothing of a ``Literal[...]``: metadata
+    and literal values are not types, so ``Col[Annotated[int, "x"]]`` and
+    ``Col[Literal["a", "b"]]`` quote nothing (maintainer, 2026-11-30).
     """
-    if typing.get_origin(tp) is typing.Annotated:
+    origin = typing.get_origin(tp)
+    if origin is typing.Annotated:
         return _has_quoted_name(typing.get_args(tp)[0])
+    if origin is typing.Literal:
+        return False
     if isinstance(tp, str):
         return True
     if isinstance(tp, annotationlib.ForwardRef):
-        # ``annotationlib`` marks the references it builds for a class's missing names; a quoted
-        # string becomes an unmarked one (``Col["Later"]``).
-        return not tp.__forward_is_class__
+        # ``annotationlib`` builds the references to a class's missing names marked as class
+        # references and with their owner. A quoted string becomes an unmarked one
+        # (``Col["Later"]``), or, as the type of ``Annotated``, a marked one without an owner
+        # (``Col[Annotated["Later", 7]]``); either is never evaluated. ``getattr``: typeshed
+        # lists ``__owner__`` in the slots but does not declare it, so mypy rejects the attribute.
+        return not tp.__forward_is_class__ or getattr(tp, "__owner__", None) is None
     return any(_has_quoted_name(arg) for arg in typing.get_args(tp))
 
 

@@ -526,10 +526,16 @@ def test_value_string_annotation_message_names_both_causes(declare):
 
 @pytest.mark.parametrize(
     "annotation",
-    ['Annotated[int, "x"]', 'list[Annotated[int, "x"]]'],
-    ids=["annotated", "nested-annotated"],
+    [
+        'typing.Annotated[int, "x"]',
+        'list[typing.Annotated[int, "x"]]',
+        "typing.Annotated[Later, 7]",
+        'typing.Literal["a", "b"]',
+        'typing.Annotated[typing.Literal["a"], "m"]',
+    ],
+    ids=["string-metadata", "nested-metadata", "later-name", "literal", "annotated-literal"],
 )
-def test_value_with_string_metadata_in_annotated_is_declared(annotation):
+def test_value_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(annotation):
     # when
     box = declare_box(annotation).get("Box")
     # then
@@ -538,8 +544,15 @@ def test_value_with_string_metadata_in_annotated_is_declared(annotation):
 
 @pytest.mark.parametrize(
     "annotation",
-    ['"Later"', '"Decimal"', 'list["X"]', 'Optional["Later"]'],
-    ids=["undefined", "defined", "nested", "optional"],
+    [
+        '"Later"',
+        '"Decimal"',
+        'list["X"]',
+        'Optional["Later"]',
+        'typing.Annotated["Later", 7]',
+        'typing.Annotated[typing.Annotated["Later", 1], 2]',
+    ],
+    ids=["undefined", "defined", "nested", "optional", "annotated", "nested-annotated"],
 )
 def test_value_with_a_quoted_type_inside_col_raises_usage_error_at_decoration(annotation):
     # when / then
@@ -550,8 +563,15 @@ def test_value_with_a_quoted_type_inside_col_raises_usage_error_at_decoration(an
 
 @pytest.mark.parametrize(
     "annotation",
-    ['"Later"', '"Decimal"', 'list["X"]', 'Optional["Later"]'],
-    ids=["undefined", "defined", "nested", "optional"],
+    [
+        '"Later"',
+        '"Decimal"',
+        'list["X"]',
+        'Optional["Later"]',
+        'typing.Annotated["Later", 7]',
+        'typing.Annotated[typing.Annotated["Later", 1], 2]',
+    ],
+    ids=["undefined", "defined", "nested", "optional", "annotated", "nested-annotated"],
 )
 def test_value_with_a_quoted_type_inside_col_hint_says_remove_the_quotes(annotation):
     # when / then

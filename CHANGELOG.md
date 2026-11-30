@@ -374,6 +374,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   comes with the defaults).
 
 ### Fixed
-- A field annotated `Col[Annotated[int, "x"]]` (string metadata) was rejected when its class was
-  created as if it quoted a type (#9's first part). The quoted-type check now reads only the type
-  of an `Annotated[...]`, not its metadata, on entities, `@value` and `@event` alike.
+- The quoted-type check of #9's first part, on entities, `@value` and `@event` alike:
+  - `Col[Annotated[int, "x"]]` (string metadata) and `Col[Literal["a", "b"]]` were rejected as if
+    they quoted a type. The check now reads only the type of an `Annotated[...]` and nothing of a
+    `Literal[...]`: metadata and literal values are not types.
+  - `Col[Annotated["Later", 7]]` was declared, although a quoted name is never evaluated (`.add()`
+    and `.path()` then failed with "not defined yet"). A quoted type of `Annotated` is now
+    rejected like `Col["Later"]`.
