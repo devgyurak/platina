@@ -286,6 +286,24 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     key, `Item.stub()` alone has no value for it, a different `order_id=` is a `UsageError`.
   - Design 4.2, 4.4, 4.6, 8.2, 10.8 and 10.12 (EN + KO), ADR-0003 and ADR-0010 amended in place,
     and `docs/architecture.md` were updated.
+- Field declarations (#9, first part): `Col[T]` with class access `Column[O, T]` and instance
+  access `T`, the column field specifiers `column` / `pk` / `fk` / `parent_fk` / `embedded` /
+  `version_column`, `server_now()`, `Id[E]` and `@value`, exported from `platina`.
+  - `@value` classes are built with the keyword constructor (`Money(amount=Decimal("1000"))`),
+    are immutable (`UsageError` on any write) and are equal, hashed and ordered by their fields.
+  - Rejected when the class is decorated: other specifiers, server, plain and unhashable
+    defaults, inherited fields, methods `@value` owns, `__post_init__` (never called), and
+    string or quoted annotations; a `__repr__` the class defines is kept. A subclass of a value
+    is rejected when it is defined. The entity-side specifiers (`pk`, `fk`,
+    `parent_fk`, `embedded`, `version_column`) take effect with `Entity` (#9).
+  - `Column`'s variance is declared (owner covariant, value invariant) because PEP 695 inference
+    got it wrong (spike 0009, reproduced by type-reviewer, which also showed that spikes
+    0001 / 0006 / 0007 give the same verdicts on an inline-typed module).
+  - A field's type is resolved lazily (`annotationlib` `FORWARDREF`); a type not defined yet is
+    an immediate `UsageError`.
+  - Design 4.2, 4.12, 8.2, 10.3, 10.8 and 11.8 (+ KO), ADR-0004 (amended in place),
+    `docs/architecture.md` and the `type-tests` skill describe it. Design 8.2 points the numeric
+    cast at #89 and custom column types at #88.
 
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class

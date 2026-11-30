@@ -16,6 +16,33 @@ from platina.core.errors import DatabaseError, PlatinaError, RetryExhausted
 
 Copier = Callable[[PlatinaError], PlatinaError]
 
+EXCEPTION_NAMES: Final = (
+    "PlatinaError",
+    "SourceLocation",
+    "SealError",
+    "ModuleBoundaryError",
+    "UsageError",
+    "RelationNotLoaded",
+    "UnloadedReference",
+    "ChainClosed",
+    "MovedSnapshotAccess",
+    "ConflictingWrites",
+    "IntraUsecaseConflict",
+    "CommitCycle",
+    "NotFound",
+    "ConcurrencyError",
+    "RetryExhausted",
+    "VersionMismatch",
+    "DatabaseError",
+    "UniqueViolation",
+    "CheckViolation",
+    "ForeignKeyViolation",
+)
+"""The names ``platina.core.errors`` defines and ``platina`` re-exports (design section 10.12).
+
+``tests/unit/core/test_errors.py`` and ``tests/unit/test_public_names.py`` both read this one list.
+"""
+
 
 class Order:
     """Stand-in entity class."""

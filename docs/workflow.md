@@ -159,7 +159,7 @@ uv run python -m tools.guards --changed
 
 **Current state (2026-11-26):** done, except the release setup at the end of this section (#44).
 `develop` is the default branch, both rulesets are active,
-and the milestones, labels and roadmap issues (#1-#91; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87 and #90 are pull requests) exist. The local pre-push hook
+and the milestones, labels and roadmap issues (#1-#93; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87, #90 and #93 are pull requests) exist. The local pre-push hook
 (`make hooks-install`) stays as a second line of defence. Agents change GitHub settings,
 milestones and labels only when the maintainer asks.
 
@@ -176,11 +176,11 @@ milestones and labels only when the maintainer asks.
       `area:core`, `area:sql`, `area:app`, `area:runners`, `area:drivers`, `area:outbox`,
       `area:migrate`, `area:codegen`, `area:testing`, `area:integrations`, `area:cli`,
       `area:tooling`.
-- [x] Roadmap issues #1-#91: the design section 9 experiments, then every package and feature of
+- [x] Roadmap issues #1-#93: the design section 9 experiments, then every package and feature of
       design sections 3-11 with dependencies (#1 tracks this setup; #48-#52, #54 and #55 come from
       spike 0001, #57-#61 from spike 0002, #63 from spike 0004, #64-#65 from spike 0003, #70-#74 from the
-      Phase 1 scope decision #6, #76 from spike 0006, #79 tracks spike 0007, #83 comes from ADR-0011; #47, #53, #56, #62, #66,
-      #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87 and #90 are pull requests).
+      Phase 1 scope decision #6, #76 from spike 0006, #79 tracks spike 0007, #83 comes from ADR-0011, #88 and #89 from the #9 decisions, #92 from the review of #9's field descriptors; #47, #53, #56, #62, #66,
+      #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87, #90 and #93 are pull requests).
 - [x] Decide ADR-0001 (assembly package and seal) and ADR-0002 (new IDs from an injected
       source) before the first implementation - both accepted.
 

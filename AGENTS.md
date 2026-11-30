@@ -9,7 +9,8 @@ database: use cases declare what they load, run as pure functions over immutable
 return changes as data; one place (`app.run` / `app.query`) does all I/O, SERIALIZABLE with
 automatic retry by default. Internally a sans-I/O engine yields commands that thin sync/async
 runners execute on psycopg 3.3+. Status: design settled; implementation has started with the core
-exception hierarchy (`platina.core.errors`) and the psycopg driver (`platina.drivers`) - the
+exception hierarchy (`platina.core.errors`), the psycopg driver (`platina.drivers`) and the first
+declarations of #9 (`platina.core.model`) - the
 remaining experiments of design section 9 come before the rest of the prototype.
 
 Read before non-trivial work: `docs/design/design.md` (philosophy, syntax, decision record,
@@ -69,7 +70,7 @@ listed by the `docs-sync` rule updated, the GitHub issue closed by the PR.
 ADRs are lightweight: one is needed only for an expensive-to-reverse decision the design document
 does not settle, and it is accepted when the maintainer reads it and is convinced (`write-adr`).
 
-Tracking: every roadmap item is a GitHub issue (#1-#91 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87 and #90 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
+Tracking: every roadmap item is a GitHub issue (#1-#93 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87, #90 and #93 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
 the phases follow design section 9.6, decided in #6), with its design sections,
 scope checklist and dependencies, labelled by type (`feature`, `spike`, `test`, `ci`,
 `documentation`) and area (`area:*`). `needs-decision` marks issues waiting on the maintainer,

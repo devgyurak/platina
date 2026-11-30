@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=935628f149b9 translation-sha256=57adb8a2999e -->
+<!-- i18n: source=docs/design/design.md source-sha256=879a8055ce87 translation-sha256=ea2470b2dd03 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -285,6 +285,7 @@ class OrderPaid:
 
 - **엔티티는 `Entity`를 상속하고**, 테이블 옵션은 클래스 키워드로 넘긴다(ADR-0003). 클래스 데코레이터는 타입 체커가 생성자를 합성하게 할 수는 있지만 멤버를 추가하지는 못한다. 그래서 `Order.ref`, `Order.where`, `Order.stub`, `order.set`, `order.delete`에는 기반 클래스가 필요하다(스파이크 0001).
 - **모든 필드는 `Col[T]`로 선언한다.** 평범한 어노테이션(`status: OrderStatus = column(...)`)으로는 타입 체커가 클래스 접근(`Order.status`)도 `OrderStatus`로 본다. 클래스에서는 `Column[Order, OrderStatus]`(컬럼이 자신을 선언한 클래스를 안다), 인스턴스에서는 `OrderStatus`로 보이려면 어노테이션 자체가 디스크립터 타입이어야 한다. SQLAlchemy 2.0이 `Mapped[T]`를 쓰는 이유와 같다. 이벤트 필드와 값 객체 필드도 마찬가지다(프로젝션 키의 `OrderPaid.user_id`, 임베디드 경로의 `Money.amount`, ADR-0004).
+- **값 객체**(`@value`, #9)는 키워드 생성자로 만들고(`Money(amount=Decimal("1000"))`), 불변이며, 필드를 선언 순서대로 비교해 동등성과 순서를 정한다(ADR-0003 Decision 5). 지정자가 없는 필드는 평범한 컬럼이고, `column(default=...)`이 기본값을 준다. 다음은 클래스를 데코레이트할 때 `UsageError`다: `Col[...]`이 아닌 어노테이션(`ClassVar` 포함), 그 밖의 지정자, 서버 기본값, 평범한 `= default`, 해시할 수 없는 기본값(모든 값이 이를 공유하게 된다), 베이스에서 상속한 필드, `Col` 안의 따옴표로 감싼 타입, `@value`가 생성하는 멤버(`__init__`, `__eq__`, 순서 비교, `__setattr__`, `__slots__`, ...), 그리고 `@value`가 결코 호출하지 않는 `__post_init__`(직접 정의했든 상속했든. 값에 검증 훅을 둘지는 #91). 클래스가 정의한 `__repr__`은 유지한다. Phase 1a에서 값 클래스는 서브클래싱할 수 없고, `from __future__ import annotations`를 쓴 모듈은 거부한다: 그 어노테이션은 코어가 평가할 수 없는 문자열이다(메인테이너, 2026-11-30).
 - **스냅샷은 불변이다.** `order.status = PAID`는 에러이고, 쓰기는 오직 `.set(...)`, `insert(...)`, `.delete()`로 한다(§4.4). 컬렉션 필드는 인스턴스에서 읽기 전용 `Sequence[Item]`이다.
 - **생성은 키워드 생성자다**: `Order(number="A-1", total=..., user_id=...)`. 이벤트, 값과 같다. 필수 필드 누락은 두 체커 모두에서 타입 에러이고, 생성되는 키, `version_column()`, 서버 기본값, 관계, owned 자식의 부모 키는 파라미터가 아니다(§8.2 "생성 문법", ADR-0003).
 - **owned 자식의 키는 부모가 채운다.** 자식은 이 키를 `parent_fk(lambda: Order)`로 선언하므로, `Item(sku=..., price=..., position=...)`은 `order_id`를 받지 않고 부모가 `Order.items.add(item)`로 그 키를 공급한다. 키를 넘기면 두 체커 모두에서 타입 에러이므로, 새 자식을 다른 부모의 키로 만들 수 없다. owned가 아닌 관계의 자식은 키를 `fk`로 선언하고 다른 컬럼처럼 생성자에 넘긴다(#49, [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)). 새 루트의 owned 자식은 `insert(t, Transfer.legs.add(...))`에서 추가하고, owned가 아닌 관계에는 `add`가 없다(§4.4, [ADR-0010](../adr/0010-writes-beyond-set.md)). seal은 `owns_many`, `parent_fk`, `aggregate_root=True`를 서로 대조해 검사한다([ADR-0010](../adr/0010-writes-beyond-set.md)). 두 선언은 모두 남는다. 자식의 생성자에는 자신의 필드 지정자가 필요하고, 루트의 연산에는 `Owned[...]` 어노테이션이 필요하기 때문이다. `parent_fk`, `owns_many`, `Owned`가 최종 이름이다(#9). **자식은 다른 부모로 옮겨지지 않는다**(#9): `parent_fk` 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`이고, 이것이 키를 다른 부모로 가리키게 할 모든 경로 - 자식 갱신(`Order.items.update(item, Item.order_id.to(...))`), 집합 변경, `item.set(...)` - 를 덮는다(스파이크 0006 O9). 로드한 자식의 `add`도 `UsageError`다([ADR-0010](../adr/0010-writes-beyond-set.md)). 다른 부모에 속해야 할 자식은 제거하고 새 자식을 추가한다. **생성한 자식은 키를 보여 주지 않는다**(#76): `Order.items.add(item)`은 자식을 담아 둘 뿐이고, 키는 변경을 만들 때 `order.set(...)`이나 `insert(t, ...)`의 수신자가 공급한다. 그래서 키는 변경으로부터 만들어지는 스냅샷(`r.inserted(Item)`, 뒤 `chain` 단계의 뷰, 이후의 로드)에 있고, `item`에는 결코 없다(`add`도 객체를 바꾸지 않는다). 생성한 자식에서 `item.order_id`를 읽으면 `UsageError`이고, 그 힌트는 언제나 스코프 안에 있는 부모의 id(`order.id`)를 알려 준다.
@@ -788,8 +789,8 @@ async def list_orders():
 ```python
 # 단위 테스트: DB 없음. 유스케이스와 step은 직접 호출하면 StepResult를 돌려준다
 def test_pay_moves_balance():
-    order = Order.stub(status=PENDING, total=Money(Decimal("1000")))
-    wallet = Wallet.stub(balance=Money(Decimal("5000")))
+    order = Order.stub(status=PENDING, total=Money(amount=Decimal("1000")))
+    wallet = Wallet.stub(balance=Money(amount=Decimal("5000")))
     r = pay(order, wallet, now=datetime(2026, 11, 24))
     assert r.updated(order) == {Order.status: PAID, Order.paid_at: datetime(2026, 11, 24)}
     assert r.updated(wallet) == {Wallet.balance: Add(Decimal("-1000"))}
@@ -797,8 +798,8 @@ def test_pay_moves_balance():
                                   total=order.total, paid_at=datetime(2026, 11, 24))]
 
 def test_checkout_charges_discounted_total():
-    order, coupon = Order.stub(total=Money(Decimal("1000"))), Coupon.stub(rate=Decimal("0.1"))
-    wallet = Wallet.stub(balance=Money(Decimal("5000")))
+    order, coupon = Order.stub(total=Money(amount=Decimal("1000"))), Coupon.stub(rate=Decimal("0.1"))
+    wallet = Wallet.stub(balance=Money(amount=Decimal("5000")))
     r = checkout(order, coupon, wallet, now=NOW)
     assert r.updated(wallet) == {Wallet.balance: Add(Decimal("-900"))}   # chain 덕분에 할인 금액으로 차감
 
@@ -810,7 +811,7 @@ def test_merge_deletes_the_source():                       # 스파이크 0002 �
                                 # 대해서는 r.removed(item)이 참이고, 로드되지 않은 자식은 나열되지 않는다)
 
 def test_transfer_inserts_the_root_and_its_legs():         # 스파이크 0002 유스케이스 8
-    r = transfer(Account.stub(balance=Money(Decimal("100"))), Account.stub(), Money(Decimal("30")))
+    r = transfer(Account.stub(balance=Money(amount=Decimal("100"))), Account.stub(), Money(amount=Decimal("30")))
     assert len(r.inserted(Transfer)) == 1
     assert len(r.inserted(Leg)) == 2
 
@@ -1023,6 +1024,8 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 - 결정: 엔티티·이벤트·값 객체의 모든 컬럼 필드는 `Col[T]`로 선언한다(`status: Col[OrderStatus] = column(...)`, `Money`의 `amount: Col[Decimal]`). 관계는 `Rel[...]`(`many_to_one`, `one_to_many`)이고, owned 컬렉션은 `Owned[list[...]]`(`owns_many`)다. 클래스에서는 `Relation[Owner, E]`(읽기와 로드만)와 `OwnedRelation[Owner, E]`(`add` / `remove` / `update`를 더함), 인스턴스에서는 `Sequence[E]`다. 관계 연산은 `RelOp[Owner]`(`add`는 `AddOp[Owner]`)이고, 소유자에 대해 불변이며 `Op`가 아니므로, 집합 변경은 이를 타입으로 거부하고 `insert`는 `add`만 받는다(스파이크 0007; [ADR-0010](../adr/0010-writes-beyond-set.md)). 클래스 접근은 `Column[Owner, T]`이고, 소유자는 필드를 선언한 클래스다(`Order.status`: `Column[Order, OrderStatus]`). 인스턴스 접근은 `T`. 임베디드 값 안으로의 경로는 `Order.total.path(Money.amount)`(`Column[Order, Decimal]`)다. `Column`의 소유자 파라미터는 공변, 값 파라미터는 불변이며 타입 테스트로 고정한다(ADR-0004).
 - 근거: 평범한 어노테이션이면 타입 체커가 클래스 접근(`Order.status`)도 `T`로 본다. 클래스에선 컬럼, 인스턴스에선 `T`로 보이려면 어노테이션 자체가 오버로드된 `__get__`을 가진 디스크립터 타입이어야 한다. SQLAlchemy 2.0의 `Mapped[T]`가 같은 이유로 존재한다. `.to()`, Finder, 프로젝션 키가 모두 이 위에 서 있다. 소유자는 `__get__`의 `owner` 인자에서 오므로, 연산(`Op[Owner]`), 술어, 관계가 자신이 속한 엔티티를 지닌다. 스파이크 0001이 이 모두를 pyright와 mypy에서 확인했다.
 - **소유자를 검사하는 곳**: 타입으로는 수신자가 소유자를 고정하는 곳만 검사한다 - `order.set(...)`, `Entity.where(...)`, `RowSet.set(...)`, `SetChange.set(...)`, `SetChange.emit_each(...)`, 관계 연산, `Repository[E]`의 Finder, `path`, 로드 경로 `relation.load(...)`(#59)와 `Load.after(...).load(...)`([ADR-0011](../adr/0011-row-set-loads.md)) - 그리고 `insert(entity, *children)`에서도 검사한다. 여기서는 소유자를 여러 인자에서 풀지만 `RelOp`의 불변성 때문에 엔티티가 유일한 해로 남는다(mypy에서는 관계의 클래스 접근에 적어 둔 선언 타입이 여전히 이를 넓힐 수 있다, ADR-0004). 한 호출의 여러 인자에서 소유자를 추론해야 하는 곳은 타입으로 검사하지 않는다: 쿼리(`select`/`join`/`where`)는 서술을 만들 때 검증하고(seal에서도 잡을 수 있는지는 #52), `Profile`, `Load`, `Index`, `Check`, `@invariant(fields=...)`는 seal이 검증한다. 이유(스파이크 0001, P-A): 한 호출에 두 엔티티의 컬럼을 주면 pyright는 소유자를 합집합 `Order | Item`으로, mypy는 공통 기반 `Entity`로 추론해, 같은 오용이 한 체커에서만 에러가 된다.
+- **변성은 추론하지 않고 선언한다**(#9, [스파이크 0009](../spikes/0009-inline-library-parity.md)): `Column`의 소유자 파라미터는 공변, 값 파라미터는 불변이며, 옛 방식의 타입 변수(`# noqa: UP046`)로 쓴다. PEP 695 추론은 존재하는 멤버를 따르는데, `Column`에 값을 받거나 돌려주는 멤버가 없는 동안 두 체커 모두에서 값 파라미터를 공변으로 만들었기 때문이다. `Col[T]`는 불변이고(`__get__` / `__set__`에서 추론), `Id[E]`는 불변으로 선언한다. 타입 테스트가 각 방향을 고정한다(`tests/typing/fail_fields.py`). 스파이크 0009는 스파이크 0001, 0006, 0007의 스텁을 인라인 타입 모듈로 바꿔 다시 돌렸고, 모든 판정이 같다(type-reviewer가 재현했다).
+- **`Column`에는 아직 기반 클래스가 없다**(#9). 스텁은 이를 `Expr` / `OwnedExpr[O]`에서 파생했는데, 이는 `Load(...)`, `Profile(...)`, `Index`, `@invariant(fields=...)`, `.desc()`, `emit_each(**fields)`, `StepResult.updated()`의 피연산자 타입이다. 방향은 정해졌다(메인테이너, 2026-11-30): `Column`, `Pred`, 정렬이 공유하는 공개 피연산자 마커를 두고, AST 노드 필드는 노드 기반 클래스나 `ColumnRef`만 가리키며 마커는 결코 가리키지 않는다. 마커의 이름과 소유자 타입 형태(스텁에서 `OwnedExpr[O]`였던 자리)는 #9의 관계와 연산 부분의 설계 검토에서 두 체커 모두의 타입 테스트로 정한다. 마커는 `Column`처럼 소유자에 대해 공변으로 선언한다.
 - **비교 피연산자**(#51, [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)): 컬럼과 비교하는 값은 정확히 `T`이고 숫자 확장(widening)은 없다 - `Order.total.path(Money.amount) >= 0`은 타입 에러이고 §4.2는 `>= Decimal(0)`으로 쓴다(`float` 컬럼에는 타이핑 명세의 `int`에서 `float`로의 승격이 그대로 적용된다). 두 컬럼은 값 타입이 같을 때 `Column` 비교 연산자의 오버로드를 통해 직접 비교되며, null 허용 여부만 다른 경우(`T` 대 `T | None`)는 허용한다. 결과는 두 소유자에 대한 술어다: `Column[O, T] == Column[O2, T]`는 `Pred[O | O2]`이므로, 수신자가 소유자를 고정하는 곳(`Order.where(...)`)은 다른 엔티티의 컬럼을 언급하는 술어를 여전히 거부한다. 두 엔티티가 범위에 있는 곳에서는 쿼리 서술이나 seal이 소유자를 검사한다(ADR-0004 Decision 4). 그곳에서 두 소유자에 대한 술어를 받는 파라미터 타입은 미결이다(쿼리는 #52. 스파이크의 스텁에서 `Load.when`의 `match`는 `Pred[object]`를 받는다). 이 거부는 `Pred`가 소유자에 대해 공변이라는 데 기댄다: `Column`처럼, 그 변성은 `Pred`를 작성할 때 선언하고 타입 테스트로 고정한다(스파이크 0006 O1). 값 형태와 컬럼 형태는 별개의 오버로드다. 체커들의 판단이 갈리는 형태인 `T | Column[O, T]`를 받는 파라미터는 없다(스파이크 0001).
 - **#9에서 정한 비교**(메인테이너, 2026-11-26. 스파이크 0006이 찾은 빈틈에서 출발한 [스파이크 0008](../spikes/0008-null-comparison-shapes.md)). 타입이 비교를 거부할 수 없는 곳에서는 연산자가 런타임에 거부한다:
   - **null 검사는 명시적이다.** `col == None`과 `col != None`은 거부하고, null 검사는 `Order.paid_at.is_null()`과 `.is_not_null()`이다. 값이 `None`일 때만 `IS NULL`로 바뀌는 `==`는 값에 따라 의미가 바뀐다. `is_null()`은 null을 허용하는 컬럼에만 있다: self 타입 `Column[O, U | None]` 때문에 null을 허용하지 않는 컬럼에서는 두 체커 모두에서 타입 에러다(pyright `reportAttributeAccessIssue`, mypy `misc`). 타입이 `None`인 피연산자와의 `==` / `!=`는 술어가 아닌 타입(`UseIsNull`. 체커 메시지에 나타나므로 고치는 방법을 따라 이름을 붙였고, `platina`에서 export하지 않는다)을 내므로, 술어가 필요한 모든 곳이 두 체커 모두에서 이를 거부한다. 비교 자체를 두 체커 모두에서 에러로 만드는 형태는 없다 - 맞는 오버로드가 없으면 둘 다 `bool`로 떨어지고, `@deprecated` 오버로드는 mypy에서 따로 켜야 하는 `deprecated` 코드가 필요하다. 런타임에는 연산자가 `is_null()`을 알려 주는 `UsageError`를 낸다. `None == col`(Python이 컬럼의 반사된 `__eq__`를 호출한다), 옵셔널 변수를 거쳐 들어온 `None`, `None`을 받은 `in_`도 마찬가지다. null 검사를 `IS NULL` / `IS NOT NULL`로 컴파일하는 일은 #10과 #16에서 한다.
@@ -1031,13 +1034,14 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - **임베디드 값 컬럼에는 비교가 없다**: `Order.total >= Money(...)`, `Order.total == Money(...)`, `Wallet.balance < Order.total`은 `UsageError`이고, 값의 일부는 그 경로로 비교한다(`Order.total.path(Money.amount) >= Decimal(0)`). 그 컬럼은 SQL 컬럼 여러 개에 걸치고, 행 비교는 값 클래스의 필드 순서로 정렬하게 된다. 로드한 두 값을 Python에서 비교하는 것(`wallet.balance < order.total`, §4.5)은 평범한 `bool`로 남는다.
   - **enum 순서 비교와 임베디드 비교는 런타임에만 거부한다**(메인테이너, 2026-11-30). 컬럼 타입으로는 구별할 수단이 없다: enum이나 `@value`로 한정한 self 타입은 체커들의 판단을 갈라 놓았다. mypy가 그 자리에서는 한정을 강제하지 않기 때문이다(스파이크 0008 V-E). 피연산자를 기준으로 삼은 첫 번째 오버로드(순서 연산자에는 `other: Enum`, 여섯 연산자 모두에는 `other: DataclassInstance`)는 enum 멤버나 값 객체와의 비교를 두 체커 모두에서 술어가 아닌 타입으로 만들겠지만(스파이크 0008 V-F), 채택하지 않는다: 라이브러리 안에 `overload-overlap` 억제가 열 개 필요하고, `IntEnum` / `StrEnum` 멤버와 순서 비교한 `int` / `str` 컬럼까지 거부하며, 컬럼과 컬럼의 비교(`Wallet.balance < Order.total`, enum 컬럼 대 enum 컬럼)는 여전히 런타임에 맡긴다.
   - **거부가 일어나는 시점.** 연산자는 술어를 만들 때 `UsageError`를 내므로, 트레이스백은 비교 자체를 가리킨다. `Check`, `Index`, `@invariant(fields=...)` 람다는 seal이 어노테이션을 해석한 뒤에 평가한다: seal은 `UsageError`를 잡아 엔티티, 선언, 람다의 파일과 줄을 알려 주는 `SealError`를 내고, `UsageError`를 `__cause__`로 둔다.
-  - **필드의 타입이 필요한 검사**(enum 컬럼을 다른 enum 컬럼과 순서 비교, 타입이 틀린 값)는 연산자에서 그 필드의 어노테이션만 필요할 때 `annotationlib`의 `FORWARDREF` 형식으로 해석한다(메인테이너, 2026-11-30). 값 타입 자체가 아직 정의되지 않았으면 연산자는 곧바로 `UsageError`를 내고, 타입을 먼저 정의하거나 비교를 seal이 평가하는 람다로 옮기라는 힌트를 준다. 검사를 seal이나 컴파일로 미루는 일은 없다. #9는 이를 실제 디스크립터에 대한 단위 테스트로 고정한다.
+  - **필드의 타입이 필요한 검사**(enum 컬럼을 다른 enum 컬럼과 순서 비교, 타입이 틀린 값)는 연산자에서 그 필드의 어노테이션을 필요할 때 `annotationlib`의 `FORWARDREF` 형식으로 해석한다(메인테이너, 2026-11-30). Python은 클래스의 어노테이션을 함께 평가하므로, 소유자의 어노테이션을 읽고 그중에서 그 필드의 것을 꺼낸다. 다른 필드의 어노테이션에 없는 이름이 있는 것은 상관없지만, 그 밖의 오류는 거기서 드러난다. 값 타입 자체가 아직 정의되지 않았으면(`Later`가 생기기 전의 `Col[Later | None]`은 전방 참조 하나로 읽힌다. `User`가 생기기 전의 `Col[Id[User]]`는 `Id`를 유지하므로 정의된 것이다, [스파이크 0009](../spikes/0009-inline-library-parity.md)) 연산자는 곧바로 `UsageError`를 내고, 타입을 먼저 정의하거나 비교를 seal이 평가하는 람다로 옮기라는 힌트를 준다. 검사를 seal이나 컴파일로 미루는 일은 없다. 아무것도 캐시하지 않으므로, 나중의 호출은 그사이에 정의된 이름을 본다. 실제 디스크립터에 대한 단위 테스트가 이를 고정한다(`tests/unit/core/model/test_value_type.py`).
   - **술어에는 진릿값이 없다.** `bool(pred)`는 `UsageError`를 내므로, `if Order.status == s:`, `pred1 and pred2`, 연쇄 비교(`Decimal(0) < Order.amount < Decimal(10)`. 두 체커 모두 `Pred`로 타입을 붙인다)는 다른 뜻이 되는 대신 곧바로 실패한다.
   - 타입이 틀린 값과의 `==`, `!=`는 두 체커 모두에게 `bool`이다. 체커는 값의 반사된(reflected) `__eq__`(typeshed: `(object) -> bool`)로 떨어진다. 이 실수는 술어가 필요한 곳(`Order.where`, `Check`, `Load.when`, `select(...).where`)에서만 보고된다. 런타임에는 `Column.__eq__`가 먼저 호출되며, `T`가 아닌 값에는 `UsageError`를 내고 `NotImplemented`를 돌려주는 일은 없다.
-  - 남은 빈틈, 받아들임(메인테이너, 2026-11-30): set 안의 컬럼(`{Order.amount}`)은 pyright가 거부하고 mypy가 받아들인다(`Column`은 `__hash__` 없이 `__eq__`를 정의하므로 런타임에 해시할 수 없다). null을 허용하지 않는 컬럼과 비교한 옵셔널 타입의 값(`Order.number == s`, `s: str | None`)은 술어가 필요한 곳에서 pyright가 받아들이고 mypy가 거부하며(스파이크 0008 N10e/f), `None` 값은 런타임에 잡힌다. `Col[object]` 컬럼의 `is_null()`은 pyright만 거부하는데, `Col[object]` 필드는 거기까지 가지 않는다: 타입 매핑에 `object`의 컬럼 타입이 없으므로 seal이 그 선언을 거부한다(#9의 타입 매핑).
+  - 남은 빈틈, 받아들임(메인테이너, 2026-11-30): set 안의 컬럼(`{Order.amount}`)은 pyright가 거부하고 mypy가 받아들인다(`Column`은 `__hash__` 없이 `__eq__`를 정의하므로 런타임에 해시할 수 없다). null을 허용하지 않는 컬럼과 비교한 옵셔널 타입의 값(`Order.number == s`, `s: str | None`)은 술어가 필요한 곳에서 pyright가 받아들이고 mypy가 거부하며(스파이크 0008 N10e/f), `None` 값은 런타임에 잡힌다. `Col[object]` 컬럼의 `is_null()`은 pyright만 거부하며, `Col[object]` 필드는 거기까지 가지 않는다: 타입 매핑에 `object`의 컬럼 타입이 없으므로 seal이 그 선언을 거부한다(#9의 타입 매핑. 다른 컬럼 타입을 선언하는 API는 #88).
+  - #9 필드 디스크립터의 남은 빈틈, 받아들임(메인테이너, 2026-11-30, 리뷰에서): `del m.amount`는 pyright가 거부하고 mypy가 받아들이며, 런타임에 `UsageError`를 낸다. 클래스 접근에 대입하는 것(`Money.amount = ...`)은 두 체커 모두 거부하지만, 클래스를 지키는 메타클래스가 없으므로 런타임에는 필드를 대체한다.
   - **Phase 1a에는 null을 허용하는 임베디드 값이 없다**: `total: Col[Money | None] = embedded(...)`는 `SealError`다(메인테이너, 2026-11-30). 그래서 임베디드 값의 `is_null()`과 null을 허용하는 임베디드 값을 거치는 경로(null을 허용하지 않는 타입이 붙는다, 스파이크 0008)는 생기지 않는다.
   - 미결: `bool` 컬럼에 대한 술어를 쓰는 방법. ruff의 기본 규칙 E712는 `Order.active == True`를 지적하고 `is`를 제안하는데, 그러면 평범한 `bool`이 된다. #9가 비교 연산자를 만들 때 시험해 본 뒤 정한다.
-  - **숫자 타입이 다른 컬럼끼리의 비교**(`Decimal` 대 `int`)에는 명시적 캐스트가 필요하다. 미룬다(#9, 결정 5): 캐스트를 설계하기 전까지는 타입 에러다.
+  - **숫자 타입이 다른 컬럼끼리의 비교**(`Decimal` 대 `int`)에는 명시적 캐스트가 필요하다. #89로 미룬다(#9, 결정 5): 캐스트를 설계하기 전까지는 타입 에러다.
 - 대가: 어노테이션이 길어지고, `Column`을 쓰는 곳마다 타입 파라미터가 둘이며, 값 객체가 `Col[...]` 필드를 선언하고, 값 객체 일부의 증감은 경로를 거친다(`Wallet.balance.path(Money.amount).add(n)`). `Order.total.amount`는 제네릭 컬럼으로 타입을 붙일 수 없다.
 
 **생성 문법과 생성자 타입**
@@ -1387,7 +1391,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 platina/
 ├── core/                    # ── IO 없음 (import-linter로 강제) ──
 │   ├── model/               # 선언: Entity·@value·@event, 필드 지정자, 필드 디스크립터(Column[Owner, T] / T), @usecase·@step, Repository, 가변 레지스트리, seal의 순수 검사
-│   ├── schema/              # 고정된 엔티티 메타데이터: 필드, 관계, 평가된 Check·Index 식, 타입 매핑, seal된 엔티티 맵
+│   ├── schema/              # 고정된 엔티티 메타데이터: 필드, 관계, 평가된 Check·Index 식, 타입 매핑, seal된 엔티티 맵; Id
 │   ├── expr/                # 불변 표현식 AST (frozen dataclass + slots), 구조적 해시
 │   ├── snapshot/            # 스냅샷 저장소와 상태(새 / 로드됨 / ref / chain 뷰), 이동 표시, 호출 컨텍스트
 │   ├── changes/             # 필드 연산(.to/.add/items.add…), RowSet, Bound, 단계 내 +, chain, 최종 차이 계산
@@ -1623,7 +1627,7 @@ ChangeSet
 
 ### 10.8 스냅샷, ref, 이동 표시
 
-- 엔티티 스냅샷은 seal 시점에 엔티티마다 생성하는 **slots 클래스**(내부 값은 튜플)다. 엔티티는 `Entity`를 상속하는데(ADR-0003) `__init_subclass__`는 `__slots__`를 추가할 수 없으므로, slots 클래스는 `Entity` 메타클래스가 만들거나 별도 스냅샷 클래스로 만든다. 필드 접근은 디스크립터를 거치고, 클래스에서 접근하면 `Column[Owner, T]`, 인스턴스에서 접근하면 `T`를 돌려준다. 디스크립터는 선언이므로 필드 지정자와 함께 `core/model`에 둔다(#9: 클래스 접근이 다른 코어 패키지를 위한 술어와 연산을 만든다). `core/snapshot`은 디스크립터가 읽는 저장소와 상태를 둔다. #9는 새 엔티티와 stub의 저장소를 만든다. 그 생성자, 동등성, 해시에 필요하기 때문이다. ref, 로드한 스냅샷, chain 뷰, 이동 표시는 #11에서 만든다. `Entity.ref` / `where` / `stub` / `set` / `delete`는 #9가 최종 시그니처로 선언하므로, 예약된 이름을 가진 필드는 타입 에러이자 클래스 생성 에러다. #11 / #13이 이를 구현하기 전까지는 구현할 이슈를 알려 주는 `NotImplementedError`를 낸다(`UsageError`가 아니다: 호출한 쪽은 실수하지 않았다). 이를 지키는 것은 아직 이 에러를 내는 메서드 목록을 고정하는 단위 테스트이므로, 하나를 구현하는 변경은 그 목록을 줄여야 한다(메인테이너, 2026-11-30). 코어의 하위 패키지가 서로를 import하는 순서는 [ADR-0012](../adr/0012-layering-inside-the-core.md)가 정하고, import-linter가 이를 강제한다.
+- 엔티티 스냅샷은 seal 시점에 엔티티마다 생성하는 **slots 클래스**(내부 값은 튜플)다. 엔티티는 `Entity`를 상속하는데(ADR-0003) `__init_subclass__`는 `__slots__`를 추가할 수 없으므로, slots 클래스는 `Entity` 메타클래스가 만들거나 별도 스냅샷 클래스로 만든다. 필드 접근은 디스크립터를 거치고, 클래스에서 접근하면 `Column[Owner, T]`, 인스턴스에서 접근하면 `T`를 돌려준다. `Col`은 `__set_name__`에서 자신의 소유자와 이름을 알게 된다. 클래스를 맡는 데코레이터나 베이스(지금은 `@value`, `Entity`와 `@event`는 #9의 나머지와 함께)가 인스턴스 값을 읽는 방법을 한 번 설치하고, 아무도 맡지 않은 클래스의 `Col`은 접근하면 `UsageError`를 낸다. `Column`은 데이터를 드러내지 않고(소유자, 이름, 참조가 없다) 필드의 `__set_name__`만 이를 만든다: 코어는 `column_ref()`로 그 `ColumnRef`를 읽고, 이것이 하위 계층이 쥐는 유일한 형태다. 참조는 던더 이름의 슬롯(`__platina_ref__`)에 있고, 관례상 비공개이며 런타임에 읽는다. 공개 멤버는 #9의 나중 부분이 추가하는 연산이다. 디스크립터는 선언이므로 필드 지정자와 함께 `core/model`에 둔다(#9: 클래스 접근이 다른 코어 패키지를 위한 술어와 연산을 만든다). `core/snapshot`은 디스크립터가 읽는 저장소와 상태를 둔다. #9는 새 엔티티와 stub의 저장소를 만든다. 그 생성자, 동등성, 해시에 필요하기 때문이다. ref, 로드한 스냅샷, chain 뷰, 이동 표시는 #11에서 만든다. `Entity.ref` / `where` / `stub` / `set` / `delete`는 #9가 최종 시그니처로 선언하므로, 예약된 이름을 가진 필드는 타입 에러이자 클래스 생성 에러다. #11 / #13이 이를 구현하기 전까지는 구현할 이슈를 알려 주는 `NotImplementedError`를 낸다(`UsageError`가 아니다: 호출한 쪽은 실수하지 않았다). 이를 지키는 것은 아직 이 에러를 내는 메서드 목록을 고정하는 단위 테스트이므로, 하나를 구현하는 변경은 그 목록을 줄여야 한다(메인테이너, 2026-11-30). 코어의 하위 패키지가 서로를 import하는 순서는 [ADR-0012](../adr/0012-layering-inside-the-core.md)가 정하고, import-linter가 이를 강제한다.
 - **ref**는 같은 클래스의 "로드되지 않은" 인스턴스다. 식별 정보(PK나 Finder 키)만 갖고, 필드를 읽으면 `UnloadedReference`를 낸다. 실행기가 로드 계획을 만들 때 ref를 수집한다.
 - **새 엔티티**는 아직 값이 없는 컬럼(커밋 전의 `identity` 키, 서버 기본값, `version`, 호출자가 생성한 owned 자식의 부모 키)을 `None`과 구별되는 상태인 값 없음(unset)으로 둔다: 디스크립터는 그런 컬럼을 읽을 때 평범한 `UsageError`(`entity`, `field`, `hint`)를 내고, `__eq__`는 값 없음을 값 없음과만 같다고 보며(#54), `__repr__`은 에러 없이 값 없음으로 보여 준다(#76). 엔진은 호출자가 생성한 객체에 부모 키를 결코 쓰지 않는다. 엔진이 돌려주는 스냅샷(`r.inserted(Item)`, 뒤 `chain` 단계의 뷰)은 변경으로부터 키를 채워 만든다.
 - **chain 뷰**: `chain(order, wallet)`이 돌려주는 값은 chain의 최신 상태를 가리키는 뷰 객체다(타입상 원래 엔티티). `c.run`에 넘길 때 그 시점의 불변 스냅샷으로 바뀌고, 블록을 벗어나면 최종 상태로 고정되며 `.set`과 `.delete()`는 `ChainClosed`를 낸다.
@@ -1877,6 +1881,8 @@ assert_type(order.status, OrderStatus)
 with chain(order, wallet) as (c, o2, w2):
     assert_type(o2, Order)
     assert_type(w2, Wallet)
+money = Money(amount=Decimal("1000"))                            # 값: 키워드 생성자 (#9)
+assert_type(Money.amount, Column[Money, Decimal])
 new = Order(number="A-1", total=money, user_id=uid)              # 필수 필드 검사
 item = Item(sku="A", price=money, position=1)                    # order_id 없음: 부모가 채운다
 assert_type(order.set(Order.items.add(item)), Changes)
@@ -1895,6 +1901,8 @@ order.items.append(item)                      # expect-error[reportAttributeAcce
 apply_coupon(o, c) + pay(o, w)                # expect-error[reportOperatorIssue, reportUnusedExpression, operator]: StepResult끼리 + 불가
 orders.by_number(42)                          # expect-error[reportArgumentType, arg-type]: Finder[Order, str]
 Order(number="A-1")                           # expect-error[reportCallIssue, call-arg]: 필수 필드 total, user_id 누락
+Money(Decimal("1000"))                        # expect-error[reportCallIssue, call-arg]: 값의 생성자는 키워드 전용
+money.amount = Decimal(1)                     # expect-error[reportAttributeAccessIssue, misc, arg-type]: 값은 불변
 Item(order_id=order.id, sku="A", price=money, position=1)  # expect-error[reportCallIssue, call-arg]: owned 자식의 키는 부모가 채운다
 assert Order.total.path(Money.amount) >= 0    # expect-error[reportOperatorIssue, operator]: 값은 정확히 T, 확장 없음
 Order.where(Order.user_id == Wallet.user_id)  # expect-error[reportArgumentType, arg-type]: Order | Wallet에 대한 술어

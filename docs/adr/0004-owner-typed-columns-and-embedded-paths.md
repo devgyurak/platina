@@ -56,9 +56,11 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    `wallet.set(Wallet.balance.path(Money.amount).add(-order.total.amount))`. Whole-value writes are
    unchanged (`Order.total.to(Money(...))`). There is no other syntax for the same increment.
 3. **Variance.** `Column`'s owner parameter is covariant and its value parameter invariant, and
-   type tests pin both under pyright and mypy. How the variance is fixed (old-style type variables
-   with a ruff exception, or PEP 695 syntax with a member returning the value type) is chosen when
-   `Column` is implemented. The same holds for the types ADR-0010 adds, each declared and pinned:
+   type tests pin both under pyright and mypy. It is fixed with old-style type variables with
+   declared variance and an inline `# noqa: UP046` (#9): PEP 695 inference follows the members
+   present, and with the first implementation's members it made the value parameter covariant in
+   both checkers (spike 0009). `Col[T]` is invariant, inferred from `__get__` and `__set__`; `Id[E]`
+   is declared invariant. The same holds for the types ADR-0010 adds, each declared and pinned:
    `RelOp[O]` (and `AddOp[O]`) and `RowSet[E]` are **invariant** (inferred, `RowSet` came out
    contravariant; with a covariant `RelOp` both checkers accepted another entity's operation in
    `insert`, spike 0007 F11). The dependent-load ADR (ADR-0011, #59) takes the receiver form
@@ -91,7 +93,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - `Column` has two type parameters wherever users name it (`assert_type(Order.status,
   Column[Order, OrderStatus])`, 11.8).
 - Value classes declare their fields as `Col[...]`; their instances still read as plain values
-  (`m.amount` is `Decimal`), and `Money(Decimal("1000"))` still constructs positionally.
+  (`m.amount` is `Decimal`), and a value is built with the keyword constructor,
+  `Money(amount=Decimal("1000"))`, as ADR-0003 Decision 2 says (maintainer, 2026-11-30; spike
+  0001 had pinned a positional call on its stub).
 - Query predicates are checked when the query description is built; profiles, load declarations,
   indexes, checks and invariant field lists rely on seal for owner checks. Type-checking query
   predicates is open (#52; a shape that adds the columns of joined entities after the join was not
@@ -207,3 +211,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   `== None` is named `UseIsNull` (not exported from `platina`), and the operand-keyed overloads
   of spike 0008 V-F are not taken, so enum ordering and embedded comparisons are rejected at run
   time only; a nullable embedded value is a `SealError` in Phase 1a.
+- 2026-11-30 - amended in place with #9's field descriptors: Decision 3 records how the variance
+  is fixed (declared old-style type variables, spike 0009), and the Consequence on value classes
+  now says they are built with the keyword constructor, as ADR-0003 Decision 2 always said
+  (maintainer, 2026-11-30).

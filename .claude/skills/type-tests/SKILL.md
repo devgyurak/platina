@@ -68,4 +68,7 @@ variant V-D6 of `spikes/0008-null-comparison-shapes/make_variants.py` (`is_null(
 `is_not_null()` by a self type, `None` overloads on `==` / `!=` only) with `pass_null.py` /
 `fail_null.py`; its `impl_check.py` shows the suppressions the inline-typed `.py` form needs.
 Rewrite them under `src/` and `tests/typing/` through the feature loop (#9); never move or import
-the spike files.
+the spike files. Spike 0009 (`docs/spikes/0009-inline-library-parity.md`) showed that the stub
+verdicts carry over to an inline-typed `.py`, and that `Column`'s variance must be declared
+(old-style type variables): PEP 695 inference follows the members present. The field side of #9
+is in `src/platina/core/model/`, pinned by `tests/typing/pass_fields.py` / `fail_fields.py`.

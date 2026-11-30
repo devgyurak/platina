@@ -29,6 +29,7 @@ from platina.core.errors import (
     VersionMismatch,
 )
 from tests.support.errors import (
+    EXCEPTION_NAMES,
     AttemptsExhausted,
     Copier,
     Order,
@@ -43,29 +44,6 @@ from tests.support.errors import (
     with_field,
     with_note,
 )
-
-PUBLIC_NAMES = [
-    "PlatinaError",
-    "SourceLocation",
-    "SealError",
-    "ModuleBoundaryError",
-    "UsageError",
-    "RelationNotLoaded",
-    "UnloadedReference",
-    "ChainClosed",
-    "MovedSnapshotAccess",
-    "ConflictingWrites",
-    "IntraUsecaseConflict",
-    "CommitCycle",
-    "NotFound",
-    "ConcurrencyError",
-    "RetryExhausted",
-    "VersionMismatch",
-    "DatabaseError",
-    "UniqueViolation",
-    "CheckViolation",
-    "ForeignKeyViolation",
-]
 
 MESSAGE_ONLY_CLASSES = [
     PlatinaError,
@@ -253,7 +231,7 @@ def test_exception_class_has_the_parent_of_section_10_12(cls, parent):
     assert bases == (parent,)
 
 
-@pytest.mark.parametrize("name", PUBLIC_NAMES)
+@pytest.mark.parametrize("name", EXCEPTION_NAMES)
 def test_platina_reexports_the_name_from_core_errors(name):
     # when
     exported = getattr(platina, name)
@@ -261,18 +239,18 @@ def test_platina_reexports_the_name_from_core_errors(name):
     assert exported is getattr(errors, name)
 
 
-def test_platina_all_lists_exactly_the_exception_names():
+def test_platina_all_lists_every_exception_name():
     # when
     public = set(platina.__all__)
     # then
-    assert public == set(PUBLIC_NAMES)
+    assert set(EXCEPTION_NAMES) <= public
 
 
 def test_core_errors_all_lists_exactly_the_exception_names():
     # when
     defined = set(errors.__all__)
     # then
-    assert defined == set(PUBLIC_NAMES)
+    assert defined == set(EXCEPTION_NAMES)
 
 
 @pytest.mark.parametrize("field", ["usecase", "entity", "field", "location", "hint"])
