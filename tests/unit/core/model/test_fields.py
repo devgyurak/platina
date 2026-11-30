@@ -5,6 +5,7 @@ A ``Col`` field on a class that neither ``@value`` nor ``Entity`` claims is a ``
 every access.
 """
 
+import copy
 from decimal import Decimal
 
 import pytest
@@ -20,6 +21,7 @@ from tests.support.fields import (
     fresh_amount_column,
     read_stored,
 )
+from tests.support.operations import Wallet
 
 
 def test_col_class_access_on_value_returns_column():
@@ -154,3 +156,18 @@ def test_column_attribute_deletion_raises_usage_error(attribute):
     # when / then
     with pytest.raises(UsageError):
         delattr(accessed, attribute)
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
+@pytest.mark.parametrize(
+    "column",
+    [Money.amount, Wallet.balance, Wallet.balance.path(Money.amount)],
+    ids=["value-field", "entity-field", "path"],
+)
+def test_column_copy_is_the_same_object(copier, column):
+    """A class access is immutable, so ``copy`` and ``deepcopy`` give it back; they used to read
+    the reference of an empty copy and raise ``AttributeError`` (maintainer, 2026-11-30)."""
+    # when
+    copied = copier(column)
+    # then
+    assert copied is column

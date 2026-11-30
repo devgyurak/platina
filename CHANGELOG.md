@@ -415,6 +415,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - `Col[Annotated["Later", 7]]` was declared, although a quoted name is never evaluated (`.add()`
     and `.path()` then failed with "not defined yet"). A quoted type of `Annotated` is now
     rejected like `Col["Later"]`.
+- `copy.copy(Order.number)` and `copy.deepcopy(Order.number)` raised `AttributeError` (#9's third
+  part): the copy machinery built an empty `Column` and its immutable `__setattr__` read the
+  missing reference. A class access is immutable, so `copy` and `deepcopy` of a `Column` (a path
+  column included) now give the same object, as they do for the relation class access.
   - `Col[Annotated[Later, 7] | None]` with `Later` defined after the class was rejected as "not
     `Col[...]`": Python could not evaluate it even in part, so it came back as one forward
     reference. The error now says the annotation could not be evaluated when the class was
