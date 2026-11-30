@@ -99,7 +99,7 @@ Sources: #57 [decision](https://github.com/devgyurak/platina/issues/57#issuecomm
    `owns_many` or has a second `parent_fk`. A `many_to_one(via=...)` over a `parent_fk` (the child
    reading its root) is allowed. Both declarations stay: the child's constructor needs its own
    specifier (`init: Literal[False]`, #49), the root's operations need `Owned[...]` (spike 0007 S4).
-   Final names: #9.
+   `parent_fk`, `owns_many` and `Owned` are the final names (#9).
 3. **A direct write of an owned child is a `UsageError` at the call**: `item.set(...)`,
    `item.delete()`, `insert(Leg(...))`, `insert_all` given an owned child (R10-R12, R14), and
    `.set` / `.delete()` on a row set of an owned child entity. The class knows from its
@@ -120,7 +120,8 @@ Sources: #57 [decision](https://github.com/devgyurak/platina/issues/57#issuecomm
    | `.delete()` on a new entity | `UsageError` - leave it out |
    | `insert(e)` of a loaded snapshot or a stub (R7) | `UsageError` - use `e.set(...)` |
    | `insert(e)`, or `add(e)` / `update(e)` / `remove(e)`, of a ref | `UnloadedReference` |
-   | `add(e)` of a loaded snapshot | `UsageError` - `add` inserts (moving a child is #9's) |
+   | `add(e)` of a loaded snapshot | `UsageError` - `add` inserts; a child never moves to another parent |
+   | `.to()` on a `parent_fk` column (#9) - in a child update, a set change or `item.set(...)` | `UsageError` when the operation is built - remove the child and add a new one |
    | `update(e)` / `remove(e)` of a new entity, or of a child whose parent key is not the receiving root's | `UsageError` at the `.set` |
    | one new entity inserted twice in one use case | `ConflictingWrites` |
    | reading the `identity` key of a new entity before commit | `UsageError` (as its `hash()`, ADR-0003) |
@@ -157,9 +158,10 @@ Sources: #57 [decision](https://github.com/devgyurak/platina/issues/57#issuecomm
      are merged into one statement, for P1's reason (P1). Operations
      on owned children of a deleted root from **earlier chain steps** are dropped, as a `.set` followed by a `.delete()` leaves a delete; within one step they are
      `ConflictingWrites` or proposal 4's `UsageError`, never dropped. A write to a row an earlier
-     step deleted is a `UsageError`. `IntraUsecaseConflict` does not apply. An earlier-step
-     operation that changes a child's `parent_fk` (a move, still open in #9) is not dropped but a
-     `UsageError` until #9 decides moves, so a moved child is never deleted silently.
+     step deleted is a `UsageError`. `IntraUsecaseConflict` does not apply. No
+     operation changes a child's `parent_fk`: `.to()` on a `parent_fk` column is a `UsageError`
+     when it is called (#9), so the planner never sees a moved child and a child of a deleted root
+     is never re-pointed to another root.
    - **Concurrency.** A concurrent `add` to the deleted root is a retried `40001` under
      SERIALIZABLE and REPEATABLE READ (P2). A concurrent insert of a **non-owned** row that
      references the root or one of its children bumps no root - Platina's own
@@ -220,7 +222,8 @@ that references `src` (an allocation or a payment committed just before the dele
   function may return one (ADR-0011, #59).
 - `insert` solves `E` from the entity and the children; invariance keeps it checked (spike 0007
   F11), except under mypy through a declared type on a relation's class access (ADR-0004).
-- Build issues: #9 (proposals 1, 2, 5; `owns_many`, no `owned=`), #13 (`insert`, `.delete()`,
+- Build issues: #9 (proposals 1, 2, 5; `owns_many`, no `owned=`; the `UsageError` of `.to()` on a
+  `parent_fk` column), #13 (`insert`, `.delete()`,
   proposals 3, 4, 8), #15 (proposal 6's statement, edges and drops), #18 (proposal 7), #25 (NO
   ACTION and `parent_fk` indexes), #33 (set-level writes of owned children and of roots).
 
@@ -267,3 +270,8 @@ roots with owned relations in Phase 1a; unloaded owned relations deleted without
 - 2026-11-26 - accepted by the maintainer, every proposal as written; the name of `Write[O]` is
   left to #13.
 - 2026-11-26 - cross-reference only, after ADR-0011 was accepted: a `RowSet` is also a load (#59).
+- 2026-11-26 - amended in place after the maintainer's decisions on #9, without changing the
+  direction: `parent_fk`, `owns_many` and `Owned` are the final names; moving a child is decided -
+  `.to()` on a `parent_fk` column is a `UsageError` at the call (a row of proposal 4's table) -
+  so proposal 6's interim rule (the planner raising a `UsageError` for an earlier-step operation
+  that changes a `parent_fk`) is gone and #15 has no move to handle.

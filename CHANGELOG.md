@@ -201,6 +201,59 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   receiver-fixed places, the variance ADR-0011 declares; the gap no longer reaches `Load.after`),
   and a cross-reference in ADR-0010;
   `docs/architecture.md` lists the ADR.
+- Release pipeline (#44): `.github/workflows/release.yml` runs on `v*` tags. `vX.Y.ZrcN` is
+  published to TestPyPI only, `vX.Y.Z` to PyPI only plus a GitHub Release whose notes are the
+  `## [X.Y.Z]` section of `CHANGELOG.md`; any other tag shape, a tag whose commit is not on
+  `main`, or a final tag without its changelog section fails before the build. The version comes
+  from the tag (`uv version --frozen`, then `uv build`; `pyproject.toml` keeps a placeholder and
+  `uv.lock` is untouched), the wheel and the sdist are installed into empty environments and
+  their `importlib.metadata` version is compared with the tag. Publishing is `uv publish` with
+  trusted publishing (no token or secret; `id-token: write` only on the publish jobs, in the
+  `testpypi` / `pypi` environments) and PEP 740 attestations from `astral-sh/attest-action`
+  (`uv publish` uploads attestations but does not create them). Every action in the workflow is
+  pinned by commit and uv by version. Tag and changelog checks are `tools/release.py` (standard
+  library only, unit-tested). The `commit` and `architecture-guard` skills, `docs/workflow.md`
+  sections 2, 4 and 8 (with the maintainer's setup checklist - environments limited to `v*` tags,
+  a reviewer on `pypi`, a `v*` tag ruleset, since a tag runs the workflow of its own commit -, the
+  release procedure and the re-registration of the trusted publishers after the repository
+  moves), `docs/architecture.md` and `AGENTS.md` describe it. The wheel and the sdist now
+  carry `LICENSE` (`license-files` in `pyproject.toml`; before, neither did).
+- The maintainer's decisions on #9 (2026-11-26) and spike 0008 (design 9.6, null tests and
+  comparisons with `None` under pyright and mypy; write-up
+  `docs/spikes/0008-null-comparison-shapes.md`, reproduced by type-reviewer):
+  - Null tests are `col.is_null()` / `col.is_not_null()`, typed on nullable columns only.
+  - `col == None` / `!= None` are rejected: typed as a non-predicate, so a place that needs a
+    predicate rejects them, and a `UsageError` at run time.
+  - Ordering against `None`, enum ordering (`IntEnum` / `StrEnum` included) and comparisons on an
+    embedded value column are `UsageError`s raised by the operator; seal turns one raised inside a
+    `Check` / `Index` / `@invariant` lambda into a `SealError`. Value operands of enum ordering
+    and embedded comparisons are not rejected by type as well (spike 0008 V-F not taken).
+  - The non-predicate type of `== None` is `UseIsNull`, not exported from `platina`.
+  - A check that needs a field's type resolves that field's annotation at the operator
+    (`annotationlib`, `FORWARDREF`); a value type not defined yet is a `UsageError` at once,
+    never deferred to seal.
+  - A nullable embedded value (`Col[Money | None] = embedded(...)`) is a `SealError` in Phase 1a.
+  - A predicate has no truth value.
+  - The numeric cast is deferred. How a predicate on a `bool` column is written is open
+    (decided after a probe when #9 builds the comparison operators).
+  - `Entity.ref` / `where` / `stub` / `set` / `delete` raise `NotImplementedError` naming the
+    delivering issue until #11 / #13; a unit test pins the remaining list.
+  - The residual gaps of spike 0008 are accepted; seal rejects a `Col[object]` field.
+  - A child never moves to another parent: `.to()` on a `parent_fk` column is a `UsageError`,
+    which replaces ADR-0010's interim planner rule.
+  - `parent_fk`, `owns_many` and `Owned` are the final names.
+  - The field descriptors are placed with the declarations, not in `core/snapshot` (in
+    `core/model`, ADR-0012).
+  - Design 4.2, 4.4, 8.2, 9.6, 10.3, 10.8, 10.12 and 11.8 (EN + KO), ADR-0003, ADR-0004 and
+    ADR-0010 amended in place, and `docs/architecture.md` were updated.
+- ADR-0012 (accepted, #9): layering inside `platina.core`. A second exhaustive import-linter
+  contract orders the subpackages: the declarations (`model`) and `engine` as independent
+  siblings, then `planner | plan`, `changes`, `snapshot`, `schema` (frozen metadata), `expr`
+  (AST), `errors`; a `forbidden` contract keeps `model` from importing `planner`. The empty
+  `platina.core.model` package is added, the `schema` / `snapshot` docstrings follow the ADR,
+  `SealedRegistry` is placed in `app`, and the dialect port waits for #16. ADR-0001 is amended
+  in place (pure checks and the mutable registry in `core/model`); design 10.3, 10.4, 10.8 and
+  10.9, `docs/architecture.md` and the architecture rule describe it.
 - `platina.drivers` (#18, ADR-0013 accepted): the driver contract without psycopg -
   capability-split Protocols, the statement shape, per-statement replies `Completed` /
   `Failed(at)` / `Lost` and `database_error(fault, *, usecase)` mapping 23505 / 23514 / 23503 /

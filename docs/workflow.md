@@ -82,7 +82,9 @@ into `develop`; `main` only receives release merges. GitHub rulesets enforce it:
 `develop` needs the code owner's (@devgyurak) approval, which the maintainer may bypass from the
 PR; nobody can push to `main`, which only accepts PRs from `develop` (`branch-policy.yml`) with
 the CI `check` and free-threaded jobs green. Releases
-are `vX.Y.Z` tags on `main`. CI (`ci.yml`) runs on every pull request and on pushes to `develop`
+are tags on `main`: pushing `vX.Y.ZrcN` publishes a release candidate to TestPyPI, `vX.Y.Z` a
+release to PyPI with a GitHub Release from its `CHANGELOG.md` section (`release.yml`, the version
+comes from the tag; any other `v*` tag fails). CI (`ci.yml`) runs on every pull request and on pushes to `develop`
 and `main`: `make check` on 3.14 and 3.15, the unit tests on free-threaded 3.14t
 (`make test-unit-ft`), and the integration tests. Commit/PR titles use one prefix: `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the
 `commit` skill).
@@ -119,6 +121,7 @@ repository files.
 | Database semantics | pytest on real PostgreSQL | `make test-int`, CI |
 | Thread safety on free-threaded CPython: unit tests on 3.14t, each on 8 threads (pytest-run-parallel), failing when the GIL is on before or after the run, a test ran on one thread without `thread_unsafe(reason=...)`, a warning was recorded, ADR-0002's counter test did not pass, or an unsafe `n += 1` control counter showed no race | `tools/freethreaded.py` | `make test-unit-ft`, CI |
 | Branch flow | GitHub rulesets + `branch-policy.yml` + `CODEOWNERS` | every push / PR to `develop` and `main` |
+| Release matches its tag: `vX.Y.Z` / `vX.Y.ZrcN` only, a final release's `CHANGELOG.md` section present (`tools/release.py`); the tagged commit on `main`, the built version equal to the tag (workflow steps) | `release.yml` | every pushed `v*` tag |
 
 Guards have no inline suppressions. Fix code, not guards; changing a guard needs the maintainer.
 
@@ -154,8 +157,9 @@ uv run python -m tools.guards --changed
 
 ## 8. GitHub setup (maintainer, one-time)
 
-**Current state (2026-11-26):** done. `develop` is the default branch, both rulesets are active,
-and the milestones, labels and roadmap issues (#1-#85; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84 and #85 are pull requests) exist. The local pre-push hook
+**Current state (2026-11-26):** done, except the release setup at the end of this section (#44).
+`develop` is the default branch, both rulesets are active,
+and the milestones, labels and roadmap issues (#1-#87; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86 and #87 are pull requests) exist. The local pre-push hook
 (`make hooks-install`) stays as a second line of defence. Agents change GitHub settings,
 milestones and labels only when the maintainer asks.
 
@@ -172,12 +176,54 @@ milestones and labels only when the maintainer asks.
       `area:core`, `area:sql`, `area:app`, `area:runners`, `area:drivers`, `area:outbox`,
       `area:migrate`, `area:codegen`, `area:testing`, `area:integrations`, `area:cli`,
       `area:tooling`.
-- [x] Roadmap issues #1-#85: the design section 9 experiments, then every package and feature of
+- [x] Roadmap issues #1-#87: the design section 9 experiments, then every package and feature of
       design sections 3-11 with dependencies (#1 tracks this setup; #48-#52, #54 and #55 come from
       spike 0001, #57-#61 from spike 0002, #63 from spike 0004, #64-#65 from spike 0003, #70-#74 from the
       Phase 1 scope decision #6, #76 from spike 0006, #79 tracks spike 0007, #83 comes from ADR-0011; #47, #53, #56, #62, #66,
-      #67, #68, #69, #75, #77, #78, #80, #81, #82, #84 and #85 are pull requests).
+      #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86 and #87 are pull requests).
 - [x] Decide ADR-0001 (assembly package and seal) and ADR-0002 (new IDs from an injected
       source) before the first implementation - both accepted.
+
+**Releases (#44): the workflow exists, the accounts and publishers do not yet.**
+`.github/workflows/release.yml` runs on every pushed `v*` tag. Its build job checks the tag with
+`tools/release.py` (only `vX.Y.Z` and `vX.Y.ZrcN`), checks that the tagged commit is on `main`
+(release candidates too), writes the tag's version with `uv version --frozen` (the
+`pyproject.toml` `version` stays a placeholder, `uv.lock` is untouched), runs `uv build`, installs
+the wheel and the sdist into empty environments and compares `importlib.metadata.version` with
+the tag. Then `vX.Y.ZrcN` is published to TestPyPI (environment `testpypi`) and `vX.Y.Z` to PyPI
+(environment `pypi`) by trusted publishing with PEP 740 attestations (`astral-sh/attest-action`,
+because `uv publish` uploads attestations but does not create them); only the publish jobs get
+`id-token: write`. A final tag then gets a GitHub Release with the `## [X.Y.Z]` section of
+`CHANGELOG.md` and the distributions attached; release candidates get none.
+
+A tag push runs `release.yml` as it is in the tagged commit, so a tag on an unreviewed commit
+could carry a workflow without the checks; the trusted publisher only sees the repository, the
+workflow file name and the environment. The GitHub settings below are therefore what keeps such a
+commit off the indexes, and all of them are required:
+
+- [ ] GitHub environments `testpypi` and `pypi` (Settings -> Environments), each with the
+      deployment rule "selected tags" `v*` (no branches); `pypi` also with the maintainer as
+      required reviewer.
+- [ ] Tag ruleset for `v*`: creation, update and deletion restricted to the maintainer (bypass
+      list), no force update.
+- [ ] TestPyPI and PyPI: add a (pending) trusted publisher for project `platina` with the
+      repository owner and name as they are **at that moment**, workflow `release.yml` and the
+      environment `testpypi` / `pypi`. The publisher is bound to the owner/repository, the
+      workflow file name and the environment: after a transfer to another owner (the planned
+      `platina-orm` organization), a rename of the repository or of `release.yml`, or a renamed
+      environment, register a new publisher on both indexes and remove the old one - until then
+      publishing fails with an OIDC claim mismatch. The workflow itself names no owner or
+      repository.
+- [ ] First run: after a `develop` -> `main` merge, push `v0.0.1rc1` on `main`; done when it is on
+      TestPyPI (closes #44's "Done when"; #30 then releases `0.0.1` to PyPI).
+
+Release procedure (maintainer): a release candidate needs no file change - tag the `main` commit
+`vX.Y.ZrcN`. For a final release, on a branch into `develop`, rename `## [Unreleased]` in
+`CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` and add a new empty `## [Unreleased]` above it, merge
+`develop` into `main`, then tag that `main` commit `vX.Y.Z`. The build fails without that section,
+before anything is published. Push one tag at a time (`git push origin vX.Y.Z`): GitHub starts
+no workflow when more than three tags are pushed at once. A version can be uploaded only once to each index: a failed
+publish job is re-run from the Actions page ("Re-run failed jobs" keeps the built artifacts, and
+`--check-url` skips files already on the index); a broken release gets a new version.
 
 When an item is done, update this section (and the KO translation) in the same change.

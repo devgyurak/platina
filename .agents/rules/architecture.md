@@ -19,7 +19,7 @@ app                                   shell: App, seal() orchestration, run/quer
 runners | outbox | migrate | codegen  shell: drive the engine, consume the log, schema tooling
 drivers                               shell: driver contract + SQLSTATE mapping; drivers.psycopg is the only psycopg importer
 sql                                   sans-I/O: compiler, dialects (PostgreSQL first)
-core                                  sans-I/O: schema, expr, snapshot, changes, plan, planner, engine
+core                                  sans-I/O: model, engine, planner, plan, changes, snapshot, schema, expr
 ```
 - **Sans-I/O core** (`platina.core`, `platina.sql`): imports only the standard-library modules
   on the allowlist `CORE_ALLOWED` in `tools/guards/archlint.py` plus `platina` itself (A101) -
@@ -28,6 +28,12 @@ core                                  sans-I/O: schema, expr, snapshot, changes,
   `print()`, `eval()` even through aliases (A106). Time arrives as the `Now` parameter, waiting
   is a `Sleep` command, the jitter's randomness is an engine argument, and new IDs come from an
   injected ID source (ADR-0002). Widening the allowlist is the maintainer's call.
+- **Inside the core** a second exhaustive contract orders the subpackages (ADR-0012):
+  `model | engine` > `planner | plan` > `changes` > `snapshot` > `schema` > `expr` > `errors`,
+  and a `forbidden` contract keeps `model` from importing `planner`. The declarations and the
+  engine never import each other; lower values hold references (`ColumnRef`), never declaration
+  objects; `TYPE_CHECKING` imports count. `SealedRegistry` lives in `app`; packages below it
+  receive the core parts (the entity map of `schema`, the sealed use-case records of `plan`).
 - **Every package has a layer.** The import-linter layers contract is `exhaustive`: a new direct
   child of `platina` breaks it until it is placed (and documented here).
 - **Drivers**: only `platina.drivers.psycopg` imports `psycopg` / `psycopg_pool` (A102). Everything

@@ -46,7 +46,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    second creation path, and ADR-0002's ID-source rule applies to `Order(...)` unchanged.
    Generated keys, `version_column()`, server defaults, relations and the parent key of an owned
    child are not parameters (`init: Literal[False]` on their field specifiers). The parent key is
-   declared with `parent_fk(lambda: Order)` (working name, fixed in #9) and set by the parent,
+   declared with `parent_fk(lambda: Order)` (the final name, #9) and set by the parent,
    `Order.items.add(Item(...))`; a child of a relation that is not owned keeps `fk`, a required
    parameter (#49, spike 0006).
 3. **Equality and hashing - type level (decided).** `frozen_default=True`, so both checkers treat
@@ -82,16 +82,20 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - Every method name of `Entity` is a reserved field name: `ref`, `where`, `stub`, `set` and
   `delete`. Both checkers reject a field named `set` (spike 0001 F2) or `delete` (spike 0007 F29:
   pyright `reportIncompatibleMethodOverride`, mypy `assignment`); class creation rejects all of
-  them at runtime.
+  them at runtime. #9 declares the five with their final signatures; until #11 / #13 deliver
+  them, each raises `NotImplementedError` naming the delivering issue, and a unit test pins the
+  list of methods that still raise it (maintainer, 2026-11-30).
 - `Order.stub(...)` keywords are not type-checked (a "same fields, all optional" signature cannot be
   derived from the constructor) - open, #50.
 - Owned children are created without the parent key (4.7 `Order.items.add(Item(sku=..., ...))`):
   passing it is a type error in both checkers (spike 0006), so a new child cannot be created with
   another parent's key. Reading the key before the child is added is open (#76). Owned children
   of a new root are added in `insert(t, Transfer.legs.add(...))` and a relation that is not owned
-  has no `add` (ADR-0010). Moving an existing child to another parent still type-checks
-  (`Item.order_id.to(...)`, spike 0006 O9) and is open (#9); ADR-0010 decides that seal checks
-  `owns_many` and `parent_fk` against each other.
+  has no `add` (ADR-0010). A child never moves to another parent (#9): `.to()` on a `parent_fk`
+  column is a `UsageError` at the call, which covers a child update, a set change and
+  `item.set(...)` (types still accept them, spike 0006 O9), and `add` of a loaded child is a
+  `UsageError` (ADR-0010). ADR-0010 decides that seal checks `owns_many` and `parent_fk` against
+  each other.
 - Section 10.8 generates a slots class per entity at seal; with a base class this needs a metaclass
   `__new__` (or a separate snapshot class), since `__init_subclass__` cannot add `__slots__`.
 - With `table=` required on every subclass, entity inheritance and shared-column mixins are not
@@ -132,3 +136,10 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - 2026-11-26 - amended in place, without changing the direction: `delete` (decided on #57,
   recorded in ADR-0010) joins the methods `Entity` declares and the reserved field names (spike
   0007 F29), and the Consequence on owned children points to ADR-0010 instead of #60.
+- 2026-11-26 - amended in place after the maintainer's decisions on #9, without changing the
+  direction: `parent_fk` is the final name (no longer a working name), and moving a child to
+  another parent - open in the Consequences - is a `UsageError` at `.to()` on a `parent_fk`
+  column.
+- 2026-11-30 - amended in place after the maintainer's answers on #9: the methods `Entity`
+  declares before #11 / #13 deliver them raise `NotImplementedError` naming the issue, pinned by
+  a unit test of the remaining list.

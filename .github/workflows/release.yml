@@ -1,0 +1,178 @@
+name: Release
+
+# A tag on `main` releases the package (`commit` skill, "Releases and versions"; docs/workflow.md
+# section 8). `vX.Y.ZrcN` goes to TestPyPI only, `vX.Y.Z` to PyPI only and gets a GitHub Release
+# with its CHANGELOG.md section; any other `v*` tag fails the build job (tools/release.py). The
+# version comes from the tag: `uv version --frozen` writes it into pyproject.toml (whose
+# `version` is a placeholder) before `uv build`. Publishing uses trusted publishing: no token or
+# secret. The publisher is registered on (Test)PyPI for this repository, this file name and the
+# environment name, so renaming any of them - or moving the repository - needs a new registration.
+#
+# A tag push runs this file as it is in the tagged commit, so the checks below catch mistakes;
+# what keeps an unreviewed commit off PyPI is the GitHub side (docs/workflow.md section 8): the
+# tag ruleset on `v*` and the deployment rules and required reviewer of the environments.
+#
+# Every action is pinned by commit (the version in the comment): the publish jobs hold an OIDC
+# token that can upload to PyPI. uv itself is pinned to the version this workflow was checked with.
+
+on:
+  push:
+    tags: ["v*"]
+
+# Each job asks for what it needs; nothing is granted by default.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.12.13"
+
+jobs:
+  build:
+    name: build and check the distributions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      index: ${{ steps.tag.outputs.index }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0 # the whole history: the ancestry check below needs origin/main
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false # a release builds from nothing cached
+          python-version: "3.14"
+      # Fails on any tag shape other than vX.Y.Z / vX.Y.ZrcN, and on a final tag without a
+      # `## [X.Y.Z]` section in CHANGELOG.md - before anything is built or published.
+      - name: check the tag and the changelog
+        id: tag
+        run: |
+          uv run --no-project python -m tools.release "$GITHUB_REF_NAME" \
+            --changelog CHANGELOG.md --notes "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      # Release candidates too: a mistaken tag on a commit that never reached main stops here.
+      - name: check that the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME points at $(git rev-parse HEAD), which is not on main"
+            exit 1
+          fi
+      - name: set the version from the tag
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          uv version --frozen "$VERSION"
+          git diff --exit-code -- uv.lock
+      - run: uv build --no-sources
+      # Install each distribution into an empty environment, outside the checkout, and compare
+      # the installed metadata with the tag.
+      - name: install the wheel and the sdist and check the version
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          check='import importlib.metadata as m, os, platina
+          found, wanted = m.version("platina"), os.environ["VERSION"]
+          if found != wanted:
+              raise SystemExit(f"installed platina {found}, the tag says {wanted}")
+          print("platina", found, "from", platina.__file__)'
+          for dist in "dist/platina-$VERSION-py3-none-any.whl" "dist/platina-$VERSION.tar.gz"; do
+            (cd "$RUNNER_TEMP" && uv run --isolated --no-project --with "$GITHUB_WORKSPACE/$dist" \
+              python -c "$check")
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - if: steps.tag.outputs.index == 'pypi'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
+  publish-testpypi:
+    name: publish to TestPyPI
+    needs: build
+    if: needs.build.outputs.index == 'testpypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/platina/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write # trusted publishing and the attestations' signing identity
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      # `uv publish` uploads PEP 740 attestations but does not create them; this action is the
+      # one uv's documentation uses ("Publishing to PyPI" in the GitHub Actions guide).
+      - name: generate PEP 740 attestations
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+      - name: publish
+        run: >-
+          uv publish --trusted-publishing always
+          --publish-url https://test.pypi.org/legacy/
+          --check-url https://test.pypi.org/simple/
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: build
+    if: needs.build.outputs.index == 'pypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/platina/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write # trusted publishing and the attestations' signing identity
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: generate PEP 740 attestations
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+      - name: publish
+        run: >-
+          uv publish --trusted-publishing always
+          --check-url https://pypi.org/simple/
+
+  # Runs only after publish-pypi succeeded, so never for a release candidate.
+  github-release:
+    name: GitHub Release
+    needs: [build, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes/
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$VERSION" --notes-file notes/release-notes.md

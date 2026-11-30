@@ -114,10 +114,25 @@ is the maintainer's call.
 
 ## Releases and versions
 
-Versions are **git tags** (`vX.Y.Z`) created on `main` after a `develop` -> `main` merge. Pushing
-a tag triggers the release CI (not built yet). Do not bump `version` in
-`pyproject.toml` by hand; the release pipeline derives it from the tag. Tags are created by the
-maintainer only.
+Versions are **git tags** created on `main` after a `develop` -> `main` merge. Pushing a tag runs
+the release workflow (`.github/workflows/release.yml`; the tag and changelog checks are
+`tools/release.py`):
+
+- `vX.Y.ZrcN` (release candidate) -> built and published to **TestPyPI** only, no GitHub Release;
+- `vX.Y.Z` (final) -> built and published to **PyPI** only, then a GitHub Release whose notes
+  are the `## [X.Y.Z]` section of `CHANGELOG.md`;
+- any other `v*` tag, a tag whose commit is not on `main`, or a final tag without its changelog
+  section fails before anything is built.
+
+The version is the tag without `v`: the workflow runs `uv version --frozen <version>` before
+`uv build`. The `version` in `pyproject.toml` is a placeholder - never bump it by hand, and do not
+commit the value the workflow writes. Publishing is trusted publishing (no tokens or secrets) with
+PEP 740 attestations. Before a final tag, the maintainer turns `## [Unreleased]` in
+`CHANGELOG.md` into `## [X.Y.Z] - YYYY-MM-DD` (plus a fresh empty `## [Unreleased]`) on
+`develop` and merges to `main`; release candidates need no changelog change. Tags are created and
+pushed by the maintainer only, one at a time (`git push origin vX.Y.Z`: GitHub starts no workflow
+when more than three tags are pushed at once); agents never tag or publish. Setup and procedure:
+`docs/workflow.md` section 8.
 
 Branch name: lower-case prefix + kebab summary.
 

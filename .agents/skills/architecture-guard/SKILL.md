@@ -14,6 +14,7 @@ description: Run, interpret and extend the mechanical guards (import-linter laye
 | tools/typetests | `uv run python -m tools.typetests` | `tests/typing/pass_*` clean and `fail_*` `# expect-error[<pyright rule>, <mypy code>]` lines rejected with the named codes, under pyright **and** mypy |
 | tools/freethreaded | `make test-unit-ft` (CI: "unit tests, free-threaded (py3.14t)") | `tests/unit` on free-threaded 3.14t, each test on 8 threads: GIL off before and after the run, no test moved to one thread without `thread_unsafe(reason=...)`, no recorded warning, ADR-0002's counter test passed, an unsafe `n += 1` control counter raced (`tools/concurrent_draws.py`) |
 | tools/hooks/pre_push.py | git pre-push (`make hooks-install`) | no push to `main` / `develop` |
+| tools/release.py | `.github/workflows/release.yml` on every `v*` tag | only `vX.Y.Z` / `vX.Y.ZrcN` tags; a final tag needs its `## [X.Y.Z]` section in `CHANGELOG.md` (the workflow also checks the tagged commit is on `main` and the built version equals the tag) |
 | ruff | `uv run ruff check` | style, bugbear, async pitfalls (ASYNC), no `print` (T20) outside tools/spikes |
 | pyright + mypy | `make typecheck` | types (strict on `src`) |
 
