@@ -6,7 +6,8 @@ stripped, ``type`` aliases resolved, unions flattened). Rejected at the call wit
 (``entity``) and the dotted field path (``field``): an ``Expr`` delta; a field of a ``@value`` or
 an ``@event`` (only an entity's row is written); a key, an ``fk``, a parent
 key, ``version_column()`` or a whole embedded value (the types accept the ``Col[int]`` ones, the
-run-time rule stays); a nullable number (NULL + n is NULL); any other value type, checked
+run-time rule stays); a nullable number (NULL + n is NULL); any other value type (a ``NewType``
+of ``int`` included: the value type is exactly a number or not), checked
 before nullability so ``Col[str | None]`` reports the non-numeric error; a path whose field type
 is not defined yet (the ``value_type`` error, naming the root owner and the dotted path).
 """
@@ -186,8 +187,9 @@ def test_column_add_on_a_nullable_non_number_reports_the_type_not_null():
         (Ledger.rank, "rank"),
         (Ledger.code, "code"),
         (Ledger.user_ref, "user_ref"),
+        (Ledger.user_no, "user_no"),
     ],
-    ids=["str", "bool", "enum", "int-enum", "str-enum", "id-column"],
+    ids=["str", "bool", "enum", "int-enum", "str-enum", "id-column", "new-type-of-int"],
 )
 def test_column_add_on_a_non_numeric_value_type_raises_usage_error(column, name):
     # when / then

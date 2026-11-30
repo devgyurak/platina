@@ -10,7 +10,9 @@ The lines marked "rejected at the call" type-check on purpose and raise ``UsageE
 time: a ``.to()`` through a path (decision 4b, an accepted residual gap), and ``.add()`` on an
 ``identity`` key, an fk to one and ``version_column()``, all ``Col[int]`` (decision 4f), and
 ``.to()`` / ``.add()`` on a field of a ``@value`` or an ``@event``, which builds an ``Op`` of a
-class that is not an entity (an accepted residual gap, design 8.2).
+class that is not an entity, and three paths (accepted residual gaps, design 8.2): ``path()`` on a
+value-typed field that is not embedded (an event's ``Col[Money]``), on a nullable embedded value,
+and on the path to a value inside a value.
 """
 
 from datetime import datetime
@@ -54,6 +56,7 @@ class Order(Entity, table="orders"):
     id: Col[Id[Order]] = pk(generated="uuid7")
     number: Col[str] = column(unique=True, length=20)
     total: Col[Money] = embedded(prefix="total_")
+    maybe_total: Col[Money | None] = embedded(prefix="maybe_")
     user_id: Col[Id[User]] = fk(lambda: User)
     counter_id: Col[int] = fk(lambda: Counter)
     quantity: Col[int] = column()
@@ -72,6 +75,17 @@ class Wallet(Entity, table="wallets"):
 class Counted:
     counter_id: Col[int]
     amount: Col[int]
+    total: Col[Money]
+
+
+@value
+class Outer:
+    inner: Col[Money]
+
+
+class Nest(Entity, table="nests"):
+    id: Col[Id[Nest]] = pk()
+    outer: Col[Outer] = embedded(prefix="outer_")
 
 
 class Base: ...
@@ -100,6 +114,9 @@ def rejected_at_the_call() -> None:
     assert_type(Money.amount.to(Decimal(1)), Op[Money])  # rejected at the call: a value's field
     assert_type(Money.amount.add(Decimal(1)), Op[Money])  # rejected at the call: a value's field
     assert_type(Counted.amount.add(1), Op[Counted])  # rejected at the call: an event's field
+    Counted.total.path(Money.amount)  # rejected at the call: not an embedded field (4a)
+    Order.maybe_total.path(Money.amount)  # rejected at the call: a nullable embedded value
+    Nest.outer.path(Outer.inner).path(Money.amount)  # rejected at the call: a path of a path
 
 
 def column_as_owned(c: Column[Order, str]) -> Expr[Order]:

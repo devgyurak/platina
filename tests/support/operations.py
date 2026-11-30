@@ -14,7 +14,7 @@ annotations (``tests/support/string_annotations.py`` is the module that has that
 from collections.abc import Callable
 from decimal import Decimal
 from enum import Enum, IntEnum, StrEnum
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, NewType, cast
 
 from platina import Col, Column, Entity, Id, embedded, event, fk, parent_fk, pk, value
 from platina.core.expr.pred import Pred
@@ -35,6 +35,10 @@ class Code(StrEnum):
     A = "a"
 
 
+UserNo = NewType("UserNo", int)
+"""A ``NewType`` of ``int``: ``.add()`` rejects it, by type and at the call (design 8.2)."""
+
+
 class Ledger(Entity, table="ledgers"):
     """One column per value type: the numbers ``.add()`` accepts and the types it rejects."""
 
@@ -50,6 +54,7 @@ class Ledger(Entity, table="ledgers"):
     code: Col[Code]
     discount: Col[int | None]
     user_ref: Col[Id[User]]
+    user_no: Col[UserNo]
 
 
 class Wallet(Entity, table="wallets"):

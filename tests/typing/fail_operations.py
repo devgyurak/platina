@@ -10,7 +10,7 @@ no overload's parameter either.
 
 from decimal import Decimal
 from enum import Enum, IntEnum, StrEnum
-from typing import Any
+from typing import Any, NewType
 from uuid import UUID
 
 from platina import Col, Column, Entity, Id, column, embedded, fk, pk, value
@@ -42,6 +42,9 @@ class Code(StrEnum):
     A = "a"
 
 
+UserNo = NewType("UserNo", int)
+
+
 class User(Entity, table="users"):
     id: Col[Id[User]] = pk()
 
@@ -58,6 +61,7 @@ class Order(Entity, table="orders"):
     price: Col[Decimal] = column()
     total: Col[Money] = embedded(prefix="total_")
     user_id: Col[Id[User]] = fk(lambda: User)
+    user_no: Col[UserNo] = column()
 
 
 class Wallet(Entity, table="wallets"):
@@ -77,6 +81,7 @@ def misuse(order: Order) -> None:
     Order.id.add(UUID(int=1))  # expect-error[reportAttributeAccessIssue, reportUnknownMemberType, misc, call-overload]: a uuid7 key is not a number (spike 0011 R7)
     Order.user_id.add(UUID(int=1))  # expect-error[reportAttributeAccessIssue, reportUnknownMemberType, misc, call-overload]: an Id fk is not a number (spike 0011 R8)
     Order.total.add(money)  # expect-error[reportAttributeAccessIssue, reportUnknownMemberType, misc, call-overload]: a whole embedded value is not a number (spike 0011 R9)
+    Order.user_no.add(1)  # expect-error[reportAttributeAccessIssue, reportUnknownMemberType, misc]: a NewType of int is not exactly int (design 8.2)
     Order.price.add(1)  # expect-error[reportArgumentType, arg-type]: a Decimal column takes a Decimal delta (spike 0011 R10)
     Order.quantity.add(1.5)  # expect-error[reportArgumentType, arg-type]: an int column takes an int delta (spike 0011 R11)
     Order.quantity.add(Order.quantity)  # expect-error[reportArgumentType, arg-type]: a delta is a value, not a column
