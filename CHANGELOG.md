@@ -304,6 +304,35 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - Design 4.2, 4.12, 8.2, 10.3, 10.8 and 11.8 (+ KO), ADR-0004 (amended in place),
     `docs/architecture.md` and the `type-tests` skill describe it. Design 8.2 points the numeric
     cast at #89 and custom column types at #88.
+- Entities and events (#9, second part): `Entity` and `@event`, exported from `platina`.
+  - `class Order(Entity, table="orders", aggregate_root=True)`: `dataclass_transform` and the
+    table keywords on the base class, no metaclass (spike 0010, reproduced by type-reviewer:
+    a metaclass loses the table-keyword checks); one slot holding a frozen snapshot state.
+  - The keyword constructor needs an active ID source, `identity`-key entities included; a
+    `uuid7` key comes from it and is stored as a plain `UUID`. The read side of ADR-0002 is in
+    `core/snapshot/ids` (the `ContextVar`, `installed()`, RFC 9562 version-8 fallback IDs, a
+    layout recorded in ADR-0002 Decision 3).
+  - A column without a value (an `identity` key, a server default, `version`, a `parent_fk`) is
+    a `UsageError` on read and `<unset>` in `repr`. Equality follows #54 / #76, and `hash()` is
+    the type plus the key (`UsageError` for an unset `identity` key). Writes, copy, deepcopy and
+    pickle are `UsageError`s.
+  - Rejected at class creation: a base other than `Entity`, the reserved names, not exactly one
+    `pk()` or an unknown `pk(generated=...)`, a default with a server default, defining
+    `__init_subclass__` or a copy / pickle hook, a generated or internal name as a field, and
+    `@value`'s rules. Calling `__init__` again is a `UsageError`.
+  - `ref` / `stub` (#11), `set` / `delete` (#13) and `where` (#83) have their final signatures
+    and raise `NotImplementedError`; a unit test pins the list.
+  - `@event`: immutable, equal and hashed by fields, unordered; in Phase 1a a field is bare (a
+    default or a field specifier is rejected when the class is decorated), the other rules are
+    `@value`'s; `aggregate=` stored for seal.
+  - Accepted residual gaps (design 8.2), pinned as passing type tests: `Order.ref(user.id)`, a
+    subclass of an entity, a field specifier on an event field; a bare `@event` is caught by
+    mypy only.
+  - `Op` (covariant), `RelOp`, `RowSet` (invariant), `Changes` and `Pred` (covariant) are
+    declared, not exported, until #13 / #83 / #9's comparisons part build them.
+  - Design 4.2, 8.2 and 10.8 (+ KO), ADR-0002 / ADR-0003 / ADR-0004 (amended in place), the
+    architecture doc and spike 0010 describe it; the pytest `norecursedirs` keeps pytest's
+    defaults so a `.hypothesis` directory is not collected.
 
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class

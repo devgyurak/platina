@@ -108,10 +108,15 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   `item.set(...)` (types still accept them, spike 0006 O9), and `add` of a loaded child is a
   `UsageError` (ADR-0010). ADR-0010 decides that seal checks `owns_many` and `parent_fk` against
   each other.
-- Section 10.8 generates a slots class per entity at seal; with a base class this needs a metaclass
-  `__new__` (or a separate snapshot class), since `__init_subclass__` cannot add `__slots__`.
-- With `table=` required on every subclass, entity inheritance and shared-column mixins are not
-  possible until a rule says otherwise.
+- No class is generated per entity, and `Entity` has no metaclass: any metaclass the type checkers
+  see makes mypy (and, with a `__new__` taking `**kwargs`, pyright too) stop checking the table
+  keywords (spike 0010). `Entity` declares one slot, `__platina_state__`, holding a frozen state
+  from `core/snapshot`; each subclass keeps an unused `__dict__`, which `__setattr__` never
+  writes. The members the checkers must not see are set on `Entity` after its body (design 10.8).
+- An entity derives from `Entity` only: any other base, a mixin or another entity included, is a
+  `UsageError` at class creation (maintainer, 2026-11-30). With `table=` required on every
+  subclass, entity inheritance and shared-column mixins are not possible until a rule says
+  otherwise.
 - The immutability error is pyright `reportAttributeAccessIssue`, mypy `misc` and `arg-type`
   (frozen plus the `Never`-instance `__set__`; P-C).
 
@@ -125,7 +130,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - Unhashable entities (`__hash__ = None` without `frozen`): the checkers disagree on set and dict
   literals (P-B), so the type checker would not report the misuse consistently.
 - A metaclass is not an alternative to the base class but a way to implement it (users still write
-  `class Order(Entity, ...)`); it is the likely way to do 10.8's slots class.
+  `class Order(Entity, ...)`). It was the likely way to do 10.8's slots class, and was rejected:
+  it loses the table-keyword type checks (spike 0010).
 
 ## History
 - 2026-11-25 - created (Proposed) from spike 0001.
@@ -160,3 +166,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   the hash unaffected) and adds that reading any column of a new entity without a value is a
   plain `UsageError`; the Consequences state that the constructed child never shows its parent
   key and the stub direction.
+- 2026-11-30 - amended in place with #9's entities, without changing the direction: the slots
+  class per entity is replaced by one slot on `Entity` holding a snapshot state, because a
+  metaclass loses the table-keyword checks (spike 0010); an entity derives from `Entity` only
+  (maintainer, 2026-11-30).

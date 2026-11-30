@@ -1,10 +1,10 @@
 """Platina: an ORM whose domain code never touches the database.
 
-Public so far: the exception hierarchy (design section 10.12, ADR-0006) and the field
-declarations of #9 - ``Col`` / ``Column``, ``Id``, ``@value`` and the column field specifiers
-(design section 4.2, ADR-0004). The rest of the surface (``App``, ``Entity``, ``usecase``,
-``Load``, ...) is sketched in docs/design/design.md section 4 and lands item by item through the
-feature loop.
+Public so far: the exception hierarchy (design section 10.12, ADR-0006) and the declarations of
+#9 - ``Entity``, ``@event``, ``@value``, ``Col`` / ``Column``, ``Id`` and the column field
+specifiers (design section 4.2, ADR-0003, ADR-0004). The rest of the surface (``App``,
+``usecase``, ``Load``, ...) is sketched in docs/design/design.md section 4 and lands item by item
+through the feature loop.
 """
 
 from platina.core.errors import (
@@ -30,6 +30,8 @@ from platina.core.errors import (
     VersionMismatch,
 )
 from platina.core.expr.nodes import server_now
+from platina.core.model.entity import Entity
+from platina.core.model.event import event
 from platina.core.model.fields import Col, Column
 from platina.core.model.specifiers import column, embedded, fk, parent_fk, pk, version_column
 from platina.core.model.value import value
@@ -44,6 +46,7 @@ __all__ = [
     "ConcurrencyError",
     "ConflictingWrites",
     "DatabaseError",
+    "Entity",
     "ForeignKeyViolation",
     "Id",
     "IntraUsecaseConflict",
@@ -61,6 +64,7 @@ __all__ = [
     "VersionMismatch",
     "column",
     "embedded",
+    "event",
     "fk",
     "parent_fk",
     "pk",

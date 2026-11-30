@@ -2,8 +2,8 @@
 
 ``Order.status`` is a ``Column[Order, OrderStatus]``; ``order.status`` is the ``OrderStatus``
 (design section 4.2, ADR-0004). A ``Col`` learns its owner and name from ``__set_name__``. The
-class decorator or base that claims the owner (``@value`` now, ``Entity`` and ``@event`` later in
-#9) installs how instance values are read, once, at class creation, so the descriptor never asks
+class decorator or base that claims the owner (``@value``, ``@event`` or ``Entity``) installs how
+instance values are read, once, at class creation, so the descriptor never asks
 which kind of class it sits on.
 """
 

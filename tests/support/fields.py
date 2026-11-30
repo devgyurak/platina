@@ -258,6 +258,24 @@ def declare_box_with_other(annotation: str) -> FreshModule:
     return declare_in_fresh_module("Box", "inner: Col[int]", f"other: Col[{annotation}]")
 
 
+_ENTITY_BOX_SOURCE = """
+from decimal import Decimal
+
+from platina import Col, Entity, Id, pk
+
+
+class Box(Entity, table="boxes"):
+    id: Col[Id[Box]] = pk()
+    inner: Col[{annotation}]
+"""
+
+
+def declare_entity_box(annotation: str) -> FreshModule:
+    """A fresh module with ``class Box(Entity, table="boxes")`` whose ``inner`` is
+    ``Col[<annotation>]`` (#9 part B2: ``value_type`` on an entity owner)."""
+    return FreshModule(_ENTITY_BOX_SOURCE.format(annotation=annotation))
+
+
 def declare_value_defining(member: str) -> type[object]:
     """``@value class Defining`` whose body also defines ``member``, which @value generates."""
     return declare_in_fresh_module(
@@ -315,3 +333,17 @@ def declare_value_with_quoted_annotation() -> type[object]:
 def declare_value_with_unannotated_col() -> type[object]:
     """``x = column()`` without ``x: Col[...]``."""
     return declare_in_fresh_module("Unannotated", "x = column()").get("Unannotated")
+
+
+def rejects_new_attribute(obj: object, name: str) -> bool:
+    """Whether setting an attribute ``obj`` does not declare is rejected.
+
+    Any exception counts: for a slotted frozen dataclass the type differs between CPython 3.14
+    patch releases (``TypeError`` on 3.14.4, ``FrozenInstanceError`` or ``AttributeError`` later),
+    and which patch releases are supported is not decided yet.
+    """
+    try:
+        setattr(obj, name, 0)
+    except Exception:
+        return True
+    return False

@@ -4,11 +4,8 @@
 does no I/O, guard A105).
 """
 
-import dataclasses
-
-import pytest
-
 from platina.core.expr.nodes import Expr, server_now
+from tests.support.fields import rejects_new_attribute
 
 
 def test_server_now_returns_an_expr():
@@ -18,12 +15,13 @@ def test_server_now_returns_an_expr():
     assert isinstance(node, Expr)
 
 
-def test_server_now_node_is_frozen():
+def test_server_now_node_rejects_an_undeclared_attribute():
     # given
     node = server_now()
-    # when / then
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        setattr(node, "at", 0)  # noqa: B010 - an attribute the node does not declare
+    # when
+    rejected = rejects_new_attribute(node, "at")
+    # then
+    assert rejected
 
 
 def test_server_now_nodes_are_equal():

@@ -14,7 +14,7 @@ import pytest
 from platina import UsageError
 from platina.core.model.fields import value_type
 from platina.core.schema.types import Id
-from tests.support.fields import declare_box, declare_box_with_other, new_class
+from tests.support.fields import declare_box, declare_box_with_other, declare_entity_box, new_class
 
 OPERATION = "Box.inner >= ..."
 
@@ -153,3 +153,12 @@ def test_value_type_failure_is_not_cached():
     resolved = value_type(box.inner, operation=OPERATION)
     # then
     assert resolved == later | None
+
+
+def test_value_type_of_an_entity_field_returns_it():
+    # given: the owner is an Entity subclass (#9 part B2), not a @value
+    box = declare_entity_box("Decimal | None").get("Box")
+    # when
+    resolved = value_type(box.inner, operation=OPERATION)
+    # then
+    assert resolved == Decimal | None
