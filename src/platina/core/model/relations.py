@@ -27,13 +27,14 @@ import types
 import typing
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, Never, TypeIs, TypeVar, overload
+from typing import Any, Generic, Never, TypeIs, TypeVar, overload
 
 from platina.core.changes.types import AddOp, Op, RelOp, build_rel_op
 from platina.core.errors import UsageError
 from platina.core.expr.refs import RelationRef
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.fields import immutable_field
+from platina.core.model.kinds import RelationKind
 from platina.core.model.messages import relation_label
 from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
@@ -41,9 +42,6 @@ _O_co = TypeVar("_O_co", covariant=True)
 _O = TypeVar("_O")
 _E = TypeVar("_E")
 _T = TypeVar("_T")
-
-type RelationKind = Literal["many_to_one", "one_to_many", "owns_many"]
-"""The specifier a relation was declared with."""
 
 
 @dataclass(frozen=True, slots=True)

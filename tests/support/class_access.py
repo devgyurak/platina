@@ -7,14 +7,19 @@ built themselves.
 """
 
 import importlib
+import pickle
 import pkgutil
 import types
 
 import platina.core.model
+from platina import UsageError
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.fields import Column
 from platina.core.model.relations import OwnedRelation, Relation, RelationAccess, RelColumn
-from tests.support.relations import Order, Post
+from tests.support.fields import Money
+from tests.support.relations import Item, Order, Post
+
+PATH_COLUMN = Item.total.path(Money.amount)
 
 ABSTRACT: frozenset[type[object]] = frozenset({RelationAccess})
 
@@ -60,3 +65,21 @@ def sample(cls: type[object]) -> object:
 def unbuilt(cls: type[object]) -> object:
     """An instance of ``cls`` whose reference was never set (``cls.__new__(cls)``)."""
     return object.__new__(cls)
+
+
+def pickle_rejection(access: object) -> UsageError:
+    """The ``UsageError`` that ``pickle.dumps(access)`` raises."""
+    try:
+        pickle.dumps(access)
+    except UsageError as error:
+        return error
+    raise AssertionError(f"pickling {access!r} did not raise")
+
+
+def change_rejection(access: object) -> UsageError:
+    """The ``UsageError`` that setting an attribute of ``access`` raises."""
+    try:
+        setattr(access, "anything", None)  # noqa: B010 - an attribute name the test does not care about
+    except UsageError as error:
+        return error
+    raise AssertionError(f"changing {access!r} did not raise")

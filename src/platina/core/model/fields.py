@@ -12,8 +12,7 @@ call what the types cannot see (#9, maintainer 2026-11-30; ADR-0004, ADR-0010).
 """
 
 import enum
-import types
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Generic, Never, TypeIs, TypeVar, overload
@@ -28,7 +27,17 @@ from platina.core.model.checks import check_value, declared_type, leaf, without_
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.comparisons import compare, in_values, null_test
 from platina.core.model.kinds import FieldKind
-from platina.core.model.messages import field_access, field_label, field_path, type_name, usage
+from platina.core.model.messages import (
+    FIELD_KIND_NAMES,
+    UNASSIGNABLE,
+    field_access,
+    field_label,
+    field_path,
+    record_kind,
+    type_name,
+    usage,
+    written_record_hint,
+)
 from platina.core.schema.types import EnumAs, Generated, is_entity_class
 
 _O_co = TypeVar("_O_co", covariant=True)
@@ -125,26 +134,9 @@ class Column(ClassAccess[ColumnRef], Expr[_O_co], Generic[_O_co, _T]):  # noqa: 
                 f"write the whole value: `{ref.owner.__qualname__}.{ref.name}.to("
                 f"{ref.part.owner.__qualname__}(...))`",
             )
-        kind = _spec(ref).kind
-        if kind == "parent_fk":
-            raise usage(
-                ref,
-                f"{field_label(ref)} is the parent key of an owned child and never changes",
-                "a child never moves to another parent: remove it and add a new one under the "
-                "other parent",
-            )
-        if kind == "pk":
-            raise usage(
-                ref,
-                f"{field_label(ref)} is the primary key and never changes",
-                "a row keeps its key; insert a new row for a new key",
-            )
-        if kind == "version":
-            raise usage(
-                ref,
-                f"{field_label(ref)} is the version column, which the engine sets",
-                "the engine bumps version on every write; check it with expected_version",
-            )
+        unassignable = UNASSIGNABLE.get(_spec(ref).kind)
+        if unassignable is not None:
+            raise usage(ref, f"{field_label(ref)} {unassignable.message}", unassignable.hint)
         if value is None:
             _, nullable = without_none(declared_type(ref, operation=f"{field_label(ref)}.to()"))
             if not nullable:
@@ -178,7 +170,7 @@ class Column(ClassAccess[ColumnRef], Expr[_O_co], Generic[_O_co, _T]):  # noqa: 
         if kind != "column":
             raise usage(
                 ref,
-                f"{field_label(ref)} cannot be incremented: it is {_KIND_NAMES[kind]}",
+                f"{field_label(ref)} cannot be incremented: it is {FIELD_KIND_NAMES[kind]}",
                 "increment a numeric column (`Order.quantity.add(1)`), or a numeric field of an "
                 "embedded value through its path (`Wallet.balance.path(Money.amount).add(...)`)",
             )
@@ -519,8 +511,7 @@ def _reject_record_owner(ref: ColumnRef, operation: str) -> None:
             ref,
             f"{field_label(ref)}.{operation}() writes a field of {owner}, which is not an "
             "entity; only an entity's row is written",
-            f"build a new {owner} with its constructor; to change an entity's embedded value, "
-            "write the whole value (`Order.total.to(Money(...))`)",
+            written_record_hint(record_kind(ref.owner), owner),
         )
 
 
@@ -535,17 +526,6 @@ def _same(first: object, second: object) -> bool:
 
 
 _NUMBERS: tuple[object, ...] = (int, float, Decimal)
-
-_KIND_NAMES: Mapping[FieldKind, str] = types.MappingProxyType(
-    {
-        "column": "a column",
-        "pk": "the primary key",
-        "fk": "a foreign key",
-        "parent_fk": "the parent key of an owned child",
-        "embedded": "a whole embedded value",
-        "version": "the version column",
-    }
-)
 
 
 def _is_bool_column(column: Column[Any, Any]) -> bool:

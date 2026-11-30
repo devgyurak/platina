@@ -27,8 +27,16 @@ from platina.core.model.checks import (
 )
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.kinds import FieldKind
-from platina.core.model.messages import field_access, field_label, usage
-from platina.core.schema.types import is_entity_class, is_value_class
+from platina.core.model.messages import (
+    NULL_TESTS,
+    compared_record_hint,
+    field_access,
+    field_label,
+    in_none_hint,
+    record_kind,
+    usage,
+)
+from platina.core.schema.types import is_entity_class
 
 type KindOf = Callable[[ColumnRef], FieldKind]
 """The kind of the field a reference names (not followed into a path)."""
@@ -57,11 +65,10 @@ def compare(ref: ColumnRef, op: CompareOp, other: object, kind_of: KindOf) -> Pr
                 f"test for NULL with {field_access(ref)}.is_null()",
             )
         if nullable:
-            test = "is_null()" if op == "eq" else "is_not_null()"
             raise usage(
                 ref,
                 f"{operation} None is not a null test",
-                f"write {field_access(ref)}.{test}",
+                f"write {field_access(ref)}.{NULL_TESTS[op == 'ne']}",
             )
         raise usage(
             ref,
@@ -92,7 +99,7 @@ def compare(ref: ColumnRef, op: CompareOp, other: object, kind_of: KindOf) -> Pr
 
 def null_test(ref: ColumnRef, *, negated: bool, kind_of: KindOf) -> Pred[Any]:
     """``is_null()`` / ``is_not_null()``: only on a nullable column."""
-    operation = f"{field_label(ref)}.{'is_not_null' if negated else 'is_null'}()"
+    operation = f"{field_label(ref)}.{NULL_TESTS[negated]}"
     _reject_compared_kind(ref, "eq", operation, kind_of)
     _, nullable = without_none(declared_type(ref, operation=operation))
     if not nullable:
@@ -114,9 +121,7 @@ def in_values(ref: ColumnRef, values: tuple[object, ...], kind_of: KindOf) -> Pr
             raise usage(
                 ref,
                 f"{operation} takes no None",
-                f"test for NULL with {field_access(ref)}.is_null() next to the in_()"
-                if nullable
-                else f"{field_label(ref)} is never NULL; remove the None",
+                in_none_hint(ref, nullable=nullable),
             )
         if is_operand(value):
             raise usage(
@@ -142,14 +147,11 @@ def _reject_compared_kind(ref: ColumnRef, op: CompareOp, operation: str, kind_of
     value, and ordering on an enum (design 8.2)."""
     if not is_entity_class(ref.owner):
         owner = ref.owner.__qualname__
-        # A path is the way to a field of an embedded value; an event's field has none.
-        hint = (
-            f"compare an entity's column; a part of an embedded value through its path "
-            f"(`Order.total.path({owner}.<field>)`)"
-            if is_value_class(ref.owner)
-            else "compare an entity's column"
+        raise usage(
+            ref,
+            f"{operation} compares a field of {owner}, which is not an entity",
+            compared_record_hint(record_kind(ref.owner), owner),
         )
-        raise usage(ref, f"{operation} compares a field of {owner}, which is not an entity", hint)
     if kind_of(leaf(ref)) == "embedded":
         raise usage(
             ref,

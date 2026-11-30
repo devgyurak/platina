@@ -18,7 +18,16 @@ from typing import Any, Never
 
 from platina.core.errors import UsageError
 from platina.core.model.fields import NO_DEFAULT, Col, FieldSpec, immutable_field, is_field
-from platina.core.model.kinds import FieldKind
+from platina.core.model.kinds import DeclaringKind, DescriptorKind, FieldKind
+from platina.core.model.messages import (
+    EVALUABLE,
+    RELATION_SHAPES,
+    RELATION_SPECIFIER_ON_COL_HINTS,
+    RELATION_SPECIFIERS,
+    a,
+    field_annotation_hint,
+    unannotated_hint,
+)
 from platina.core.model.relations import Owned, Rel, is_relation_field
 from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
@@ -58,7 +67,7 @@ def reject_post_init(cls: type[object], owner: str, /) -> None:
         )
 
 
-def reject_inherited_fields(cls: type[object], kind: str, /) -> None:
+def reject_inherited_fields(cls: type[object], kind: DeclaringKind, /) -> None:
     inherited = [
         f"{base.__qualname__}.{name}"
         for base in cls.__mro__[1:]
@@ -69,12 +78,11 @@ def reject_inherited_fields(cls: type[object], kind: str, /) -> None:
         raise UsageError(
             f"{cls.__qualname__} inherits the field {inherited[0]}",
             entity=cls,
-            hint=f"{'an' if kind[0] in 'aeiou' else 'a'} {kind}'s fields are declared on the "
-            f"{kind} itself",
+            hint=f"{a(kind)}'s fields are declared on the {kind} itself",
         )
 
 
-def annotated_fields(cls: type[object], /, *, kind: str) -> tuple[str, ...]:
+def annotated_fields(cls: type[object], /, *, kind: DeclaringKind) -> tuple[str, ...]:
     """The names of ``cls``'s own fields in declaration order, after the annotation checks;
     with ``relations`` (an entity) ``Rel[...]`` / ``Owned[...]`` are fields too."""
     annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
@@ -94,23 +102,19 @@ def annotated_fields(cls: type[object], /, *, kind: str) -> tuple[str, ...]:
             raise _not_evaluated(cls, name, written_as[name], annotation)
         origin = typing.get_origin(annotation)
         if origin in (Rel, Owned) and kind != "entity":
-            article = "an" if kind[0] in "aeiou" else "a"
             raise UsageError(
-                f"{cls.__qualname__}.{name} is annotated {written_as[name]}: {article} {kind} "
+                f"{cls.__qualname__}.{name} is annotated {written_as[name]}: {a(kind)} "
                 "has no relations",
                 entity=cls,
                 field=name,
-                hint=f"declare relations on an entity; {article} {kind}'s fields are `Col[...]`",
+                hint=f"declare relations on an entity; {a(kind)}'s fields are `Col[...]`",
             )
         if origin not in (Col, Rel, Owned):
             raise UsageError(
                 f"{cls.__qualname__}.{name} is annotated {written_as[name]}, not Col[...]",
                 entity=cls,
                 field=name,
-                hint=f"declare the field as `{name}: Col[...]`"
-                + (
-                    ", or a relation as `Rel[...]` / `Owned[list[...]]`" if kind == "entity" else ""
-                ),
+                hint=field_annotation_hint(kind, name),
             )
         if _has_quoted_name(annotation):
             raise UsageError(
@@ -131,10 +135,7 @@ def annotated_fields(cls: type[object], /, *, kind: str) -> tuple[str, ...]:
             f"{cls.__qualname__}.{stray[0]} is a field without an annotation",
             entity=cls,
             field=stray[0],
-            hint=f"annotate it: `{stray[0]}: Rel[...]` or `{stray[0]}: Owned[list[...]]` for a "
-            "relation"
-            if is_relation_field(cls.__dict__[stray[0]])
-            else f"annotate it: `{stray[0]}: Col[...] = column(...)`",
+            hint=unannotated_hint(_descriptor_kind(cls.__dict__[stray[0]]), stray[0]),
         )
     return tuple(annotations)
 
@@ -171,7 +172,7 @@ def _not_evaluated(
         entity=cls,
         field=name,
         hint=f"define {later} before the class, or write the annotation in a form Python "
-        f"evaluates in part, such as {_EVALUABLE.get(wrapper, _EVALUABLE['Col'])}",
+        f"evaluates in part, such as {EVALUABLE.get(wrapper, EVALUABLE['Col'])}",
     )
 
 
@@ -207,7 +208,7 @@ def field(
     /,
     *,
     kinds: tuple[FieldKind, ...],
-    kind: str,
+    kind: DeclaringKind,
     server_default: bool,
 ) -> Col[Any]:
     """The ``Col`` of field ``name``: created for a bare annotation, checked otherwise."""
@@ -218,19 +219,12 @@ def field(
         col.__set_name__(cls, name)
         return col
     if is_relation_field(attr):
-        article = "an" if kind[0] in "aeiou" else "a"
-        hint = (
-            "annotate a relation `Rel[...]` (many_to_one, one_to_many) or `Owned[list[...]]` "
-            "(owns_many)"
-            if kind == "entity"
-            else f"{article} {kind} has no relations; declare them on an entity"
-        )
         raise UsageError(
             f"{cls.__qualname__}.{name} is annotated Col[...] but declared with "
             f"{attr.spec().kind}(...), a relation specifier",
             entity=cls,
             field=name,
-            hint=hint,
+            hint=RELATION_SPECIFIER_ON_COL_HINTS[kind],
         )
     if not is_field(attr):
         raise UsageError(
@@ -336,7 +330,7 @@ def claim_record(cls: type[object], names: tuple[str, ...], /) -> None:
 
 
 def record_members(
-    cls: type[object], names: tuple[str, ...], kind: str, /, *, ordered: bool
+    cls: type[object], names: tuple[str, ...], kind: DeclaringKind, /, *, ordered: bool
 ) -> dict[str, object]:
     """The generated members of a value or an event, stored in the instance ``__dict__``."""
     signature = keyword_signature(cls, names)
@@ -428,7 +422,7 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
     annotation = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)[name]
     written = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)[name]
     owned = typing.get_origin(annotation) is Owned
-    expected = "owns_many(...)" if owned else "many_to_one(via=...) or one_to_many(...)"
+    expected = RELATION_SPECIFIERS[owned]
     attr = cls.__dict__.get(name, NO_DEFAULT)
     if not is_relation_field(attr):
         declared = (
@@ -464,11 +458,7 @@ def relation(cls: type[object], name: str, /) -> Rel[Any] | Owned[Any]:
         )
     targets = _one_row(shape) if kind == "many_to_one" else _list_of_one(shape)
     if targets is None:
-        exact = (
-            "Rel[E] or Rel[E | None]"
-            if kind == "many_to_one"
-            else (f"{'Owned' if owned else 'Rel'}[list[E]]")
-        )
+        exact = RELATION_SHAPES[kind]
         raise UsageError(
             f"{cls.__qualname__}.{name} is annotated {written}, but {kind}(...) takes exactly "
             f"{exact}",
@@ -533,15 +523,6 @@ def _is_dotted_name(text: str) -> bool:
     return all(part.isidentifier() for part in text.strip().split("."))
 
 
-_EVALUABLE = types.MappingProxyType(
-    {
-        "Col": "`Col[Annotated[Later | None, 7]]` rather than `Col[Annotated[Later, 7] | None]`",
-        "Rel": "`Rel[Later]` or `Rel[Later | None]`: the target entity, named plainly",
-        "Owned": "`Owned[list[Later]]`: the child entity, named plainly",
-    }
-)
-
-
 def _rows(tp: object) -> tuple[object, ...]:
     """The members of a relation's type, ``Annotated`` stripped and unions flattened."""
     if typing.get_origin(tp) is typing.Annotated:
@@ -549,3 +530,7 @@ def _rows(tp: object) -> tuple[object, ...]:
     if typing.get_origin(tp) in (typing.Union, types.UnionType):
         return tuple(row for arg in typing.get_args(tp) for row in _rows(arg))
     return (tp,)
+
+
+def _descriptor_kind(attr: object) -> DescriptorKind:
+    return "relation" if is_relation_field(attr) else "column"
