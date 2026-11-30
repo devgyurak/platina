@@ -9,7 +9,7 @@ key, ``version_column()`` or a whole embedded value (the types accept the ``Col[
 run-time rule stays); a nullable number (NULL + n is NULL); any other value type (a ``NewType``
 of ``int`` included: the value type is exactly a number or not), checked
 before nullability so ``Col[str | None]`` reports the non-numeric error; a path whose field type
-is not defined yet (the ``value_type`` error, naming the root owner and the dotted path).
+is not defined yet (the ``declared_type`` error, naming the root owner and the dotted path).
 """
 
 from decimal import Decimal

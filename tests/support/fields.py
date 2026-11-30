@@ -272,7 +272,7 @@ class Box(Entity, table="boxes"):
 
 def declare_entity_box(annotation: str) -> FreshModule:
     """A fresh module with ``class Box(Entity, table="boxes")`` whose ``inner`` is
-    ``Col[<annotation>]`` (#9 part B2: ``value_type`` on an entity owner)."""
+    ``Col[<annotation>]`` (#9 part B2: ``declared_type`` on an entity owner)."""
     return FreshModule(_ENTITY_BOX_SOURCE.format(annotation=annotation))
 
 

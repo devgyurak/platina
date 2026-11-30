@@ -5,7 +5,8 @@ is unhashable at run time. Its ``__bool__`` raises ``UsageError`` for any column
 Sheet.active:``, ``not Sheet.active``, ``bool(Sheet.name)``, ``Sheet.active or x``) naming the
 root owner and the dotted field path; the hint says to read the value from an instance to branch
 on it, and for a ``bool`` column also that ``not Sheet.active`` is ``Sheet.active == False`` -
-for a path, spelled as its class access (``Sheet.switch.path(Switch.on) == False``).
+for a path, spelled as its class access (``Sheet.switch.path(Switch.on) == False``). A column is
+a ``bool`` column when the type mapping says so, so a ``NewType`` of ``bool`` is one too.
 """
 
 import pytest
@@ -104,3 +105,12 @@ def test_bool_path_column_truth_value_hint_spells_the_path_access():
     with pytest.raises(UsageError) as raised:
         bool(path)
     assert "`Sheet.switch.path(Switch.on) == False`" in str(raised.value.hint)
+
+
+def test_new_type_of_bool_column_truth_value_hint_names_the_comparison_to_write():
+    # given: Sheet.flag is Col[Flag], Flag = NewType("Flag", bool)
+    column = Sheet.flag
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        truth_by_not(column)
+    assert "`Sheet.flag == False`" in str(raised.value.hint)

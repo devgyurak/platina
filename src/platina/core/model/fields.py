@@ -23,7 +23,7 @@ from platina.core.expr.nodes import Node
 from platina.core.expr.operand import Expr, is_operand
 from platina.core.expr.pred import Pred, UseIsNull
 from platina.core.expr.refs import ColumnRef
-from platina.core.model.checks import check_value, declared_type, leaf, without_none
+from platina.core.model.checks import check_value, declared_type, leaf
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.comparisons import compare, in_values, null_test
 from platina.core.model.kinds import FieldKind
@@ -38,6 +38,8 @@ from platina.core.model.messages import (
     usage,
     written_record_hint,
 )
+from platina.core.schema import mapping
+from platina.core.schema.mapping import without_none
 from platina.core.schema.types import EnumAs, Generated, is_entity_class
 
 _O_co = TypeVar("_O_co", covariant=True)
@@ -175,8 +177,9 @@ class Column(ClassAccess[ColumnRef], Expr[_O_co], Generic[_O_co, _T]):  # noqa: 
                 "embedded value through its path (`Wallet.balance.path(Money.amount).add(...)`)",
             )
         declared = declared_type(ref, operation=f"{field_label(ref)}.add()")
+        # Exactly a number: a NewType over one is not (#9 part C1, decision 4).
         base, nullable = without_none(declared)
-        if not any(base is number for number in _NUMBERS):
+        if not any(base is number for number in mapping.NUMBERS):
             raise usage(
                 ref,
                 f"{field_label(ref)} cannot be incremented: its type is {type_name(declared)}",
@@ -459,14 +462,6 @@ def immutable_field(owner: type[object], name: str, *, verb: str = "assigned") -
     )
 
 
-def value_type(column: Column[Any, Any], /, *, operation: str) -> object:
-    """The value type ``T`` of ``column``'s field, resolved now (:func:`checks.declared_type`).
-
-    A ``Column`` adapter kept for the existing tests; it goes, with those tests, when #9's type
-    mapping moves value-type resolution into ``schema``."""
-    return declared_type(column_ref(column), operation=operation)
-
-
 def _immutable_column(ref: ColumnRef) -> UsageError:
     return UsageError(
         f"the column {field_label(ref)} cannot be changed",
@@ -525,13 +520,10 @@ def _same(first: object, second: object) -> bool:
     return first is second
 
 
-_NUMBERS: tuple[object, ...] = (int, float, Decimal)
-
-
 def _is_bool_column(column: Column[Any, Any]) -> bool:
     """For a hint only: whether the column holds ``bool`` (never raises)."""
     try:
-        declared = value_type(column, operation="bool()")
+        declared = declared_type(column_ref(column), operation="bool()")
     except UsageError:
         return False
-    return without_none(declared)[0] is bool
+    return mapping.value_class(declared) is bool

@@ -409,8 +409,27 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - Design 4.3, 4.12, 8.2, 10.8 and 11.8 (+ KO), ADR-0011 point 7 (amended in place: the empty
     `in_(*[])`, `None` a `UsageError`), the architecture doc and the notes on spikes 0002 and 0008
     describe it; 4.12 indexes `r.updated(...)` by a column.
+- The type mapping (#9, sixth part, E1; spike 0012, its main database facts checked
+  independently by the maintainer). Not exported from `platina`.
+  - `platina.core.schema.mapping`: one table that the operators' value check and seal read.
+    `value_class()` gives the class a value is checked against, `column_type()` a dialect-neutral
+    `ColumnType`: `int` `bigint`, `float` `double precision`, `Decimal` `numeric` without
+    precision, `bool`, `str` `text` (`varchar(n)` with `length=`), `date`, `datetime`
+    `timestamptz`, `UUID` / `Id[E]` `uuid`, an enum whose member values are all `str` stored as
+    text (or native), and a `@value` class embedded.
+  - The internal `Column` adapter `fields.value_type` is removed; `checks.declared_type` takes a
+    `ColumnRef`.
+  - Design 4.2 and 4.12 use aware `datetime`s; design 8.2 (+ KO) has the type mapping table and
+    the `datetime`, enum and `Literal` / generic decisions; spike 0012 records the database
+    facts, with notes for #18 and #20.
 
 ### Changed
+- The run-time value check reads the type mapping (#9, sixth part, E1): it now rejects a naive
+  `datetime` (`utcoffset()` is `None`) and a column of a type with no row (`time`, `bytes`, a
+  plain class, an `Enum` with no members or with a member value that is not a `str`), as it
+  already rejected `Literal`, generics, `object` and `Any`; the row "any other class: its
+  instances" is gone. `is_null()` / `is_not_null()` reject such a column too. An `IntEnum`
+  member on an `int` column is still a value.
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
   keywords instead of an `@entity` decorator, are created with the keyword constructor
   `Order(...)` instead of `Entity.new(...)`, are frozen at the type level (hashable in both

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=d30ffab7d520 translation-sha256=f0a0f6f09118 -->
+<!-- i18n: source=docs/design/design.md source-sha256=4783a4d92d96 translation-sha256=8280a12a8f0c -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -234,7 +234,7 @@ app.seal()   # 로드 계획·모듈 경계·불변식·프로젝션 키·DTO �
 ```python
 # shop/billing/entities.py
 from decimal import Decimal
-from datetime import datetime
+from datetime import UTC, datetime
 from platina import (
     Entity, value, event, Col, Id, Rel, Owned, pk, column, embedded, fk, parent_fk,
     many_to_one, owns_many, version_column, invariant, Check, Index, server_now,
@@ -805,12 +805,12 @@ async def list_orders():
 def test_pay_moves_balance():
     order = Order.stub(status=PENDING, total=Money(amount=Decimal("1000")))
     wallet = Wallet.stub(balance=Money(amount=Decimal("5000")))
-    r = pay(order, wallet, now=datetime(2026, 11, 24))
+    r = pay(order, wallet, now=datetime(2026, 11, 24, tzinfo=UTC))
     assert r.updated(order)[Order.status] == PAID
-    assert r.updated(order)[Order.paid_at] == datetime(2026, 11, 24)
+    assert r.updated(order)[Order.paid_at] == datetime(2026, 11, 24, tzinfo=UTC)
     assert r.updated(wallet)[Wallet.balance.path(Money.amount)] == Add(Decimal("-1000"))
     assert r.events == [OrderPaid(order_id=order.id, user_id=order.user_id,
-                                  total=order.total, paid_at=datetime(2026, 11, 24))]
+                                  total=order.total, paid_at=datetime(2026, 11, 24, tzinfo=UTC))]
 
 def test_checkout_charges_discounted_total():
     order, coupon = Order.stub(total=Money(amount=Decimal("1000"))), Coupon.stub(rate=Decimal("0.1"))
@@ -1074,26 +1074,25 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - **필드의 타입이 필요한 검사**(enum 컬럼을 다른 enum 컬럼과 순서 비교, 타입이 틀린 값)는 연산자에서 그 필드의 어노테이션을 필요할 때 `annotationlib`의 `FORWARDREF` 형식으로 해석한다(메인테이너, 2026-11-30).
     - 방법: Python은 클래스의 어노테이션을 함께 평가하므로, 소유자의 어노테이션을 읽고 그중에서 그 필드의 것을 꺼낸다. 다른 필드의 어노테이션에 없는 이름이 있는 것은 상관없지만, 그 밖의 오류는 거기서 드러난다.
     - 런타임: 값 타입 자체가 아직 정의되지 않았으면(`Later`가 생기기 전의 `Col[Later | None]`은 전방 참조 하나로 읽힌다. `User`가 생기기 전의 `Col[Id[User]]`는 `Id`를 유지하므로 정의된 것이다, [스파이크 0009](../spikes/0009-inline-library-parity.md)) 연산자는 곧바로 `UsageError`를 내고, 타입을 먼저 정의하거나 비교를 seal이 평가하는 람다로 옮기라는 힌트를 준다. 검사를 seal이나 컴파일로 미루는 일은 없다. 아무것도 캐시하지 않으므로, 나중의 호출은 그사이에 정의된 이름을 본다.
-    - 고정한 테스트: 실제 디스크립터에 대한 단위 테스트가 이를 고정한다(`tests/unit/core/model/test_value_type.py`).
+    - 고정한 테스트: 실제 디스크립터에 대한 단위 테스트가 이를 고정한다(`tests/unit/core/model/test_declared_type.py`).
   - **술어에는 진릿값이 없다.** `bool(pred)`는 `UsageError`를 내므로, `if Order.status == s:`, `pred1 and pred2`, 연쇄 비교(`Decimal(0) < Order.amount < Decimal(10)`. 두 체커 모두 `Pred`로 타입을 붙인다)는 다른 뜻이 되는 대신 곧바로 실패한다. `Pred.__bool__`의 타입은 `-> bool`이다. `-> Never`는 채택하지 않았다(메인테이너, 2026-12-01): 그러면 pyright는 `if p:`, `not p`, `assert p`를 거부하지만(`reportGeneralTypeIssues`), mypy는 `warn_unreachable`(`--strict`에 들어 있지 않다) 없이는 아무것도 보고하지 않고 그 뒤의 코드를 검사하지 않는다.
   - **컬럼에도 진릿값이 없다**(메인테이너, 2026-12-01): `Column.__bool__`은 `UsageError`를 내므로, `if Order.active:`와 `not Order.active`(전에는 항상 참 / 항상 거짓이었다)는 곧바로 실패한다. 힌트는 원인에 따라 다르다: `not Order.active`는 `Order.active == False`이고, 분기에 쓸 값은 인스턴스에서 읽는다(`order.active`).
-  - **런타임 값 검사는 하나다**(메인테이너, 2026-12-01). 타입이 막지 못한 호출자에 대해 비교, `in_`의 모든 값, `.to(value)`, `.add(delta)`가 이 검사를 쓴다. 선언한 타입은 체커가 읽는 방식으로 읽고(`Annotated`는 벗기고, `type` 별칭은 풀어내고, `NewType`은 그 상위 타입으로 읽는다), 값을 런타임 클래스에 대해 검사한다:
+  - **런타임 값 검사는 하나다**(메인테이너, 2026-12-01)
+    - 규칙: 비교, `in_`의 각 값, `.to(value)`, `.add(delta)`는 타입 매핑(아래)이 컬럼의 타입에 주는 값 클래스에 대해 값을 검사한다. 행이 없는 타입은 `UsageError`다(Phase 1a에는 그 컬럼 타입이 없다). `.to(None)`은 nullable 컬럼에서만 유효하고, 비교는 `None`을 null 검사로 보낸다. `Node`, `Op`, `ColumnRef`, 관계, 엔티티는 `T`가 아니며 따로 규칙을 두지 않는다.
+    - 이유: 표가 둘이 아니라 하나이므로(#9 부분 E1), seal이 받아들이는 타입은 연산자가 검사할 수 있는 타입이다. 각 행은 [스파이크 0012](../spikes/0012-column-type-mapping.md)에 근거한다: 숫자 컬럼에 대한 `bool`은 데이터베이스에서야 실패하고, `date` 컬럼에 대한 `datetime`은 잘못 일치하거나 잘못 저장된다. `float` 컬럼에 대한 2^53보다 큰 `int`는 조용히 반올림된다(받아들임).
+    - 고정한 테스트: `tests/unit/core/model/test_column_values.py`, `tests/unit/core/schema/test_mapping.py`, `test_mapping_laws.py`.
+  - **`datetime`은 `timestamptz`이고, 그 값은 aware다**(메인테이너, 2026-12-01)
+    - 규칙: `datetime` 필드는 `timestamptz`로 매핑된다. 값 검사는 aware `datetime`, 곧 `utcoffset()`이 `None`이 아닌 것만 받는다. Phase 1a에는 naive 값을 위한 컬럼 타입이 없다(#88).
+    - 이유: `timestamptz`에 넣은 naive 값은 세션의 `TimeZone`으로 읽히므로, 같은 코드가 세션마다 다른 시각을 저장한다. `timestamp`에 넣은 aware 값은 세션의 시간대로 변환된다. 둘에 걸친 비교는 세션마다 다르게 일치하고, 에러도 나지 않는다(스파이크 0012).
+    - 런타임: naive 값을 쓴 `==`, `.to()`, `in_`은 aware 값을 알려 주는 힌트를 단 `UsageError`다.
+  - **enum 컬럼은 멤버의 값을 저장한다**(메인테이너, 2026-12-01)
+    - 규칙: `enum_as`의 기본값은 `"text"`이고 각 멤버의 값을 저장하므로, 모든 멤버 값이 `str`이어야 한다. `IntEnum`과 `int` 값을 가진 평범한 `Enum`에는 행이 없으므로, 연산자가 그런 컬럼을 거부하고 seal도 거부한다(#9의 레지스트리 부분). `enum_as="native"`에는 타입 이름이 필요하고 그 이름을 짓는 일은 #25의 몫이므로, 그때까지 seal이 거부한다. `int` 컬럼에 주는 `IntEnum` 멤버는 그대로 값이다(D 부분).
+    - 이유: psycopg의 기본 덤퍼는 평범한 `Enum` 멤버의 값이 아니라 이름을 보낸다(스파이크 0012). 값을 보내는 덤퍼는 #18의 몫이고, #18 전에는 enum 컬럼에 쓰는 것이 없다.
+    - 런타임: 힌트가 원인을 말한다. enum 컬럼은 멤버의 값을 저장하므로 `StrEnum`을 쓰거나, 컬럼을 값의 타입(`Col[int]`)으로 선언하라는 것이다.
+  - **Phase 1a에는 `Literal[...]`과 제네릭 타입의 컬럼 타입이 없다**(메인테이너, 2026-12-01)
+    - 규칙: `Literal[...]`, 제네릭 별칭(`list[str]`), `object`, `Any`, `X | None`이 아닌 union에는 행이 없다. 닫힌 값 집합은 `Enum`이다(한 가지 방법). 나중에 그중 하나를 허용하는 것은 호환된다.
+    - 이유: `CHECK`를 단 text로서의 `Literal`과 `text[]`나 `jsonb`로서의 `list[str]`은 데이터베이스에서 동작하지만(스파이크 0012), 각각 고유한 규칙이 필요하다(멤버십에서의 `True == 1`, `Jsonb` 래핑). Phase 1a에는 어느 것도 필요하지 않다.
 
-    | 선언한 `T` | 받는 값 |
-    |---|---|
-    | `int` | `int`와 `bool`을 뺀 그 서브클래스(`IntEnum` 멤버는 받는다) |
-    | `float` | `float`, 그리고 `bool`이 아닌 `int`(타이핑 명세의 승격) |
-    | `Decimal` | `Decimal` |
-    | `bool` | `bool` |
-    | `str` | `str`과 그 서브클래스(`StrEnum` 멤버는 받는다) |
-    | `date` | 정확히 `date`. `datetime`은 받지 않는다 |
-    | `Enum` 서브클래스 | 그 멤버 |
-    | `Id[E]` | `uuid.UUID`: 키는 평범한 `UUID`로 저장한다(D3) |
-    | `@value` 클래스 | 그 인스턴스(`.to(Money(...))`. 임베디드 값은 결코 비교하지 않는다) |
-    | 그 밖의 클래스 | 그 인스턴스 |
-    | `Literal[...]`, 제네릭 별칭(`list[str]`), `object`, `Any`, `X \| None`이 아닌 union | 없음: Phase 1a에는 그 컬럼 타입이 없다고 말하는 `UsageError` |
-
-    `None`은 여기서 값이 아니다: `.to(None)`은 nullable 컬럼에서 유효하고 non-null 컬럼에서는 `UsageError`이며, 비교는 `None`을 null 검사로 보낸다. `Node`, `Op`, `ColumnRef`, 관계, 엔티티는 `T`가 아니며 따로 규칙을 두지 않는다. 검사가 아는 타입의 최종 목록은 타입 매핑이 정한다(#9의 레지스트리 부분). PostgreSQL 18과 psycopg 3.3(기본 어댑터)에서 측정한 결과: `integer`, `bigint`, `numeric`, `double precision` 컬럼에 대한 `bool` 파라미터는 실패하므로(`=`, `+`, `ANY`에서 42883, `SET`에서 42804) 받아들여도 에러를 미룰 뿐이다. `date` 컬럼에 대한 `datetime`은 자정이 아닌 값과는 결코 같지 않고, `SET`은 시간을 조용히 버리며, aware 값의 날짜는 세션의 `TimeZone`에 따라 달라진다. `IntEnum` / `StrEnum` 멤버는 그 값으로 보내지고 동작한다. `float` 컬럼에 대한 2^53보다 큰 `int`는 데이터베이스가 에러 없이 반올림한다: 받아들이고, 여기에 기록해 둔다.
   - **검사 순서**(메인테이너, 2026-12-01): 컬럼의 종류(`@value`나 `@event`의 필드, 임베디드 값 전체, enum 순서 비교. 컬럼과 컬럼의 비교라면 양쪽 모두), 그다음 `None`, 그다음 컬럼이 아닌 피연산자, 그다음 값 타입. `Order.total == None`은 null 검사가 아니라 임베디드 값을 알려 준다.
   - **`in_(value, *values)`**(메인테이너, 2026-12-01): 타입상 값을 하나 이상 받으므로(`in_()`은 두 체커 모두에서 타입 에러다, pyright `reportCallIssue`, mypy `call-arg`) 리스트는 별표로 풀어 넘기고 - `in_(*skus)`는 두 체커 모두에서 타입 검사를 통과한다 - 문자열은 값 하나다. `Iterable[T]`는 채택하지 않았다: 두 체커 모두 `in_("abc")`를 받아들이는데, 그러면 문자열이 글자들로 쪼개진다. 런타임에 비어 있는 언팩은 항상 거짓인 술어다(컴파일은 #10에서 한다). 값마다 값 검사를 거치고, 그 가운데 `None`이나 피연산자가 있으면 `UsageError`다.
   - **런타임의 컬럼 대 컬럼**: 두 선언 타입의 런타임 클래스가 `None`을 뺀 뒤 같은 클래스여야 한다 - 컬럼 사이에는 승격이 없다. 서로 다른 엔티티의 두 `Id[...]` 컬럼은 거기서 둘 다 `UUID`다: 타입은 그 비교를 거부하고 런타임은 받아들인다(받아들인 남은 빈틈, 메인테이너, 2026-12-01. 저장된 키에는 엔티티 검사가 없다, D3).
@@ -1102,6 +1101,22 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - **`bool` 컬럼에 대한 술어는 `==`로 쓴다**(메인테이너, 2026-12-01): `Order.active == True`, `Order.active == flag`, `Order.active == False`. `.is_true()`는 없고, 맨 컬럼을 술어로 쓰지도 않는다. ruff의 E712(기본 규칙 집합에 들어 있다)는 `== True` / `== False`를 지적하고, `Order.where(Order.active == True)`를 `Order.where(Order.active)`로(두 체커 모두에서 타입 에러), `Order.active == False`를 `not Order.active`로(평범한 `bool`이며, 컬럼에 진릿값이 없으므로 이제 `UsageError`다) 고쳐 쓰는 unsafe fix를 제안한다. 예전 메시지가 제안하던 `is True`는 `bool`이어서, 술어가 필요한 모든 곳이 이를 거부한다. 그래서 사용자 코드에는 `# noqa: E712`나 ruff의 `per-file-ignores`에 E712 항목이 필요하다(ruff 0.17, 측정했다).
   - **숫자 타입이 다른 컬럼끼리의 비교**(`Decimal` 대 `int`)에는 명시적 캐스트가 필요하다. #89로 미룬다(#9, 결정 5): 캐스트를 설계하기 전까지는 타입 에러다.
 - 대가: 어노테이션이 길어지고, `Column`을 쓰는 곳마다 타입 파라미터가 둘이며, 값 객체가 `Col[...]` 필드를 선언하고, 값 객체 일부의 증감은 경로를 거친다(`Wallet.balance.path(Money.amount).add(n)`). `Order.total.amount`는 제네릭 컬럼으로 타입을 붙일 수 없다.
+
+**타입 매핑**(메인테이너, 2026-12-01. `platina.core.schema.mapping`). 컬럼 종류는 방언에 중립적이고, 방언이 그것을 표기한다(#16, #20). null 허용 여부는 어노테이션의 `| None`이며, 종류가 아니다.
+
+| 선언한 `T` | 받는 값 | 컬럼 |
+|---|---|---|
+| `int` | `int`와 `bool`을 뺀 그 서브클래스(`IntEnum` 멤버는 받는다) | `bigint` |
+| `float` | `float`, 그리고 `bool`이 아닌 `int`(타이핑 명세의 승격) | `double precision` |
+| `Decimal` | `Decimal` | `numeric`, 정밀도와 스케일 없음 |
+| `bool` | `bool` | `boolean` |
+| `str` | `str`과 그 서브클래스(`StrEnum` 멤버는 받는다) | `text`; `column(length=n)`이면 `varchar(n)` |
+| `date` | 정확히 `date`. `datetime`은 받지 않는다 | `date` |
+| `datetime` | aware `datetime` | `timestamptz` |
+| `uuid.UUID`, `Id[E]` | `uuid.UUID`: 키는 평범한 `UUID`로 저장한다(D3) | `uuid` |
+| 멤버 값이 모두 `str`인 `Enum` | 그 멤버 | 값을 저장하는 text; `enum_as="native"`이면 네이티브 |
+| `@value` 클래스 | 그 인스턴스(`.to(Money(...))`. 임베디드 값은 결코 비교하지 않는다) | 필드마다 컬럼 하나, 접두사를 붙인다 |
+| 그 밖의 타입(`Literal[...]`, `list[str]`, `object`, `Any`, `time`, `bytes`, 평범한 클래스, 멤버가 없거나 `str`이 아닌 멤버 값을 가진 `Enum`(`IntEnum`, 값이 `int`인 일반 `Enum`), `X \| None`이 아닌 union) | 없음: Phase 1a에는 그 컬럼 타입이 없다고 말하는 `UsageError` | 없음 |
 
 **타입 체커가 막지 못하는 것**
 
@@ -1135,6 +1150,8 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 | `dataclasses.replace(op, ...)` | 빈틈 | 통과 | 통과 | 호출 | `tests/typing/pass_operations.py` | - |
 | `copy.replace(op, ...)` | 빈틈 | 거부 | 통과 | 호출 | - | - |
 | `int`, `float`, `Decimal` 컬럼에 대한 `bool`(`Product.stock.add(True)`, `.to(True)`, `== True`) | 규칙 | 통과 | 통과 | 호출 | - | - |
+| `datetime` 컬럼에 대한 naive `datetime`(`== datetime(2026, 1, 1)`, `.to(...)`, `in_(...)`) | 규칙 | 통과 | 통과 | 호출 | `tests/unit/core/model/test_column_values.py` | - |
+| 컬럼 타입이 없는 타입의 컬럼(`Col[time]`, `Col[bytes]`, 평범한 클래스)을 연산자에 쓴 것 | 규칙 | 통과 | 통과 | 호출; seal | `tests/unit/core/model/test_column_values.py` | #88 |
 | `del m.amount` | 빈틈 | 거부 | 통과 | 호출 | - | - |
 | 클래스 접근에 대입하는 것(`Money.amount = ...`) | 빈틈 | 거부 | 거부 | 막지 않음 | - | - |
 | `parent_fk` 컬럼에 대한 `.to()` | 규칙 | 통과 | 통과 | 호출 | - | - |
@@ -1257,7 +1274,6 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 | 관계 지정자의 남은 빈틈 | `int` 키에서 `many_to_one`은 다른 엔티티로 가는 키, 키가 아닌 `int` 컬럼, `Rel[Counter \| None]`로 선언한 null을 허용하지 않는 키로도 타입 검사를 통과하고 - 이것들은 seal이 검사한다(#9의 레지스트리 부분) | - |
 | 관계 지정자의 남은 빈틈 | 자식 클래스가 `target` / `order_by`의 소유자와 정확히 같은지는 seal이 검사한다. 이 검사는 클래스보다 나중에 정의되는 이름도 덮는다(#9의 레지스트리 부분) | - |
 | **거부가 일어나는 시점.** | `Check`, `Index`, `@invariant(fields=...)` 람다는 seal이 어노테이션을 해석한 뒤에 평가한다: seal은 `UsageError`를 잡아 엔티티, 선언, 람다의 파일과 줄을 알려 주는 `SealError`를 내고, `UsageError`를 `__cause__`로 둔다 | #9 체크리스트 |
-| **런타임 값 검사는 하나다** | 검사가 아는 타입의 최종 목록은 타입 매핑이 정한다(#9의 레지스트리 부분) | - |
 | **#9에서 정한 비교**; 남은 빈틈, 받아들임(메인테이너, 2026-11-30) | 타입 매핑에 `object`의 컬럼 타입이 없으므로 seal이 그 선언을 거부한다(#9의 타입 매핑. 다른 컬럼 타입을 선언하는 API는 #88) | - |
 | #9 컬럼 연산의 남은 빈틈들 | 값이 값을 담을 수 있는지 자체는 타입 매핑과 함께 정한다(#9의 레지스트리 부분) | - |
 | 클래스 생성 시점 검사의 남은 빈틈 | 따옴표로 감싼 타입을 `Literal` 값이나 `Annotated` 메타데이터와 구분하려면 소스 텍스트가 아니라 평가된 어노테이션이 필요하다. 빠짐없는 검사는 seal의 몫이다(#9의 레지스트리 부분) | - |

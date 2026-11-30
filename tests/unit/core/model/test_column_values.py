@@ -3,13 +3,31 @@
 One check, shared by the value forms of the six operators, every value of ``in_``, ``.to(value)``
 and ``.add(delta)``. The declared type ``T`` is read as the checkers read it (``Annotated``
 stripped, ``type`` aliases resolved, a ``NewType`` checked as its supertype) and decides which
-run-time values are a ``T`` (design 8.2's table; one pair of tests per row, through ``==``): no
-``bool`` for a number, no promotion but ``int`` for ``float``, exactly ``date`` for ``date``, a
-member of the enum, a ``UUID`` for an ``Id``, ``isinstance`` for any other class. A type Phase 1a
-has no column type for (``Literal``, a generic alias, ``object``, ``Any``, a union other than
-``X | None``, a ``NewType`` over a union) rejects every value. A bare ``Id`` is checked as a
+run-time values are a ``T`` (design 8.2's table, read from the type mapping
+``platina.core.schema.mapping`` since #9 part E1; one pair of tests per row, through ``==``): no
+``bool`` for a number, no promotion but ``int`` for ``float``, exactly ``date`` for ``date``, an
+aware ``datetime`` for ``datetime`` (a naive one would be read in the session ``TimeZone``,
+maintainer 2026-12-01; rejected at ``==``, ``.to()`` and ``in_`` - also after an aware value, on
+a nullable column and through ``Annotated`` - with a hint naming an aware value by its
+``utcoffset()`` and a message saying an aware ``datetime`` is taken, not a naive one whose
+``utcoffset()`` is ``None`` or fails, after the operation: ``Sheet.at ==``, ``Sheet.at.to()``,
+``Sheet.at.in_()``; a ``tzinfo`` whose ``utcoffset()`` raises is rejected the same way), a member
+of the enum, a ``UUID`` for an
+``Id``, an instance of a ``@value`` class; any other wrong value's message names the expected and
+the given type. An ``IntEnum`` member is an ``int`` (and so a ``float``). A type
+Phase 1a has no column type for (``Literal``, a generic alias, ``object``, ``Any``, a union other
+than ``X | None``, a ``NewType`` over a union, a plain class, ``time``, ``timedelta``, ``bytes``,
+an enum without members, a ``type`` alias that refers to itself directly or through another
+alias, a ``Literal`` of an unhashable value) rejects every value with a ``UsageError``, never a
+raw ``TypeError``: the D-era
+row "any other class: its instances" is gone. So does an enum with a member value that is not a
+``str`` (an ``IntEnum``, a plain ``Enum`` with ``int`` values: an enum column stores its members'
+values as text, maintainer 2026-12-01) at ``==``, ``!=``, an ordering, ``in_`` and ``.to()``,
+with a hint to use a ``StrEnum`` or the values' type. A bare ``Id`` is checked as a
 ``UUID`` like ``Id[E]``. A ``type`` alias whose value names a type not defined yet is reported as
-not defined yet, before any other rule. A node, an operation, a ``ColumnRef``, a relation class
+not defined yet, before any other rule. A ``type`` alias that refers to itself without a real
+``None`` (``type Grows = int | Grows``, ``type Echo = Echo``) is not nullable: ``== None`` says
+the column is never NULL, not to write ``is_null()``. A node, an operation, a ``ColumnRef``, a relation class
 access and an entity are not a ``T``. Each rejection is a ``UsageError`` naming the root owner
 (``entity``) and the dotted field path (``field``); the hint of a wrong value says what to pass
 (``pass a value of type int``).
@@ -19,7 +37,8 @@ key, a path, a field of a value or an event, a nullable number), whose order sta
 is valid on a nullable column only.
 """
 
-from datetime import UTC, date, datetime
+import re
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -27,30 +46,35 @@ import pytest
 
 from platina import UsageError
 from platina.core.changes.types import build_op
-from platina.core.expr.nodes import Compare, IsNull, Param
+from platina.core.expr.nodes import Compare, InValues, IsNull, Param
 from platina.core.expr.pred import build_pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model.fields import column_ref
 from tests.support.comparisons import (
     Color,
     Level,
+    Rank,
     Shade,
     Sheet,
     Slot,
     SubSlot,
     Tone,
+    apply_operator,
     declare_edge,
+    declare_looped,
     ghost_box,
     ledger_key,
     new_ledger,
 )
 from tests.support.entities import Item, Order
-from tests.support.fields import Money, Price, new_class
+from tests.support.fields import Money, Price
+from tests.support.mapping import AWARE_PLUS_NINE, AWARE_ZONE, NO_OFFSET, RaisingOffset
 from tests.support.operations import untyped
 from tests.support.relations import Order as RelationOrder
 
 NAIVE = datetime(2026, 12, 1, 12, 0)
 AWARE = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+BROKEN_OFFSET = NAIVE.replace(tzinfo=RaisingOffset())
 DAY = date(2026, 12, 1)
 KEY = UUID("01890000-0000-7000-8000-0000000000d2")
 
@@ -79,7 +103,7 @@ def test_value_check_on_an_int_column_rejects_bool_float_decimal_and_str(value):
 # --------------------------------------------------------------------------- float
 
 
-@pytest.mark.parametrize("value", [1.5, 1], ids=["float", "int"])
+@pytest.mark.parametrize("value", [1.5, 1, Level.LOW], ids=["float", "int", "int-enum-member"])
 def test_value_check_on_a_float_column_accepts_floats_and_ints(value):
     # when
     pred = Sheet.ratio == value
@@ -172,12 +196,125 @@ def test_value_check_on_a_date_column_rejects_a_datetime(value):
 # --------------------------------------------------------------------------- datetime
 
 
-@pytest.mark.parametrize("value", [NAIVE, AWARE], ids=["naive", "aware"])
-def test_value_check_on_a_datetime_column_accepts_a_datetime(value):
+@pytest.mark.parametrize(
+    "value", [AWARE, AWARE_PLUS_NINE, AWARE_ZONE], ids=["utc", "plus-nine", "zoneinfo"]
+)
+def test_value_check_on_a_datetime_column_accepts_an_aware_datetime(value):
     # when
     pred = Sheet.at == value
     # then
     assert pred == build_pred(Compare("eq", ColumnRef(Sheet, "at"), Param(value)))
+
+
+NAIVE_USES = pytest.mark.parametrize(
+    ("use", "name"),
+    [
+        (lambda value: Sheet.at == value, "at"),
+        (lambda value: untyped(Sheet.at).to(value), "at"),
+        (lambda value: Sheet.at.in_(value), "at"),
+        (lambda value: Sheet.at.in_(AWARE, value), "at"),
+        (lambda value: Sheet.maybe_at.in_(value), "maybe_at"),
+        (lambda value: Sheet.tagged_at == value, "tagged_at"),
+    ],
+    ids=["eq", "to", "in", "in-after-an-aware-value", "in-nullable", "eq-annotated"],
+)
+NAIVE_VALUES = pytest.mark.parametrize(
+    "value",
+    [NAIVE, NO_OFFSET, BROKEN_OFFSET],
+    ids=["no-tzinfo", "tzinfo-without-offset", "utcoffset-raises"],
+)
+
+
+@NAIVE_USES
+@NAIVE_VALUES
+def test_value_check_on_a_datetime_column_rejects_a_naive_datetime(use, name, value):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        use(value)
+    assert (raised.value.entity, raised.value.field) == (Sheet, name)
+
+
+@NAIVE_USES
+@NAIVE_VALUES
+def test_value_check_of_a_naive_datetime_message_says_an_aware_one_is_taken(use, name, value):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        use(value)
+    assert "takes an aware datetime, not a naive one (its utcoffset() is None or fails)" in str(
+        raised.value.args[0]
+    )
+
+
+@pytest.mark.parametrize(
+    ("use", "title"),
+    [
+        (
+            "eq",
+            "Sheet.at == takes an aware datetime, not a naive one "
+            "(its utcoffset() is None or fails)",
+        ),
+        (
+            "to",
+            "Sheet.at.to() takes an aware datetime, not a naive one "
+            "(its utcoffset() is None or fails)",
+        ),
+        (
+            "in",
+            "Sheet.at.in_() takes an aware datetime, not a naive one "
+            "(its utcoffset() is None or fails)",
+        ),
+    ],
+    ids=["eq", "to", "in"],
+)
+@NAIVE_VALUES
+def test_value_check_of_a_naive_datetime_message_is_the_operation_then_the_aware_rule(
+    use, title, value
+):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        apply_operator(use, Sheet.at, value)
+    assert raised.value.args[0] == title
+
+
+@pytest.mark.parametrize(
+    ("use", "message"),
+    [
+        ("eq", "Sheet.day == takes a value of type date, not datetime"),
+        ("to", "Sheet.day.to() takes a value of type date, not datetime"),
+        ("in", "Sheet.day.in_() takes a value of type date, not datetime"),
+    ],
+    ids=["eq", "to", "in"],
+)
+def test_value_check_of_a_datetime_on_a_date_column_message_names_both_types(use, message):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        apply_operator(use, Sheet.day, NAIVE)
+    assert raised.value.args[0] == message
+
+
+@NAIVE_USES
+@NAIVE_VALUES
+def test_value_check_of_a_naive_datetime_hint_names_an_aware_value_by_its_utcoffset(
+    use, name, value
+):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        use(value)
+    assert re.search(r"aware.*utcoffset\(\)", str(raised.value.hint))
+
+
+def test_column_to_with_an_aware_datetime_returns_a_to_op():
+    # when
+    op = Sheet.at.to(AWARE_PLUS_NINE)
+    # then
+    assert op == build_op(ColumnRef(Sheet, "at"), "to", AWARE_PLUS_NINE)
+
+
+def test_column_in_with_an_aware_datetime_builds_in_values():
+    # when
+    pred = Sheet.maybe_at.in_(AWARE_PLUS_NINE)
+    # then
+    assert pred == build_pred(InValues(ColumnRef(Sheet, "maybe_at"), (Param(AWARE_PLUS_NINE),)))
 
 
 def test_value_check_on_a_datetime_column_rejects_a_date():
@@ -192,8 +329,8 @@ def test_value_check_on_a_datetime_column_rejects_a_date():
 
 @pytest.mark.parametrize(
     ("column", "member"),
-    [(Sheet.color, Color.BLUE), (Sheet.level, Level.HIGH), (Sheet.tone, Tone.LOUD)],
-    ids=["enum", "int-enum", "str-enum"],
+    [(Sheet.color, Color.BLUE), (Sheet.tone, Tone.LOUD)],
+    ids=["enum", "str-enum"],
 )
 def test_value_check_on_an_enum_column_accepts_its_members(column, member):
     # when
@@ -207,23 +344,49 @@ def test_value_check_on_an_enum_column_accepts_its_members(column, member):
     [
         (Sheet.color, Shade.RED, "color"),
         (Sheet.color, "red", "color"),
-        (Sheet.level, 1, "level"),
         (Sheet.tone, "soft", "tone"),
-        (Sheet.level, Color.RED, "level"),
+        (Sheet.tone, Color.RED, "tone"),
     ],
-    ids=[
-        "other-enum-member",
-        "raw-value",
-        "raw-int-on-int-enum",
-        "raw-str-on-str-enum",
-        "other-enum-on-int-enum",
-    ],
+    ids=["other-enum-member", "raw-value", "raw-str-on-str-enum", "other-enum-on-str-enum"],
 )
 def test_value_check_on_an_enum_column_rejects_other_members_and_raw_values(column, value, name):
     # when / then
     with pytest.raises(UsageError) as raised:
         _ = column == value
     assert (raised.value.entity, raised.value.field) == (Sheet, name)
+
+
+NON_TEXT_ENUM_COLUMNS = pytest.mark.parametrize(
+    ("column", "member", "name"),
+    [(Sheet.level, Level.LOW, "level"), (Sheet.rank, Rank.FIRST, "rank")],
+    ids=["int-enum", "int-valued-enum"],
+)
+VALUE_OPERATORS = pytest.mark.parametrize("use", ["eq", "ne", "lt", "ge", "in", "to"])
+
+
+@NON_TEXT_ENUM_COLUMNS
+@VALUE_OPERATORS
+def test_value_check_on_an_enum_column_whose_values_are_not_str_raises_for_no_column_type(
+    use, column, member, name
+):
+    # when / then
+    with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
+        apply_operator(use, column, member)
+    assert (raised.value.entity, raised.value.field) == (Sheet, name)
+
+
+@NON_TEXT_ENUM_COLUMNS
+@VALUE_OPERATORS
+def test_value_check_on_an_enum_column_whose_values_are_not_str_hint_says_to_use_a_str_enum(
+    use, column, member, name
+):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        apply_operator(use, column, member)
+    assert raised.value.hint == (
+        "an enum column stores its members' values, so they must be str: use a StrEnum, or "
+        "declare the column with the values' type (`Col[int]`)"
+    )
 
 
 # --------------------------------------------------------------------------- Id[E]
@@ -285,26 +448,6 @@ def test_value_check_on_an_embedded_value_rejects_another_value_class_in_to():
     assert (raised.value.entity, raised.value.field) == (Sheet, "total")
 
 
-# --------------------------------------------------------------------------- other classes
-
-
-@pytest.mark.parametrize("make", [Slot, SubSlot], ids=["instance", "subclass-instance"])
-def test_value_check_on_a_plain_class_column_accepts_its_instances(make):
-    # given
-    slot = make()
-    # when
-    pred = Sheet.slot == slot
-    # then
-    assert pred == build_pred(Compare("eq", ColumnRef(Sheet, "slot"), Param(slot)))
-
-
-def test_value_check_on_a_plain_class_column_rejects_what_is_not_an_instance():
-    # when / then
-    with pytest.raises(UsageError) as raised:
-        _ = Sheet.slot == 1
-    assert (raised.value.entity, raised.value.field) == (Sheet, "slot")
-
-
 # --------------------------------------------------------------------------- spellings of T
 
 
@@ -355,13 +498,49 @@ def test_value_check_rejects_through_new_type_annotated_and_aliases(column, valu
         (Sheet.anything, 1, "anything"),
         (Sheet.loose, 1, "loose"),
         (Sheet.either, 1, "either"),
+        (Sheet.slot, Slot(), "slot"),
+        (Sheet.slot, SubSlot(), "slot"),
+        (Sheet.clock, time(12), "clock"),
+        (Sheet.span, timedelta(days=1), "span"),
+        (Sheet.blob, b"x", "blob"),
+        (Sheet.hollow, "x", "hollow"),
     ],
-    ids=["literal", "generic-alias", "object", "any", "union"],
+    ids=[
+        "literal",
+        "generic-alias",
+        "object",
+        "any",
+        "union",
+        "plain-class",
+        "plain-subclass",
+        "time",
+        "timedelta",
+        "bytes",
+        "enum-without-members",
+    ],
 )
 def test_value_check_on_a_type_without_a_column_type_raises_usage_error(column, value, name):
     # when / then
     with pytest.raises(UsageError, match="Phase 1a has no column type for") as raised:
         _ = column == value
+    assert (raised.value.entity, raised.value.field) == (Sheet, name)
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "name"),
+    [
+        (Sheet.slot, Slot(), "slot"),
+        (Sheet.slot, SubSlot(), "slot"),
+        (Sheet.clock, time(12), "clock"),
+        (Sheet.span, timedelta(days=1), "span"),
+        (Sheet.blob, b"x", "blob"),
+    ],
+    ids=["plain-class", "plain-subclass", "time", "timedelta", "bytes"],
+)
+def test_column_to_on_a_type_without_a_column_type_raises_usage_error(column, value, name):
+    # when / then
+    with pytest.raises(UsageError, match="Phase 1a has no column type for") as raised:
+        untyped(column).to(value)
     assert (raised.value.entity, raised.value.field) == (Sheet, name)
 
 
@@ -375,6 +554,55 @@ def test_value_check_on_a_new_type_over_a_union_raises_usage_error_for_no_column
 
 
 # --------------------------------------------------------------------------- edges of T
+
+
+RECURSIVE_ALIAS_COLUMNS = pytest.mark.parametrize(
+    "name",
+    ["rec", "ping", "grows", "echo"],
+    ids=["self-or-none", "through-another-alias", "int-or-itself", "only-itself"],
+)
+
+
+@RECURSIVE_ALIAS_COLUMNS
+@pytest.mark.parametrize("use", ["eq", "to", "in"])
+def test_value_check_on_a_recursive_alias_column_raises_usage_error_for_no_column_type(use, name):
+    # given: type Rec = Rec | None; type Ping = Pong | None, type Pong = Ping | int;
+    # type Grows = int | Grows; type Echo = Echo
+    looped = declare_looped().get("Looped")
+    # when / then
+    with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
+        apply_operator(use, getattr(looped, name), 1)
+    assert (raised.value.entity, raised.value.field) == (looped, name)
+
+
+@pytest.mark.parametrize("name", ["grows", "echo"], ids=["int-or-itself", "only-itself"])
+def test_eq_none_on_a_recursive_alias_column_without_none_says_it_is_never_null(name):
+    # given: type Grows = int | Grows; type Echo = Echo - no real None, so not nullable
+    looped = declare_looped().get("Looped")
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        apply_operator("eq", getattr(looped, name), None)
+    assert raised.value.args[0] == f"Looped.{name} == None: Looped.{name} is never NULL"
+
+
+@pytest.mark.parametrize("name", ["grows", "echo"], ids=["int-or-itself", "only-itself"])
+def test_eq_none_on_a_recursive_alias_column_without_none_hint_names_no_null_test(name):
+    # given
+    looped = declare_looped().get("Looped")
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        apply_operator("eq", getattr(looped, name), None)
+    assert "is_null()" not in str(raised.value.hint)
+
+
+@pytest.mark.parametrize("use", ["eq", "to", "in"])
+def test_value_check_on_an_unhashable_literal_column_raises_usage_error_for_no_column_type(use):
+    # given: Edge.unhashable is Col[Literal[[1]] | None]
+    edge = declare_edge().get("Edge")
+    # when / then
+    with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
+        apply_operator(use, edge.unhashable, 1)
+    assert (raised.value.entity, raised.value.field) == (edge, "unhashable")
 
 
 def test_value_check_on_a_bare_id_column_accepts_a_uuid():
@@ -407,9 +635,9 @@ def test_operator_on_an_alias_to_a_name_defined_later_says_it_is_not_defined_yet
 
 
 def test_operator_on_an_alias_resolves_once_the_later_name_is_defined():
-    # given
+    # given: Later becomes int, a type with a column type
     fresh = declare_edge()
-    fresh.define("Later", new_class("Later"))
+    fresh.define("Later", int)
     edge = fresh.get("Edge")
     # when
     pred = edge.maybe_later.is_null()
