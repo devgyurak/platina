@@ -335,7 +335,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     defaults so a `.hypothesis` directory is not collected.
 - Column operations and the operand marker (#9, third part; spike 0011, reproduced by
   type-reviewer). Not exported from `platina`.
-  - `Expr[O]` in `core/expr/operand`: the public operand marker, one class declared covariant in
+  - `Expr[O]` in `core/expr/operand`: the operand marker, one class declared covariant in
     its owner; `Column` and `Pred` derive from it. The AST base formerly named `Expr` is `Node`,
     and `column(server_default=...)` takes a `Node` (`server_now()` returns one).
   - `ColumnRef(owner, name, part)`: a path into an embedded value nests the value's field.
@@ -353,6 +353,40 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     receiver that is not an embedded field, on a path, or with a field of another class.
   - Design 4.4, 8.2, 10.8 and 11.8 (+ KO), ADR-0004 and ADR-0012 (amended in place) and the
     architecture doc describe it.
+- Relations (#9, fourth part; shapes measured under both checkers before the build and
+  reproduced by the maintainer). Exported: `Rel`, `Owned`, `Relation`, `OwnedRelation`,
+  `RelColumn`, `many_to_one`, `one_to_many`, `owns_many`.
+  - `user: Rel[User] = many_to_one(via=lambda: Order.user_id)`, `comments:
+    Rel[list[Comment]] = one_to_many(...)` and `items: Owned[list[Item]] = owns_many(...)` on
+    entities. Class access is `RelColumn[O, T]`, a read-only `Relation[O, E]` and
+    `OwnedRelation[O, E]`; on the instance a `Sequence[E]` or `T`, whose reading raises
+    `NotImplementedError` naming #11 until loaded relations exist. Relations are not constructor
+    parameters (a type error and a `TypeError`) and stay out of equality, hash and `repr`.
+  - The specifiers are typed by their key column: `owns_many` / `one_to_many` take the child
+    entity from the target column, so another entity's target or `order_by` is a type error;
+    `many_to_one` has four overloads (an `Id[T]` key, nullable or not, and an `int` key whose
+    target comes from the annotation; the `int` side's gaps are accepted and left to seal).
+  - Declared variance: `Relation` / `RelColumn` covariant in the owner, `OwnedRelation`,
+    `RelOp` / `AddOp` and the descriptors `Rel[T]` / `Owned[T]` invariant.
+  - `OwnedRelation.add` / `remove` / `update` build `AddOp[O]` / `RelOp[O]` (not exported): a
+    frozen record of a `RelationRef`, the kind, the child and the column operations of an
+    update, equal and hashed by identity, with no public constructor. A child that is not an
+    entity of the child class, and an `update` operation that is not the child's column
+    operation, are `UsageError`s at the call; `update(item)` without operations is valid.
+  - `UsageError` when an entity is created: a relation without a relation specifier or with a
+    column one, a `Col[...]` with a relation specifier, the wrong relation specifier for
+    `Rel` / `Owned`, a collection that is not exactly `list[E]` and a `many_to_one` that is not
+    exactly `Rel[E]` / `Rel[E | None]` (`E` one entity name: no union, `Annotated`, alias or
+    nested list), an `E` already defined that is not an entity class or is `Entity`, and quoted
+    or unevaluable types inside `Rel` / `Owned`. A wider child annotation that type-checks
+    (`Owned[list[object]]`, since `E` is only a lower bound) is an accepted gap; seal checks the
+    child class against the target's owner.
+  - The class access is immutable: `copy` and `deepcopy` of `Relation`, `OwnedRelation` and
+    `RelColumn` give the same object. A shallow copy of a `RelOp` is a second op with the same
+    child; `deepcopy` and `pickle` raise `UsageError` (the child entity). A value or an event
+    "has no relations" (formerly "not supported yet").
+  - Design 4.2, 4.4, 8.2, 10.8 and 11.8 (+ KO), ADR-0004, ADR-0011 and ADR-0012 (amended in
+    place) and the architecture doc describe it.
 
 ### Changed
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class

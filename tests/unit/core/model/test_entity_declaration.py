@@ -3,7 +3,8 @@
 The class keywords are ``table: str`` (required) and ``aggregate_root: bool = False``; Python
 reports a missing or unknown keyword as ``TypeError``, Platina a wrong value as ``UsageError``.
 Every other misuse of the declaration is a ``UsageError`` when the class is created (ADR-0003;
-maintainer, 2026-11-30). Relations (``Rel`` / ``Owned``) are not supported yet in this part.
+maintainer, 2026-11-30). Declaring relations (``Rel`` / ``Owned``) is in
+``test_relation_declaration.py``.
 """
 
 import pytest
@@ -22,7 +23,6 @@ from tests.support.entities import (
     declare_entity_with_method,
     declare_entity_with_mixin,
     declare_entity_with_own_repr,
-    declare_entity_with_relation,
     declare_entity_with_two_pks,
     declare_entity_with_unhashable_default,
     declare_entity_without_pk,
@@ -179,34 +179,11 @@ def test_entity_annotation_not_col_raises_usage_error(line):
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
 
 
-@pytest.mark.parametrize(
-    "line",
-    ["amount: Rel[Order]", "amount: Owned[list[Order]]"],
-    ids=["rel", "owned"],
-)
-def test_entity_relation_annotation_raises_usage_error(line):
-    # when / then
-    with pytest.raises(UsageError) as raised:
-        declare_entity_with_relation(line)
-    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
-
-
-@pytest.mark.parametrize(
-    "line",
-    ["amount: Rel[Order]", "amount: Owned[list[Order]]"],
-    ids=["rel", "owned"],
-)
-def test_entity_relation_annotation_message_says_relations_are_not_supported_yet(line):
-    # when / then
-    with pytest.raises(UsageError, match=r"relations\b.* not supported yet"):
-        declare_entity_with_relation(line)
-
-
-def test_entity_annotation_not_col_nor_a_relation_message_has_no_relations_note():
+def test_entity_annotation_not_col_hint_names_the_relation_annotations():
     # when / then
     with pytest.raises(UsageError) as raised:
         declare_entity_with_field("x: int")
-    assert "relations" not in raised.value.args[0]
+    assert "a relation as `Rel[...]` / `Owned[list[...]]`" in str(raised.value.hint)
 
 
 def test_entity_in_module_with_string_annotations_raises_usage_error():

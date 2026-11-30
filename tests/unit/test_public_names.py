@@ -32,8 +32,20 @@ DECLARATION_NAMES = [
     ("event", "platina.core.model.event"),
 ]
 
+# #9 part C2: relations, their class-access types and specifiers.
+RELATION_NAMES = [
+    ("Rel", "platina.core.model.relations"),
+    ("Owned", "platina.core.model.relations"),
+    ("Relation", "platina.core.model.relations"),
+    ("OwnedRelation", "platina.core.model.relations"),
+    ("RelColumn", "platina.core.model.relations"),
+    ("many_to_one", "platina.core.model.specifiers"),
+    ("one_to_many", "platina.core.model.specifiers"),
+    ("owns_many", "platina.core.model.specifiers"),
+]
 
-@pytest.mark.parametrize(("name", "module"), FIELD_NAMES + DECLARATION_NAMES)
+
+@pytest.mark.parametrize(("name", "module"), FIELD_NAMES + DECLARATION_NAMES + RELATION_NAMES)
 def test_platina_public_name_is_the_core_object(name, module):
     # given
     defining = importlib.import_module(module)
@@ -43,9 +55,9 @@ def test_platina_public_name_is_the_core_object(name, module):
     assert exported is getattr(defining, name)
 
 
-def test_platina_all_lists_exactly_the_exceptions_field_and_declaration_names():
+def test_platina_all_lists_exactly_the_exceptions_field_declaration_and_relation_names():
     # given
-    declared = set(dict(FIELD_NAMES)) | set(dict(DECLARATION_NAMES))
+    declared = set(dict(FIELD_NAMES)) | set(dict(DECLARATION_NAMES)) | set(dict(RELATION_NAMES))
     # when
     public = set(platina.__all__)
     # then

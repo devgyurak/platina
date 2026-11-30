@@ -17,7 +17,9 @@ What a new entity holds:
   (:data:`UNSET`); reading one is a ``UsageError`` (#76);
 - equality compares the entity type and every column value, a column without a value equal only
   to one without; the hash is the entity type and the key (ADR-0003 Decision 4);
-- entities are identified by identity: ``copy``, ``deepcopy`` and ``pickle`` are ``UsageError``s.
+- entities are identified by identity: ``copy``, ``deepcopy`` and ``pickle`` are ``UsageError``s;
+- relations (``Rel`` / ``Owned``) stay out of the state, so out of equality, hash, ``repr`` and the
+  constructor; reading one on an instance raises ``NotImplementedError`` naming #11.
 
 ``ref``, ``where``, ``stub``, ``set`` and ``delete`` have their final signatures, so a field with
 one of these names is a type error; until their issues deliver them they raise
@@ -37,7 +39,18 @@ from platina.core.errors import UsageError
 from platina.core.expr.pred import Pred
 from platina.core.model import declare
 from platina.core.model.fields import FieldKind, FieldSpec, immutable_field
-from platina.core.model.specifiers import column, embedded, fk, parent_fk, pk, version_column
+from platina.core.model.relations import is_relation_field
+from platina.core.model.specifiers import (
+    column,
+    embedded,
+    fk,
+    many_to_one,
+    one_to_many,
+    owns_many,
+    parent_fk,
+    pk,
+    version_column,
+)
 from platina.core.schema.types import ENTITY_MARKER
 from platina.core.snapshot.ids import active_source
 from platina.core.snapshot.storage import UNSET, NewRow, RowState, read
@@ -85,7 +98,17 @@ class Layout:
 @dataclass_transform(
     kw_only_default=True,
     frozen_default=True,
-    field_specifiers=(column, pk, fk, parent_fk, embedded, version_column),
+    field_specifiers=(
+        column,
+        pk,
+        fk,
+        parent_fk,
+        embedded,
+        version_column,
+        many_to_one,
+        one_to_many,
+        owns_many,
+    ),
 )
 class Entity:
     """The base of every entity: ``class Order(Entity, table="orders")``."""
@@ -159,10 +182,18 @@ def _declare(cls: type[Entity], table: object, aggregate_root: object) -> None:
     declare.reject_generated(cls, _GENERATED, "Entity")
     declare.reject_generated(cls, _INTERNAL, "Entity")
     declare.reject_post_init(cls, "Entity")
-    names = declare.annotated_fields(cls, relations_hint=True)
-    cols = tuple(
-        declare.field(cls, name, kinds=_KINDS, kind="entity", server_default=True) for name in names
-    )
+    declared = declare.annotated_fields(cls, kind="entity")
+    relation_names = declare.relation_names(cls, declared)
+    # One pass in declaration order, so the first mistake is reported whatever its kind.
+    checked = [
+        declare.relation(cls, name)
+        if name in relation_names
+        else declare.field(cls, name, kinds=_KINDS, kind="entity", server_default=True)
+        for name in declared
+    ]
+    names = tuple(name for name in declared if name not in relation_names)
+    relations = tuple(item for item in checked if is_relation_field(item))
+    cols = tuple(item for item in checked if not is_relation_field(item))
     specs = tuple(col.spec() for col in cols)
     keys = [index for index, spec in enumerate(specs) if spec.kind == "pk"]
     if len(keys) != 1:
@@ -192,6 +223,8 @@ def _declare(cls: type[Entity], table: object, aggregate_root: object) -> None:
     )
     for index, col in enumerate(cols):
         col.claim(_reader(cls, index, layout))
+    for relation in relations:
+        relation.claim()
     setattr(cls, _LAYOUT, layout)
     setattr(cls, "__signature__", layout.signature)  # noqa: B010 - a dunder the class body must not define
 

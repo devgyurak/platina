@@ -1,7 +1,7 @@
 """The expression AST: ``Node`` and the nodes built so far (design 10.6).
 
-``Node`` is the base of AST nodes; the AST of #10 grows below it. It is not the public operand
-marker ``Expr`` (``operand``): a node's fields hold nodes or ``ColumnRef``s, never a ``Column``
+``Node`` is the base of AST nodes; the AST of #10 grows below it. It is not the operand marker
+``Expr`` (``operand``): a node's fields hold nodes or ``ColumnRef``s, never a ``Column``
 (ADR-0012 point 4). ``server_now()`` builds a node and reads no clock: the database evaluates it
 (``DEFAULT now()``).
 """

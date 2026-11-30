@@ -221,7 +221,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
     make it run.
 - **Load declarations are named values.** Inline in `Annotated[...]` they are checked by pyright
   only (X1; 4.7).
-- **Type surface**, pinned by type tests under both checkers when #14 writes it:
+- **Type surface**, pinned by type tests under both checkers: `LoadAfter[E]` when #14 writes it,
+  the relation types by #9 (its relations part), which builds them:
   - `LoadAfter[E]` is new, and its parameter is invariant.
   - `Relation[O, E]` / `RelColumn[O, T]`: the owner is covariant (like `Column`'s, now that no
     invariant `Path` base needs it) and the second parameter invariant. Each is declared, not
@@ -292,3 +293,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   `Load.after` function, the time check over `Load.when`, the stage count as the plan's depth and
   `Load.after(fn, missing="none")` for an optional row by key. The seal rule's annotation list now
   allows `E` for one ref and any subtype of `Sequence[E]` (`list[E]`, `tuple[E, ...]`) for a list.
+- 2026-11-30 - amended in place: #9's relations part builds `Relation` / `RelColumn` /
+  `OwnedRelation`, so it declares and pins their variance; only `LoadAfter` stays with #14.

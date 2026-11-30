@@ -2,7 +2,9 @@
 
 An AST node or an operation holds a :class:`ColumnRef`, never the ``Column`` object of a class
 access: ``Column`` compares by building predicates, so a frozen dataclass holding one would call
-``Column.__eq__`` from its own ``__eq__`` (ADR-0012 point 4).
+``Column.__eq__`` from its own ``__eq__`` (ADR-0012 point 4). A relation operation holds a
+:class:`RelationRef` the same way; the two are distinct types, so a relation is never taken for a
+column (#9, 2026-11-30).
 """
 
 from dataclasses import dataclass
@@ -20,3 +22,11 @@ class ColumnRef:
     owner: type[object]
     name: str
     part: ColumnRef | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RelationRef:
+    """The relation ``name`` declared on ``owner`` (``RelationRef(Order, "items")``)."""
+
+    owner: type[object]
+    name: str
