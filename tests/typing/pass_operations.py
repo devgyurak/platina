@@ -12,9 +12,11 @@ time: a ``.to()`` through a path (decision 4b, an accepted residual gap), and ``
 ``.to()`` / ``.add()`` on a field of a ``@value`` or an ``@event``, which builds an ``Op`` of a
 class that is not an entity, and three paths (accepted residual gaps, design 8.2): ``path()`` on a
 value-typed field that is not embedded (an event's ``Col[Money]``), on a nullable embedded value,
-and on the path to a value inside a value.
+and on the path to a value inside a value; and ``dataclasses.replace`` of an ``Op``, a
+``TypeError`` (``Op`` has no public constructor; design 8.2).
 """
 
+import dataclasses
 from datetime import datetime
 from decimal import Decimal
 from typing import assert_type
@@ -121,6 +123,8 @@ def rejected_at_the_call() -> None:
     assert_type(Order.maybe_total.path(Money.amount), Column[Order, Decimal])
     # rejected at the call: a path of a path
     assert_type(Nest.outer.path(Outer.inner).path(Money.amount), Column[Nest, Decimal])
+    # rejected at the call: TypeError, Op has no public constructor
+    assert_type(dataclasses.replace(Order.number.to("A-2"), value="A-3"), Op[Order])
 
 
 def column_as_owned(c: Column[Order, str]) -> Expr[Order]:
