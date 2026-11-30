@@ -1,6 +1,6 @@
 # ADR-0012: The psycopg driver returns per-statement replies from autocommit sessions
 
-- Status: Proposed
+- Status: Accepted (maintainer, 2026-11-30)
 - Date: 2026-11-26
 - Related: design sections 4.6 ("Execution order", "Exception handling"), 5, 8.6, 10.2, 10.3,
   10.5, 10.6, 10.12, 11.5; issue #18, and the scope notes it left on #9, #16, #17, #19, #20
@@ -289,3 +289,4 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - 2026-11-26 - rebased onto `develop`: `ForeignKeyViolation` for `23503` / `23001` added to the
   mapping (ADR-0010 decision 7 hands it to #18); design 10.5's runner sketch follows ADR-0008's
   deadline and `StatementFailed`.
+- 2026-11-30 - accepted by the maintainer, every decision as written.

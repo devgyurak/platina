@@ -201,7 +201,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   receiver-fixed places, the variance ADR-0011 declares; the gap no longer reaches `Load.after`),
   and a cross-reference in ADR-0010;
   `docs/architecture.md` lists the ADR.
-- `platina.drivers` (#18, ADR-0012 Proposed): the driver contract without psycopg -
+- `platina.drivers` (#18, ADR-0012 accepted): the driver contract without psycopg -
   capability-split Protocols, the statement shape, per-statement replies `Completed` /
   `Failed(at)` / `Lost` and `database_error(fault, *, usecase)` mapping 23505 / 23514 / 23503 /
   23001 / other SQLSTATEs onto the 10.12 hierarchy - and `platina.drivers.psycopg` with
