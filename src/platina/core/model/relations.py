@@ -34,6 +34,7 @@ from platina.core.errors import UsageError
 from platina.core.expr.refs import RelationRef
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.fields import immutable_field
+from platina.core.model.messages import relation_label
 from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
 _O_co = TypeVar("_O_co", covariant=True)
@@ -66,15 +67,15 @@ class RelationAccess(ClassAccess[RelationRef]):
     __slots__ = ()
 
     def _label(self, ref: RelationRef, /) -> str:
-        return _label(ref)
+        return relation_label(ref)
 
     def _not_pickled(self, ref: RelationRef, /) -> UsageError:
         """Not pickled, as ``Column`` (maintainer, 2026-12-01)."""
         return UsageError(
-            f"the relation {_label(ref)} is a class access and is not pickled",
+            f"the relation {relation_label(ref)} is a class access and is not pickled",
             entity=ref.owner,
             field=ref.name,
-            hint=f"read it again from its class (`{_label(ref)}`)",
+            hint=f"read it again from its class (`{relation_label(ref)}`)",
         )
 
     def _not_changed(self, ref: RelationRef, /) -> UsageError:
@@ -150,7 +151,7 @@ class _Field:
     def __set_name__(self, owner: type[object], name: str, /) -> None:
         if self._ref is not None:
             raise UsageError(
-                f"{owner.__qualname__}.{name} reuses the relation object of {_label(self._ref)}",
+                f"{owner.__qualname__}.{name} reuses the relation object of {relation_label(self._ref)}",
                 entity=owner,
                 field=name,
                 hint="call the relation specifier once per relation",
@@ -173,7 +174,7 @@ class _Field:
             raise UsageError("a relation field was read before its class was created")
         if not self._claimed:
             raise UsageError(
-                f"{_label(ref)} is a relation, but {ref.owner.__qualname__} is not an entity",
+                f"{relation_label(ref)} is a relation, but {ref.owner.__qualname__} is not an entity",
                 entity=ref.owner,
                 field=ref.name,
                 hint=f"derive {ref.owner.__qualname__} from Entity: relations are declared on "
@@ -182,7 +183,7 @@ class _Field:
         if instance is None:
             return access
         raise NotImplementedError(
-            f"{_label(ref)} is not implemented yet; reading a relation arrives with #11"
+            f"{relation_label(ref)} is not implemented yet; reading a relation arrives with #11"
         )
 
     def _name(self) -> str:
@@ -261,11 +262,11 @@ def _check_child(ref: RelationRef, item: object, operation: str) -> type[object]
         found = type(item).__qualname__
         what = "an entity of another class" if is_entity_class(type(item)) else "not an entity"
         raise UsageError(
-            f"{_label(ref)}.{operation}() takes a child of class {child.__qualname__}, not "
+            f"{relation_label(ref)}.{operation}() takes a child of class {child.__qualname__}, not "
             f"{found} ({what})",
             entity=ref.owner,
             field=ref.name,
-            hint=f"pass the {child.__qualname__} to {operation}: `{_label(ref)}.{operation}("
+            hint=f"pass the {child.__qualname__} to {operation}: `{relation_label(ref)}.{operation}("
             f"{child.__name__.lower()})`",
         )
     return child
@@ -274,7 +275,7 @@ def _check_child(ref: RelationRef, item: object, operation: str) -> type[object]
 def _check_op(ref: RelationRef, child: type[object], op: object) -> None:
     if not _is_op(op):
         raise UsageError(
-            f"{_label(ref)}.update() takes column operations of {child.__qualname__}, not "
+            f"{relation_label(ref)}.update() takes column operations of {child.__qualname__}, not "
             f"{type(op).__qualname__}",
             entity=ref.owner,
             field=ref.name,
@@ -284,7 +285,7 @@ def _check_op(ref: RelationRef, child: type[object], op: object) -> None:
     owner = op.ref.owner
     if owner is not child:
         raise UsageError(
-            f"{_label(ref)}.update() takes operations of {child.__qualname__}, not of "
+            f"{relation_label(ref)}.update() takes operations of {child.__qualname__}, not of "
             f"{owner.__qualname__}",
             entity=ref.owner,
             field=ref.name,
@@ -311,7 +312,7 @@ def _child_class(ref: RelationRef, operation: str) -> type[object]:
     written = annotationlib.get_annotations(ref.owner, format=annotationlib.Format.STRING)
     if isinstance(child, annotationlib.ForwardRef):
         raise UsageError(
-            f"{_label(ref)}.{operation}() needs the child class of {_label(ref)}, which is not "
+            f"{relation_label(ref)}.{operation}() needs the child class of {relation_label(ref)}, which is not "
             "defined yet",
             entity=ref.owner,
             field=ref.name,
@@ -319,7 +320,7 @@ def _child_class(ref: RelationRef, operation: str) -> type[object]:
             hint="define the child entity before this runs",
         )
     raise UsageError(
-        f"{_label(ref)}.{operation}() needs the child class of {_label(ref)}, but "
+        f"{relation_label(ref)}.{operation}() needs the child class of {relation_label(ref)}, but "
         f"{written[ref.name]} does not name an entity",
         entity=ref.owner,
         field=ref.name,
@@ -327,13 +328,9 @@ def _child_class(ref: RelationRef, operation: str) -> type[object]:
     )
 
 
-def _label(ref: RelationRef) -> str:
-    return f"{ref.owner.__qualname__}.{ref.name}"
-
-
 def _immutable_access(ref: RelationRef) -> UsageError:
     return UsageError(
-        f"the relation {_label(ref)} cannot be changed",
+        f"the relation {relation_label(ref)} cannot be changed",
         entity=ref.owner,
         field=ref.name,
         hint="a class access is read-only; declare relations in the class body",

@@ -38,7 +38,8 @@ from platina.core.changes.types import Changes, Op, RelOp, RowSet
 from platina.core.errors import UsageError
 from platina.core.expr.pred import Pred
 from platina.core.model import declare
-from platina.core.model.fields import FieldKind, FieldSpec, immutable_field
+from platina.core.model.fields import FieldSpec, immutable_field
+from platina.core.model.kinds import FieldKind
 from platina.core.model.relations import is_relation_field
 from platina.core.model.specifiers import (
     column,

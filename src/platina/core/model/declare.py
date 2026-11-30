@@ -17,14 +17,8 @@ from collections.abc import Callable
 from typing import Any, Never
 
 from platina.core.errors import UsageError
-from platina.core.model.fields import (
-    NO_DEFAULT,
-    Col,
-    FieldKind,
-    FieldSpec,
-    immutable_field,
-    is_field,
-)
+from platina.core.model.fields import NO_DEFAULT, Col, FieldSpec, immutable_field, is_field
+from platina.core.model.kinds import FieldKind
 from platina.core.model.relations import Owned, Rel, is_relation_field
 from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
