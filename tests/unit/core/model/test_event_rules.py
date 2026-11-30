@@ -18,6 +18,7 @@ from tests.support.events import (
     declare_event_with_post_init,
     declare_plain_subclass_of_event,
 )
+from tests.support.operations import untyped
 from tests.support.string_declarations import declare_event_with_string_annotations
 
 
@@ -63,14 +64,49 @@ def test_event_quoted_annotation_raises_usage_error():
 
 @pytest.mark.parametrize(
     "annotation",
-    ['"Later"', '"Decimal"', 'list["X"]', 'Optional["Later"]'],
-    ids=["undefined", "defined", "nested", "optional"],
+    [
+        'typing.Annotated[int, "x"]',
+        'list[typing.Annotated[int, "x"]]',
+        "typing.Annotated[Later, 7]",
+        'typing.Literal["a", "b"]',
+        'typing.Annotated[typing.Literal["a"], "m"]',
+    ],
+    ids=["string-metadata", "nested-metadata", "later-name", "literal", "annotated-literal"],
+)
+def test_event_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(annotation):
+    # when
+    declared = declare_event_with_field(f"amount: Col[{annotation}]")
+    # then
+    assert repr(untyped(declared).amount) == "<Column Fielded.amount>"
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        '"Later"',
+        '"Decimal"',
+        'list["X"]',
+        'Optional["Later"]',
+        'typing.Annotated["Later", 7]',
+        'typing.Annotated[typing.Annotated["Later", 1], 2]',
+        'typing.Annotated[list["X"], 1]',
+    ],
+    ids=[
+        "undefined",
+        "defined",
+        "nested",
+        "optional",
+        "annotated",
+        "nested-annotated",
+        "quote-inside-annotated-type",
+    ],
 )
 def test_event_quoted_type_inside_col_raises_usage_error(annotation):
     # when / then
     with pytest.raises(UsageError) as raised:
         declare_event_with_field(f"amount: Col[{annotation}]")
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "quotes a type" in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -108,3 +144,22 @@ def test_event_inheriting_post_init_raises_usage_error():
     with pytest.raises(UsageError) as raised:
         declare_event_inheriting_post_init()
     assert raised.value.entity.__name__ == "Checked"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Col[typing.Annotated[Later, 7] | None]",
+        "Col[typing.Optional[typing.Annotated[Later, 7]]]",
+        "Col[typing.Annotated[typing.Annotated[Later, 1], 2]]",
+    ],
+    ids=["union", "optional", "nested-annotated"],
+)
+def test_event_with_col_not_evaluated_at_creation_raises_usage_error_naming_the_name(annotation):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_event_with_field(f"amount: {annotation}")
+    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "could not be evaluated when the class was created: `Later` is not defined yet" in str(
+        raised.value
+    )

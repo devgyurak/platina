@@ -1,0 +1,28 @@
+"""Marker probe, extra: an ownerless operand and an owner solved from several arguments."""
+
+from typing import Never, reveal_type
+
+from platina import Col, Entity, Id, pk
+
+IMPORT_MARKER
+
+
+class Order(Entity, table="orders"):
+    id: Col[Id[Order]] = pk()
+    number: Col[str]
+
+
+class Wallet(Entity, table="wallets"):
+    id: Col[Id[Wallet]] = pk()
+    label: Col[str]
+
+
+def ownerless() -> OWNED[Never]: ...
+def takes_owned(x: OWNED[Order], /) -> None: ...
+def select_from[O](**columns: OWNED[O]) -> O: ...
+
+
+def probe() -> None:
+    takes_owned(ownerless())
+    reveal_type(select_from(a=Order.number, b=Wallet.label))
+    reveal_type(select_from(a=Order.number, b=ownerless()))

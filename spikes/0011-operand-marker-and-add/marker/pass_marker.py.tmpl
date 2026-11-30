@@ -1,0 +1,51 @@
+"""Marker probe: lines both checkers must accept."""
+
+from collections.abc import Callable
+from decimal import Decimal
+from typing import assert_type
+
+from platina import Col, Column, Entity, Id, column, embedded, pk, value
+from platina.core.changes.types import Op
+from platina.core.expr.operand import Ordering
+from platina.core.expr.pred import Pred
+
+IMPORT_MARKER
+
+
+@value
+class Money:
+    amount: Col[Decimal]
+    currency: Col[str] = column(default="KRW")
+
+
+class Order(Entity, table="orders"):
+    id: Col[Id[Order]] = pk()
+    number: Col[str]
+    total: Col[Money] = embedded(prefix="total_")
+
+
+def takes_owned(x: OWNED[Order], /) -> None: ...
+def takes_any(x: ANY_EXPR, /) -> None: ...
+def index(columns: Callable[[], tuple[ANY_EXPR, ...]], /) -> None: ...
+
+
+class SetChange[O]:
+    def emit_each(self, **fields: OWNED[O]) -> None: ...
+
+
+def widen(x: OWNED[Order]) -> OWNED[object]:
+    return x
+
+
+def probe(sc: SetChange[Order], p: Pred[Order]) -> None:
+    takes_owned(Order.number)
+    takes_any(Order.number)
+    takes_owned(p)
+    takes_any(p)
+    takes_owned(Order.number.desc())
+    takes_owned(Order.total.path(Money.amount))
+    assert_type(Order.total.path(Money.amount), Column[Order, Decimal])
+    assert_type(Order.number.desc(), Ordering[Order])
+    assert_type(Order.number.to("A-2"), Op[Order])
+    index(lambda: (Order.number, Order.total, Order.number.desc()))
+    sc.emit_each(n=Order.number, t=Order.total.path(Money.amount))

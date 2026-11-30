@@ -38,6 +38,7 @@ from platina.core.expr.pred import Pred
 from platina.core.model import declare
 from platina.core.model.fields import FieldKind, FieldSpec, immutable_field
 from platina.core.model.specifiers import column, embedded, fk, parent_fk, pk, version_column
+from platina.core.schema.types import ENTITY_MARKER
 from platina.core.snapshot.ids import active_source
 from platina.core.snapshot.storage import UNSET, NewRow, RowState, read
 
@@ -378,7 +379,7 @@ def _install_entity_members() -> None:
         "__deepcopy__": _not_copied,
         "__reduce__": _not_copied,  # pickle's default __reduce_ex__ calls it
         "__replace__": _not_copied,  # copy.replace
-        declare.ENTITY_MARKER: True,
+        ENTITY_MARKER: True,
     }
     for name, member in members.items():
         setattr(Entity, name, member)

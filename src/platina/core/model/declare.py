@@ -24,14 +24,7 @@ from platina.core.model.fields import (
     immutable_field,
     is_field,
 )
-
-ENTITY_MARKER = "__platina_entity__"
-"""The attribute ``Entity`` sets on itself; ``@value`` and ``@event`` refuse its subclasses."""
-
-
-def is_entity_class(cls: type[object], /) -> bool:
-    """Whether ``cls`` is ``Entity`` or derives from it."""
-    return any(ENTITY_MARKER in base.__dict__ for base in cls.__mro__)
+from platina.core.schema.types import is_entity_class
 
 
 def reject_entity(cls: type[object], decorator: str, /) -> None:
@@ -100,6 +93,8 @@ def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> t
         )
     written_as = annotationlib.get_annotations(cls, format=annotationlib.Format.STRING)
     for name, annotation in annotations.items():
+        if isinstance(annotation, annotationlib.ForwardRef) and _names_col(written_as[name]):
+            raise _not_evaluated(cls, name, written_as[name], annotation)
         if typing.get_origin(annotation) is not Col:
             # #9's relations part lifts this for Rel[...] / Owned[...] annotations.
             relation = written_as[name].startswith(("Rel[", "Owned["))
@@ -137,15 +132,62 @@ def annotated_fields(cls: type[object], /, *, relations_hint: bool = False) -> t
     return tuple(annotations)
 
 
+def _names_col(written: str) -> bool:
+    """Whether the annotation as written is ``Col[...]`` (``platina.Col[...]`` included)."""
+    return written.split("[", 1)[0].rsplit(".", 1)[-1] == "Col"
+
+
+def _not_evaluated(
+    cls: type[object], name: str, written: str, annotation: annotationlib.ForwardRef
+) -> UsageError:
+    """``Col[...]`` that ``annotationlib`` could not evaluate even in part.
+
+    A name defined later inside a shape Python cannot build with a placeholder for it
+    (``Col[Annotated[Later, 7] | None]``) turns the whole annotation into one forward reference
+    (maintainer, 2026-11-30). Evaluating it names the missing name.
+    """
+    try:
+        annotation.evaluate()
+    except NameError as error:
+        missing = error.name
+    else:
+        missing = None
+    undefined = "" if missing is None else f": `{missing}` is not defined yet"
+    later = "the name" if missing is None else f"`{missing}`"
+    return UsageError(
+        f"{cls.__qualname__}.{name}'s annotation {written} could not be evaluated when the class "
+        f"was created{undefined}",
+        entity=cls,
+        field=name,
+        hint=f"define {later} before the class, or write the annotation in a form Python "
+        "evaluates in part, such as `Col[Annotated[Later | None, 7]]` rather than "
+        "`Col[Annotated[Later, 7] | None]`",
+    )
+
+
 def _has_quoted_name(tp: object) -> bool:
     """A string inside the annotation: ``Col["Later"]`` (a forward reference without an owner,
-    which ``annotationlib`` never evaluates) or ``Col[list["X"]]`` (a plain string)."""
+    which ``annotationlib`` never evaluates) or ``Col[list["X"]]`` (a plain string).
+
+    Only the type of an ``Annotated[...]`` is read, and nothing of a ``Literal[...]``: metadata
+    and literal values are not types, so ``Col[Annotated[int, "x"]]`` and
+    ``Col[Literal["a", "b"]]`` quote nothing (maintainer, 2026-11-30).
+    """
+    origin = typing.get_origin(tp)
+    if origin is typing.Annotated:
+        return _has_quoted_name(typing.get_args(tp)[0])
+    if origin is typing.Literal:
+        return False
     if isinstance(tp, str):
         return True
     if isinstance(tp, annotationlib.ForwardRef):
-        # ``annotationlib`` marks the references it builds for a class's missing names; a quoted
-        # string becomes an unmarked one (``Col["Later"]``).
-        return not tp.__forward_is_class__
+        # ``annotationlib`` builds the references to a class's missing names marked as class
+        # references and with their owner. A quoted string becomes an unmarked one
+        # (``Col["Later"]``), or, as the type of ``Annotated``, a marked one without an owner
+        # (``Col[Annotated["Later", 7]]``); either is never evaluated. ``getattr``: typeshed
+        # lists ``__owner__`` in the slots but does not declare it, so mypy rejects the attribute.
+        # The ``later-name`` declaration tests fail if either attribute stops meaning this.
+        return not tp.__forward_is_class__ or getattr(tp, "__owner__", None) is None
     return any(_has_quoted_name(arg) for arg in typing.get_args(tp))
 
 

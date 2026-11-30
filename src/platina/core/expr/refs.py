@@ -10,7 +10,13 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class ColumnRef:
-    """The field ``name`` declared on ``owner`` (``ColumnRef(Money, "amount")``)."""
+    """The field ``name`` declared on ``owner`` (``ColumnRef(Money, "amount")``).
+
+    A path into an embedded value nests the value's field as ``part``:
+    ``Order.total.path(Money.amount)`` is ``ColumnRef(Order, "total", ColumnRef(Money, "amount"))``,
+    so the owner stays the entity and equality and hash stay structural (#9, 2026-11-30).
+    """
 
     owner: type[object]
     name: str
+    part: ColumnRef | None = None

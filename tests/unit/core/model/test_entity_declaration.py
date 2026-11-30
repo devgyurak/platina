@@ -32,6 +32,7 @@ from tests.support.entities import (
     layout_of,
     new_shown,
 )
+from tests.support.operations import untyped
 from tests.support.string_declarations import declare_entity_with_string_annotations
 
 RESERVED = ["ref", "where", "stub", "set", "delete"]
@@ -224,14 +225,68 @@ def test_entity_quoted_annotation_raises_usage_error():
 
 @pytest.mark.parametrize(
     "annotation",
-    ['"Later"', '"Decimal"', 'list["X"]', 'Optional["Later"]'],
-    ids=["undefined", "defined", "nested", "optional"],
+    [
+        '"Later"',
+        '"Decimal"',
+        'list["X"]',
+        'Optional["Later"]',
+        'typing.Annotated["Later", 7]',
+        'typing.Annotated[typing.Annotated["Later", 1], 2]',
+        'typing.Annotated[list["X"], 1]',
+    ],
+    ids=[
+        "undefined",
+        "defined",
+        "nested",
+        "optional",
+        "annotated",
+        "nested-annotated",
+        "quote-inside-annotated-type",
+    ],
 )
 def test_entity_quoted_type_inside_col_raises_usage_error(annotation):
     # when / then
     with pytest.raises(UsageError) as raised:
         declare_entity_with_field(f"amount: Col[{annotation}]")
     assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "quotes a type" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        'typing.Annotated[int, "x"]',
+        'list[typing.Annotated[int, "x"]]',
+        "typing.Annotated[Later, 7]",
+        'typing.Literal["a", "b"]',
+        'typing.Annotated[typing.Literal["a"], "m"]',
+    ],
+    ids=["string-metadata", "nested-metadata", "later-name", "literal", "annotated-literal"],
+)
+def test_entity_with_metadata_a_literal_or_a_later_name_inside_col_is_declared(annotation):
+    # when
+    declared = declare_entity_with_field(f"amount: Col[{annotation}]")
+    # then
+    assert repr(untyped(declared).amount) == "<Column Fielded.amount>"
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Col[typing.Annotated[Later, 7] | None]",
+        "Col[typing.Optional[typing.Annotated[Later, 7]]]",
+        "Col[typing.Annotated[typing.Annotated[Later, 1], 2]]",
+    ],
+    ids=["union", "optional", "nested-annotated"],
+)
+def test_entity_with_col_not_evaluated_at_creation_raises_usage_error_naming_the_name(annotation):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        declare_entity_with_field(f"amount: {annotation}")
+    assert (raised.value.entity.__name__, raised.value.field) == ("Fielded", "amount")  # type: ignore[union-attr]
+    assert "could not be evaluated when the class was created: `Later` is not defined yet" in str(
+        raised.value
+    )
 
 
 def test_entity_col_without_annotation_raises_usage_error():

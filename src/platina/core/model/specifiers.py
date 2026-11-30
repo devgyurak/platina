@@ -10,7 +10,7 @@ type, because it is solved from the annotation the call is assigned to; pyright 
 from collections.abc import Callable
 from typing import Any, Literal, overload
 
-from platina.core.expr.nodes import Expr
+from platina.core.expr.nodes import Node
 from platina.core.model.fields import NO_DEFAULT, Col, FieldSpec
 from platina.core.schema.types import EnumAs, Generated
 
@@ -26,7 +26,7 @@ def column[T](
 @overload
 def column[T](
     *,
-    server_default: Expr,
+    server_default: Node,
     init: Literal[False] = False,
     unique: bool = ...,
     length: int | None = ...,
@@ -41,7 +41,7 @@ def column[T](
 def column(
     *,
     default: object = NO_DEFAULT,
-    server_default: Expr | None = None,
+    server_default: Node | None = None,
     init: bool = True,
     unique: bool = False,
     length: int | None = None,

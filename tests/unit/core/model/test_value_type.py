@@ -4,6 +4,7 @@ The operator reads only that field's annotation, with ``annotationlib`` in ``FOR
 (design 8.2, maintainer 2026-11-30). A missing name inside the value type keeps the field
 defined; a missing value type itself is a ``UsageError`` at once, never deferred to seal. The
 shapes Python 3.14 returns are the ones measured in docs/spikes/0009-inline-library-parity.md.
+A path column (#9 part C1) resolves to the type of the embedded field it ends in.
 """
 
 from decimal import Decimal
@@ -14,7 +15,15 @@ import pytest
 from platina import UsageError
 from platina.core.model.fields import value_type
 from platina.core.schema.types import Id
-from tests.support.fields import declare_box, declare_box_with_other, declare_entity_box, new_class
+from tests.support.entities import Order
+from tests.support.fields import (
+    Money,
+    declare_box,
+    declare_box_with_other,
+    declare_entity_box,
+    new_class,
+)
+from tests.support.operations import declare_holder_of_undefined_part
 
 OPERATION = "Box.inner >= ..."
 
@@ -162,3 +171,22 @@ def test_value_type_of_an_entity_field_returns_it():
     resolved = value_type(box.inner, operation=OPERATION)
     # then
     assert resolved == Decimal | None
+
+
+def test_value_type_of_a_path_returns_the_type_of_the_embedded_field():
+    # given: Order.total is Col[Money], Money.amount is Col[Decimal] (#9 part C1)
+    path = Order.total.path(Money.amount)
+    # when
+    resolved = value_type(path, operation=OPERATION)
+    # then
+    assert resolved is Decimal
+
+
+def test_value_type_of_a_path_to_a_field_of_undefined_type_names_the_root_and_path():
+    # given: Box.inner is Col[Later | None], and Later is never defined
+    fresh = declare_holder_of_undefined_part()
+    holder, box = fresh.get("Holder"), fresh.get("Box")
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        value_type(holder.box.path(box.inner), operation=OPERATION)
+    assert (raised.value.entity, raised.value.field) == (holder, "box.inner")
