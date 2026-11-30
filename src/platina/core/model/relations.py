@@ -27,11 +27,12 @@ import types
 import typing
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, Never, Self, TypeIs, TypeVar, overload
+from typing import Any, Generic, Literal, Never, TypeIs, TypeVar, overload
 
 from platina.core.changes.types import AddOp, Op, RelOp, build_rel_op
 from platina.core.errors import UsageError
 from platina.core.expr.refs import RelationRef
+from platina.core.model.class_access import ClassAccess
 from platina.core.model.fields import immutable_field
 from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
@@ -58,45 +59,29 @@ class RelationSpec:
 # --------------------------------------------------------------------------- class access
 
 
-class _ClassAccess:
-    """What the three class-access types share: the reference, a ``repr`` and immutability."""
+class RelationAccess(ClassAccess[RelationRef]):
+    """What the three relation class accesses share: how they name themselves in messages. It is
+    never built itself (``_ACCESS`` builds the three below)."""
 
-    # Private by convention and read at run time, like ``Column``'s.
-    __slots__ = ("__platina_ref__",)
-    __platina_ref__: RelationRef  # set once in __init__; __setattr__ rejects every other write
+    __slots__ = ()
 
-    def __init__(self, ref: RelationRef, /) -> None:
-        object.__setattr__(self, "__platina_ref__", ref)
+    def _label(self, ref: RelationRef, /) -> str:
+        return _label(ref)
 
-    def __repr__(self) -> str:
-        return f"<{type(self).__name__} {_label(self.__platina_ref__)}>"
-
-    def __copy__(self) -> Self:
-        """The same object: a class access is immutable, so a copy is itself."""
-        return self
-
-    def __deepcopy__(self, memo: dict[int, object], /) -> Self:
-        return self
-
-    def __reduce__(self) -> Never:
-        """Not pickled, as ``Column`` (maintainer, 2026-12-01); ``copy`` / ``deepcopy`` do not get
-        here."""
-        ref = self.__platina_ref__
-        raise UsageError(
+    def _not_pickled(self, ref: RelationRef, /) -> UsageError:
+        """Not pickled, as ``Column`` (maintainer, 2026-12-01)."""
+        return UsageError(
             f"the relation {_label(ref)} is a class access and is not pickled",
             entity=ref.owner,
             field=ref.name,
             hint=f"read it again from its class (`{_label(ref)}`)",
         )
 
-    def __setattr__(self, name: str, value: object, /) -> Never:
-        raise _immutable_access(self.__platina_ref__)
-
-    def __delattr__(self, name: str, /) -> Never:
-        raise _immutable_access(self.__platina_ref__)
+    def _not_changed(self, ref: RelationRef, /) -> UsageError:
+        return _immutable_access(ref)
 
 
-class Relation(_ClassAccess, Generic[_O_co, _E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
+class Relation(RelationAccess, Generic[_O_co, _E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
     """Class access of a collection relation of ``O`` with children ``E`` (``Post.comments``).
 
     Read-only: a relation that is not owned has no write operations (ADR-0010). Owner covariant,
@@ -106,7 +91,7 @@ class Relation(_ClassAccess, Generic[_O_co, _E]):  # noqa: UP046 - PEP 695 canno
     __slots__ = ()
 
 
-class RelColumn(_ClassAccess, Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
+class RelColumn(RelationAccess, Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
     """Class access of a single-valued relation of ``O`` (``Order.user``): owner covariant, ``T``
     invariant, declared (ADR-0011)."""
 
@@ -159,7 +144,7 @@ class _Field:
     def __init__(self, spec: RelationSpec, /) -> None:
         self._spec = spec
         self._ref: RelationRef | None = None
-        self._access: _ClassAccess | None = None
+        self._access: RelationAccess | None = None
         self._claimed = False
 
     def __set_name__(self, owner: type[object], name: str, /) -> None:
@@ -259,7 +244,7 @@ def is_relation_field(attr: object, /) -> TypeIs[Rel[Any] | Owned[Any]]:
     return isinstance(attr, (Rel, Owned))
 
 
-_ACCESS: typing.Mapping[RelationKind, Callable[[RelationRef], _ClassAccess]] = (
+_ACCESS: typing.Mapping[RelationKind, Callable[[RelationRef], RelationAccess]] = (
     types.MappingProxyType(
         {"many_to_one": RelColumn, "one_to_many": Relation, "owns_many": OwnedRelation}
     )

@@ -18,7 +18,7 @@ import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Generic, Literal, Never, Self, TypeIs, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, Never, TypeIs, TypeVar, overload
 
 from platina.core.changes.types import Op, build_op
 from platina.core.errors import UsageError
@@ -27,6 +27,7 @@ from platina.core.expr.operand import Expr, is_operand
 from platina.core.expr.pred import Pred, UseIsNull, build_pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model.checks import accepts, mismatch_hint, runtime_class, without_none
+from platina.core.model.class_access import ClassAccess
 from platina.core.schema.types import EnumAs, Generated, is_entity_class, is_value_class
 
 _O_co = TypeVar("_O_co", covariant=True)
@@ -74,7 +75,7 @@ def _column_in(column: Column[Any, Any], /, *values: object) -> Pred[Any]:
     return _in(column, values)
 
 
-class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
+class Column(ClassAccess[ColumnRef], Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
     """Class access of a ``Col[T]`` field declared on ``O`` (``Money.amount``).
 
     Owner covariant, value invariant, declared rather than inferred: inference follows the members
@@ -86,36 +87,26 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
     value; it is not for users to construct.
     """
 
-    # Private by convention and read at run time: a dunder name, like ``@value``'s class marker,
-    # so the core reads it outside this class without a protected-name access.
-    __slots__ = ("__platina_ref__",)
-    __platina_ref__: ColumnRef  # set once in __init__; __setattr__ rejects every other write
+    __slots__ = ()
 
-    def __init__(self, ref: ColumnRef, /) -> None:
-        object.__setattr__(self, "__platina_ref__", ref)
+    # --- the class-access hooks (``ClassAccess``): a column names its dotted path
 
-    def __repr__(self) -> str:
-        return f"<Column {_field_label(self.__platina_ref__)}>"
+    def _label(self, ref: ColumnRef, /) -> str:
+        return _field_label(ref)
 
-    def __copy__(self) -> Self:
-        """The same object: a class access is immutable, so a copy is itself."""
-        return self
-
-    def __deepcopy__(self, memo: dict[int, object], /) -> Self:
-        return self
-
-    def __reduce__(self) -> Never:
+    def _not_pickled(self, ref: ColumnRef, /) -> UsageError:
         """A class access is not pickled (maintainer, 2026-12-01): the operations it builds are
-        what is serialised, and they hold a ``ColumnRef``. ``copy`` / ``deepcopy`` do not get
-        here, so they still give the same object."""
-        ref = self.__platina_ref__
-        raise UsageError(
+        what is serialised, and they hold a ``ColumnRef``."""
+        return UsageError(
             f"the column {_field_label(ref)} is a class access and is not pickled",
             entity=ref.owner,
             field=_field_path(ref),
             hint=f"read it again from its class (`{_access(ref)}`); what is serialised is the "
             "operation it builds (`Op`)",
         )
+
+    def _not_changed(self, ref: ColumnRef, /) -> UsageError:
+        return _immutable_column(ref)
 
     def to(self, value: _T, /) -> Op[_O_co]:
         """Assign ``value`` (``order.set(Order.status.to(PAID))``).
@@ -377,12 +368,6 @@ class Column(Expr[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot d
         if _is_bool_column(self):
             hint = f"`not {access}` is `{access} == False` (and `{access} == True`); {hint}"
         raise _usage(ref, f"the column {_field_label(ref)} has no truth value", hint)
-
-    def __setattr__(self, name: str, value: object, /) -> Never:
-        raise _immutable_column(self.__platina_ref__)
-
-    def __delattr__(self, name: str, /) -> Never:
-        raise _immutable_column(self.__platina_ref__)
 
 
 class Col[T]:
