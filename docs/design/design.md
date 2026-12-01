@@ -1216,7 +1216,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
   - Limit: Different forms can still load the same rows and seal cannot tell them apart (a function body is opaque), so "one way per operation" rests on this documented rule here, and the date check is a detection, not a removal - the two bends ADR-0011 names.
 - Rationale: generator use cases were a new function color. They could not simply be put into `chain`, the caller also had to become a generator, and since there is only one send type, the type of `wallet = yield ...` could not be inferred. Switching to declarations removes the color, makes parameter types (`Wallet | None`) precise, and fixes the number of round-trip stages of every use case at seal time.
 - The expression form is allowed only when there is exactly one parameter of the same entity type (with two, seal error → points to `Load.after`). The condition and the match are column expressions, so they fold into a subquery with no extra round trip.
-- In the function form, argument names bind to use case parameters (checked at seal), and a typed function is required: seal reads its return annotation, which names one registered entity, and checks every load argument against it ([ADR-0011](../adr/0011-row-set-loads.md)); a lambda cannot have one.
+- In the function form, argument names bind to use case parameters (checked at seal), and a typed function is required: seal reads its return annotation, which names one entity of the registry, and checks every load argument against it ([ADR-0011](../adr/0011-row-set-loads.md)); a lambda cannot have one.
 - `None` and `NotFound` are distinguished. If the condition is false, `None`; if the condition is true but the row is missing, `NotFound`. When absence is acceptable, state it explicitly with `missing="none"` - on `Load.when` and on a one-ref `Load.after` (a type error on a list or a row set; on a parameter that is not optional, a `SealError`).
 - Cost: traversal of unknown depth cannot be expressed (§7.1).
 
@@ -1558,7 +1558,7 @@ The rules we require of users apply equally to Platina's own codebase.
 ```
 platina/
 ├── core/                    # ── no IO (enforced by import-linter) ──
-│   ├── model/               # declarations: Entity / @value / @event, field specifiers, field descriptors (Column[Owner, T] / T), @usecase / @step, Repository, mutable registry, seal's pure checks
+│   ├── model/               # declarations: Entity / @value / @event, field specifiers, field descriptors (Column[Owner, T] / T), @usecase / @step, Repository, `Registry`, seal's pure checks
 │   ├── schema/              # frozen entity metadata: fields, relations, evaluated Check / Index expressions, type mapping, sealed entity map; Id
 │   ├── expr/                # immutable expression AST (frozen dataclass + slots), structural hash
 │   ├── snapshot/            # snapshot storage and states (new / loaded / ref / chain view), move marks, invocation context
@@ -1808,10 +1808,10 @@ ChangeSet
 
 ### 10.9 Registry and seal
 
-- During import, entities, Repositories and usecases are registered in a mutable registry.
-- When all validations pass, `seal()` creates an **immutable `SealedRegistry`**, and any registration attempt after that is an error. Even in a free-threaded environment, the metadata shared at runtime needs no locks.
+- A declaration registers nothing. At seal, `app` imports the modules of `App(modules=[...])` and builds an immutable `Registry` of the declarations they define - entities, values, events, Repositories, use cases and `Module(...)` declarations ([ADR-0014](../adr/0014-explicit-registry.md)); seal's pure checks take it as an argument.
+- When all validations pass, `seal()` creates an **immutable `SealedRegistry`**; a class outside the registry is not part of the app. Even in a free-threaded environment, the metadata shared at runtime needs no locks.
 - Seal validation stages: ① resolve entities, relations and constraints (evaluate deferred annotations) → ② resolve and compile load plans → ③ module boundaries → ④ conflicts between invariants and set changes → ⑤ DTO and `@query` mappings → ⑥ (optional) drift comparison against the DB catalog.
-- Where the stages live (ADR-0001, ADR-0012): the pure checks (①, ③, ④ and the parts of ⑤ that need no SQL) and the mutable registry are in `core/model`; `app` orchestrates seal and runs the SQL-dependent stages (② through `platina.sql`, ⑥ in the shell) before building the `SealedRegistry`, which lives in `app`. Its frozen entity metadata is `core/schema`'s and its sealed use-case records are `core/plan`'s; `outbox`, `migrate` and `codegen` receive those parts, never the `SealedRegistry`. Public names are re-exported by `platina/__init__.py` from `core`, `sql` and `app` only.
+- Where the stages live (ADR-0001, ADR-0012): the pure checks (①, ③, ④ and the parts of ⑤ that need no SQL) and the `Registry` they read are in `core/model`; `app` orchestrates seal and runs the SQL-dependent stages (② through `platina.sql`, ⑥ in the shell) before building the `SealedRegistry`, which lives in `app`. Its frozen entity metadata is `core/schema`'s and its sealed use-case records are `core/plan`'s; `outbox`, `migrate` and `codegen` receive those parts, never the `SealedRegistry`. Public names are re-exported by `platina/__init__.py` from `core`, `sql` and `app` only.
 
 ### 10.10 Extension points: explicit plugins
 

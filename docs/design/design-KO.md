@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=7af7a119ff3a translation-sha256=8f08912cf81c -->
+<!-- i18n: source=docs/design/design.md source-sha256=8681c6847cdf translation-sha256=08596038961d -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1216,7 +1216,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - 한계: 그래도 다른 형태가 같은 행을 로드할 수 있고 seal은 그것들을 구별하지 못한다(함수 본문이 불투명하다). 그래서 여기서 "방법은 하나만"은 이 문서화된 규칙에 기대고, 날짜 검사는 제거가 아니라 감지다 - ADR-0011이 밝히는 두 가지 예외다.
 - 근거: 제너레이터 유스케이스는 새로운 함수 색깔이었다. `chain`에 그냥 넣을 수 없고, 호출하는 쪽도 제너레이터가 돼야 하며, send 타입이 하나라 `wallet = yield ...`의 타입도 추론되지 않았다. 선언으로 바꾸면 색깔이 사라지고, 파라미터 타입(`Wallet | None`)이 정확해지며, 왕복 단계 수가 모든 유스케이스에서 seal 시점에 확정된다.
 - 식 형태는 같은 엔티티 타입의 파라미터가 하나일 때만 허용한다(둘이면 seal 에러 → `Load.after` 안내). 조건과 매칭이 컬럼 식이라 서브쿼리로 접혀 추가 왕복이 없다.
-- 함수 형태는 인자 이름이 유스케이스 파라미터에 바인딩되고(seal 검사), 타입 단 함수여야 한다: seal은 등록된 엔티티 하나를 가리키는 반환 어노테이션을 읽고, 모든 로드 인자를 그것에 비추어 검사한다([ADR-0011](../adr/0011-row-set-loads.md)). 람다는 반환 어노테이션을 가질 수 없다.
+- 함수 형태는 인자 이름이 유스케이스 파라미터에 바인딩되고(seal 검사), 타입 단 함수여야 한다: seal은 레지스트리의 엔티티 하나를 가리키는 반환 어노테이션을 읽고, 모든 로드 인자를 그것에 비추어 검사한다([ADR-0011](../adr/0011-row-set-loads.md)). 람다는 반환 어노테이션을 가질 수 없다.
 - `None`과 `NotFound`를 구분한다. 조건이 거짓이면 `None`, 조건은 참인데 행이 없으면 `NotFound`. 없어도 되는 경우는 `missing="none"`으로 명시한다 - `Load.when`과 ref 하나의 `Load.after`에서(목록이나 행 집합에서는 타입 에러, `None`을 허용하지 않는 파라미터에서는 `SealError`).
 - 대가: 깊이를 알 수 없는 탐색은 표현할 수 없다(§7.1).
 
@@ -1558,7 +1558,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 ```
 platina/
 ├── core/                    # ── IO 없음 (import-linter로 강제) ──
-│   ├── model/               # 선언: Entity·@value·@event, 필드 지정자, 필드 디스크립터(Column[Owner, T] / T), @usecase·@step, Repository, 가변 레지스트리, seal의 순수 검사
+│   ├── model/               # 선언: Entity·@value·@event, 필드 지정자, 필드 디스크립터(Column[Owner, T] / T), @usecase·@step, Repository, `Registry`, seal의 순수 검사
 │   ├── schema/              # 고정된 엔티티 메타데이터: 필드, 관계, 평가된 Check·Index 식, 타입 매핑, seal된 엔티티 맵; Id
 │   ├── expr/                # 불변 표현식 AST (frozen dataclass + slots), 구조적 해시
 │   ├── snapshot/            # 스냅샷 저장소와 상태(새 / 로드됨 / ref / chain 뷰), 이동 표시, 호출 컨텍스트
@@ -1806,10 +1806,10 @@ ChangeSet
 
 ### 10.9 레지스트리와 seal
 
-- import 중에는 가변 레지스트리에 엔티티·Repository·usecase가 등록된다.
-- `seal()`은 검증을 모두 통과하면 **불변 `SealedRegistry`**를 만들고, 이후 등록 시도는 에러다. free-threaded 환경에서도 런타임에 공유되는 메타데이터에 락이 필요 없다.
+- 선언은 아무것도 등록하지 않는다. seal 때 `app`이 `App(modules=[...])`의 모듈을 import하고, 그 모듈들이 정의한 선언(엔티티, 값, 이벤트, Repository, 유스케이스, `Module(...)` 선언)으로 불변 `Registry`를 만든다([ADR-0014](../adr/0014-explicit-registry.md)). seal의 순수 검사는 그것을 인자로 받는다.
+- `seal()`은 검증을 모두 통과하면 **불변 `SealedRegistry`**를 만든다. 레지스트리 밖의 클래스는 앱의 일부가 아니다. free-threaded 환경에서도 런타임에 공유되는 메타데이터에 락이 필요 없다.
 - seal 검증 단계: ① 엔티티·관계·제약 해석(지연 어노테이션 평가) → ② 로드 계획 해석·컴파일 → ③ 모듈 경계 → ④ 불변식과 집합 변경 충돌 → ⑤ DTO·`@query` 매핑 → ⑥ (선택) DB 카탈로그와의 drift 비교.
-- 단계가 있는 곳(ADR-0001, ADR-0012): 순수 검사(①, ③, ④, ⑤ 중 SQL이 필요 없는 부분)와 가변 레지스트리는 `core/model`에 있다. `app`이 seal을 조립하며 SQL이 필요한 단계(②는 `platina.sql`을 거쳐, ⑥은 껍데기에서)를 돌린 뒤 `SealedRegistry`를 만들고, `SealedRegistry`는 `app`에 있다. 그 고정된 엔티티 메타데이터는 `core/schema`의 것이고 seal된 유스케이스 기록은 `core/plan`의 것이다. `outbox`, `migrate`, `codegen`은 `SealedRegistry`가 아니라 이 부분들을 받는다. 공개 이름은 `platina/__init__.py`가 `core`, `sql`, `app`에서만 재수출한다.
+- 단계가 있는 곳(ADR-0001, ADR-0012): 순수 검사(①, ③, ④, ⑤ 중 SQL이 필요 없는 부분)와 그것이 읽는 `Registry`는 `core/model`에 있다. `app`이 seal을 조립하며 SQL이 필요한 단계(②는 `platina.sql`을 거쳐, ⑥은 껍데기에서)를 돌린 뒤 `SealedRegistry`를 만들고, `SealedRegistry`는 `app`에 있다. 그 고정된 엔티티 메타데이터는 `core/schema`의 것이고 seal된 유스케이스 기록은 `core/plan`의 것이다. `outbox`, `migrate`, `codegen`은 `SealedRegistry`가 아니라 이 부분들을 받는다. 공개 이름은 `platina/__init__.py`가 `core`, `sql`, `app`에서만 재수출한다.
 
 ### 10.10 확장 지점: 명시적 플러그인
 

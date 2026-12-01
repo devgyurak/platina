@@ -25,7 +25,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   `seal()` orchestration and `run` / `query` / `read`.
 - **Seal is split by purity:** `core/model` (the declarations, ADR-0012) keeps the pure checks
   that need no SQL (entities, relations, constraints, module boundaries, invariant-vs-set-change
-  conflicts, projection keys) and the mutable registry; `app` orchestrates seal: core checks ->
+  conflicts, projection keys) and the `Registry` (ADR-0014); `app` orchestrates seal: core checks ->
   load-plan compilation through `platina.sql` -> optional catalog drift check (shell) -> the
   immutable `SealedRegistry`, which lives in `app`. Its frozen entity metadata is `core/schema`'s
   and its sealed use-case records are `core/plan`'s, so the packages below `app` receive those
@@ -71,3 +71,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - 2026-11-30 - amended in place after ADR-0012, without changing the direction: the pure checks
   and the mutable registry are in `core/model`, not `core/schema` (which keeps the frozen
   metadata), and the `SealedRegistry` is placed in `app`. The split by purity is unchanged.
+- 2026-12-01 - amended in place after ADR-0014: `core/model` holds the `Registry`, an explicit
+  object seal builds from the app's modules, not a mutable registry. Same direction.

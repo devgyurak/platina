@@ -422,6 +422,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - Design 4.2 and 4.12 use aware `datetime`s; design 8.2 (+ KO) has the type mapping table and
     the `datetime`, enum and `Literal` / generic decisions; spike 0012 records the database
     facts, with notes for #103 and #25.
+- ADR-0014 (accepted, #9): the registry is an explicit object built at seal, not module state.
+  A declaration registers nothing; at seal `app` imports `App(modules=[...])` and builds an
+  immutable `Registry` of the declarations those modules define, which seal's pure checks take
+  as an argument; a class outside it is a `SealError`. Design 10.3, 10.9 and 8.2 (+ KO),
+  ADR-0001, ADR-0006 and ADR-0012 (amended in place), the architecture rule, the `model` and
+  `migrate` docstrings and `docs/architecture.md` describe it.
 
 ### Changed
 - The run-time value check reads the type mapping (#9, sixth part, E1): it now rejects a naive

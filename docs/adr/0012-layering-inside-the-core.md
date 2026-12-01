@@ -60,7 +60,7 @@ imports count: there is no `exclude_type_checking_imports`.
 
 | Package | Holds |
 |---|---|
-| `model` (new) | the declaration surface: `Entity`, `@value`, `@event`, field specifiers, `Col` / `Rel` / `Owned` and their class-access objects `Column` / `Relation` / `OwnedRelation`; `@usecase` / `@step`, `Repository` / `Finder`, `@dto`, `Now` / `INJECTED`; the mutable registry; seal's pure checks (ADR-0001) |
+| `model` (new) | the declaration surface: `Entity`, `@value`, `@event`, field specifiers, `Col` / `Rel` / `Owned` and their class-access objects `Column` / `Relation` / `OwnedRelation`; `@usecase` / `@step`, `Repository` / `Finder`, `@dto`, `Now` / `INJECTED`; the `Registry` (ADR-0014); seal's pure checks (ADR-0001) |
 | `engine` | the engine (10.5), Commands, `RunResult` |
 | `planner` | the commit planner (10.7) |
 | `plan` | `Load` / `Profile` / `LoadAfter`, `LoadPath`, load stages; the run options `@usecase` takes (`Isolation`, `Retry`, the timeout) as plain data; the sealed use-case record the engine runs |
@@ -95,7 +95,7 @@ Two things are not placed yet:
 2. **(b) The bottom keeps the name `schema`; the declarations get the new name `model`.**
    - **What is the same either way.** The structure. Today's `schema` docstring ("Entity, value
      and event metadata, type mapping, the registry and seal validation") splits under both
-     options: the mutable registry and seal's pure checks go to the declarations, and the rest
+     options: the registry and seal's pure checks go to the declarations, and the rest
      stays at the bottom.
    - **What differs.** Which half keeps the existing name.
    - **Why the bottom.** The bottom is what every core package below `model`, and `sql`,
@@ -107,8 +107,8 @@ Two things are not placed yet:
    - **The name `model`** covers entities, values, events and use cases. `entity` would cover
      only the first.
 3. **The registry splits three ways.**
-   - The mutable registry lives in `model`, with the declarations that register into it, so no
-     lower package can import it.
+   - The `Registry` (ADR-0014) lives in `model`, with the pure checks that read it, so no lower
+     package can import it.
    - The sealed entity map lives in `schema`.
    - The `SealedRegistry` of design 10.9 also holds use cases, Repositories and the load plans
      `sql` compiled, so it lives in `app`, which builds it (ADR-0001).
@@ -208,3 +208,6 @@ one, 2026-11-30):
   `Node` and the operand marker `Expr[O]` (one class, covariant in its owner).
 - 2026-11-30 - amended in place (#9's relations): the `expr` row adds `RelationRef`, which relation
   operations hold, and calls `Expr[O]` the operand marker, not exported (design 8.2).
+- 2026-12-01 - amended in place after ADR-0014: the registry is an explicit `Registry` that
+  seal builds from the app's modules and the pure checks read, not a mutable registry the
+  declarations register into (point 2(b), point 3, the `model` row). Same direction.
