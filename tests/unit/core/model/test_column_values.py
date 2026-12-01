@@ -28,8 +28,8 @@ values as text, maintainer 2026-12-01) at ``==``, ``!=``, an ordering, ``in_`` a
 with a hint to use a ``StrEnum`` or the values' type. A bare ``Id`` is checked as a
 ``UUID`` like ``Id[E]``. A ``type`` alias whose value names a type not defined yet is reported as
 not defined yet, before any other rule. A ``type`` alias that refers to itself without a real
-``None`` (``type Grows = int | Grows``, ``type Echo = Echo``) is not nullable: ``== None`` says
-the column is never NULL, not to write ``is_null()``. A node, an operation, a ``ColumnRef``, a relation class
+``None`` (``type Grows = int | Grows``, ``type Echo = Echo``) has no column type, so ``== None``
+is the "no column type" ``UsageError`` and never says to write ``is_null()``. A node, an operation, a ``ColumnRef``, a relation class
 access and an entity are not a ``T``. Each rejection is a ``UsageError`` naming the root owner
 (``entity``) and the dotted field path (``field``); the hint of a wrong value says what to pass
 (``pass a value of type int``).
@@ -617,13 +617,13 @@ def test_value_check_on_a_recursive_alias_column_raises_usage_error_for_no_colum
 
 
 @pytest.mark.parametrize("name", ["grows", "echo"], ids=["int-or-itself", "only-itself"])
-def test_eq_none_on_a_recursive_alias_column_without_none_says_it_is_never_null(name):
-    # given: type Grows = int | Grows; type Echo = Echo - no real None, so not nullable
+def test_eq_none_on_a_recursive_alias_column_without_none_says_no_column_type(name):
+    # given: type Grows = int | Grows; type Echo = Echo - no column type, so no operation
     looped = declare_looped().get("Looped")
     # when / then
-    with pytest.raises(UsageError) as raised:
+    with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
         apply_operator("eq", getattr(looped, name), None)
-    assert raised.value.args[0] == f"Looped.{name} == None: Looped.{name} is never NULL"
+    assert (raised.value.entity, raised.value.field) == (looped, name)
 
 
 @pytest.mark.parametrize("name", ["grows", "echo"], ids=["int-or-itself", "only-itself"])

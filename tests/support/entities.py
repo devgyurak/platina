@@ -295,6 +295,18 @@ def declare_entity_with_two_pks() -> type[object]:
     return TwoKeys
 
 
+def declare_entity_with_two_versions() -> type[object]:
+    """Two ``version_column()`` fields: both checkers accept it (the gap
+    ``tests/typing/pass_entities.py`` pins), class creation rejects the second."""
+
+    class TwoVersions(Entity, table="two_versions"):
+        id: Col[Id[TwoVersions]] = pk()
+        version: Col[int] = version_column()
+        revision: Col[int] = version_column()
+
+    return TwoVersions
+
+
 def declare_entity_with_unhashable_default(default: object) -> type[object]:
     class WithDefault(Entity, table="with_defaults"):
         id: Col[Id[WithDefault]] = pk()

@@ -62,11 +62,12 @@ core                                  sans-I/O: model, engine, planner, plan, ch
 ## Data and metadata
 - AST nodes, snapshots, Commands, plans: `frozen=True, slots=True`. Structural equality and hash
   are what make the AST a cache key (design section 10.6).
-- The registry is mutable during import and becomes an immutable `SealedRegistry` at `seal()`;
-  registering after seal is an error. No module-level mutable state that changes after seal
-  (free-threaded safety, design section 10.9). The one exception is ADR-0002's fallback ID
-  sequence: an `itertools.count()` used only through `__next__` (never `n += 1`; the core has no
-  locks).
+- A declaration registers nothing: `app` builds an immutable `Registry` from
+  `App(modules=[...])` at seal and the core's pure checks take it as an argument (ADR-0014); the
+  result is an immutable `SealedRegistry`. No module-level state that a declaration or seal
+  writes (free-threaded safety, design section 10.9); a `ContextVar` is per context. The one
+  exception is ADR-0002's fallback ID sequence: an `itertools.count()` used only through
+  `__next__` (never `n += 1`; the core has no locks).
 - Dialect differences are strategies chosen from `DialectCapabilities`, never
   `if dialect == "mysql"` scattered through the core.
 - Extension is only through explicitly registered plugins (`ChangesTransformer`,

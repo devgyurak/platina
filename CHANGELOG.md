@@ -421,7 +421,37 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
     `ColumnRef`.
   - Design 4.2 and 4.12 use aware `datetime`s; design 8.2 (+ KO) has the type mapping table and
     the `datetime`, enum and `Literal` / generic decisions; spike 0012 records the database
-    facts, with notes for #18 and #20.
+    facts, with notes for #103 and #25.
+- The registry and seal stage ① (#9, seventh part, E2; ADR-0014). Not exported from `platina`.
+  - `platina.core.model.registry`: `Registry` (entities, `@value` and `@event` classes),
+    `Registry.of(...)` and `collect(modules)`, which keeps the declarations each imported module
+    defines and imports nothing.
+  - `platina.core.model.seal`: `seal_entities(registry)` evaluates the annotations and the
+    specifier lambdas and raises `SealError` at the first violation (each entity, each value,
+    each event, then names and ownership across classes). It checks: an undefined name or a
+    quote left in a type; a column with no column type, `length=` /
+    `enum_as=` on the wrong type, a `length=` that is not an `int` from 1 to 10485760,
+    `enum_as="native"` (until #25), `server_default=server_now()` on a column that is not
+    `datetime`, a `version_column()` that is not a non-null `int`, a nullable or non-`@value`
+    embedded field, a `@value` field not embedded, a value inside a value, an `Id[E]` whose `E`
+    is not an entity, an event field with no column type that is not a `@value`; a NUL in a
+    table or column name; key types against
+    `generated=` and the `fk` / `parent_fk` target; the relation rules (child, `via`,
+    nullability, key, `order_by`); an event's aggregate; table and column names (duplicates,
+    63 bytes, system columns); ADR-0010's ownership rules; a class outside the registry, with a
+    hint by cause. A specifier lambda's `Exception` becomes a `SealError` with the original as
+    `__cause__` and the lambda's file and line.
+  - Class creation: an entity with more than one `version_column()` field is a `UsageError`.
+  - `platina.core.schema.entities`: the sealed entity map (`EntityMap`, `EntityInfo`,
+    `ColumnInfo`, `RelationInfo`, `EventInfo`).
+  - Design 8.2 (+ KO): the "Seal stage ①" items; the rows E2 implements leave "Items 8.2 leaves
+    to #9"; "When the rejection fires" wraps any `Exception`.
+- ADR-0014 (accepted, #9): the registry is an explicit object built at seal, not module state.
+  A declaration registers nothing; at seal `app` imports `App(modules=[...])` and builds an
+  immutable `Registry` of the declarations those modules define, which seal's pure checks take
+  as an argument; a class outside it is a `SealError`. Design 10.3, 10.9 and 8.2 (+ KO),
+  ADR-0001, ADR-0006 and ADR-0012 (amended in place), the architecture rule, the `model` and
+  `migrate` docstrings and `docs/architecture.md` describe it.
 
 ### Changed
 - The run-time value check reads the type mapping (#9, sixth part, E1): it now rejects a naive
@@ -429,7 +459,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   plain class, an `Enum` with no members or with a member value that is not a `str`), as it
   already rejected `Literal`, generics, `object` and `Any`; the row "any other class: its
   instances" is gone. A column of such a type takes no operation: `is_null()` /
-  `is_not_null()` and `.to(None)` reject it too. An `IntEnum` member on an `int` column is
+  `is_not_null()`, `.to(None)` and a comparison with `None` reject it too. An `IntEnum` member on an `int` column is
   still a value.
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
   keywords instead of an `@entity` decorator, are created with the keyword constructor
@@ -450,6 +480,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   comes with the defaults).
 
 ### Fixed
+- A message naming a declared `NewType` writes its name without the module (`its type is UserNo`,
+  not `__main__.UserNo`).
 - The quoted-type check of #9's first part, on entities, `@value` and `@event` alike:
   - `Col[Annotated[int, "x"]]` (string metadata) and `Col[Literal["a", "b"]]` were rejected as if
     they quoted a type. The check now reads only the type of an `Annotated[...]` and nothing of a

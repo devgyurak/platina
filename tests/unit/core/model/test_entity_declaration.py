@@ -24,6 +24,7 @@ from tests.support.entities import (
     declare_entity_with_mixin,
     declare_entity_with_own_repr,
     declare_entity_with_two_pks,
+    declare_entity_with_two_versions,
     declare_entity_with_unhashable_default,
     declare_entity_without_pk,
     declare_event_on_entity,
@@ -345,6 +346,15 @@ def test_entity_with_two_pks_raises_usage_error():
     with pytest.raises(UsageError) as raised:
         declare_entity_with_two_pks()
     assert raised.value.entity.__name__ == "TwoKeys"  # type: ignore[union-attr]
+
+
+def test_entity_with_two_version_columns_raises_usage_error_naming_the_second():
+    # when / then
+    with pytest.raises(
+        UsageError, match=r"TwoVersions has more than one version_column\(\) field"
+    ) as raised:
+        declare_entity_with_two_versions()
+    assert raised.value.field == "revision"
 
 
 # --------------------------------------------------------------------------- layout
