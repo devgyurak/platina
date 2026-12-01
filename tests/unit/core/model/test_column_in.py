@@ -21,7 +21,7 @@ from platina import UsageError
 from platina.core.expr.nodes import InValues, Param
 from platina.core.expr.pred import build_pred
 from platina.core.expr.refs import ColumnRef
-from tests.support.comparisons import Color, Level, Sheet, Stamp, Stamped, Tone, sample_predicate
+from tests.support.comparisons import Color, Sheet, Stamp, Stamped, Tone, sample_predicate
 from tests.support.fields import Money
 from tests.support.operations import untyped
 
@@ -64,11 +64,10 @@ def test_column_in_with_an_unpacked_list_builds_in_values_of_its_items():
     ("column", "values", "name"),
     [
         (Sheet.color, (Color.RED, Color.BLUE), "color"),
-        (Sheet.level, (Level.LOW,), "level"),
         (Sheet.tone, (Tone.SOFT, Tone.LOUD), "tone"),
         (Sheet.maybe_count, (1, 2), "maybe_count"),
     ],
-    ids=["enum", "int-enum", "str-enum", "nullable"],
+    ids=["enum", "str-enum", "nullable"],
 )
 def test_column_in_on_enum_and_nullable_columns_builds_in_values(column, values, name):
     # when

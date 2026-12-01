@@ -234,7 +234,7 @@ app.seal()   # validates load plans, module boundaries, invariants, projection k
 ```python
 # shop/billing/entities.py
 from decimal import Decimal
-from datetime import datetime
+from datetime import UTC, datetime
 from platina import (
     Entity, value, event, Col, Id, Rel, Owned, pk, column, embedded, fk, parent_fk,
     many_to_one, owns_many, version_column, invariant, Check, Index, server_now,
@@ -805,12 +805,12 @@ async def list_orders():
 def test_pay_moves_balance():
     order = Order.stub(status=PENDING, total=Money(amount=Decimal("1000")))
     wallet = Wallet.stub(balance=Money(amount=Decimal("5000")))
-    r = pay(order, wallet, now=datetime(2026, 11, 24))
+    r = pay(order, wallet, now=datetime(2026, 11, 24, tzinfo=UTC))
     assert r.updated(order)[Order.status] == PAID
-    assert r.updated(order)[Order.paid_at] == datetime(2026, 11, 24)
+    assert r.updated(order)[Order.paid_at] == datetime(2026, 11, 24, tzinfo=UTC)
     assert r.updated(wallet)[Wallet.balance.path(Money.amount)] == Add(Decimal("-1000"))
     assert r.events == [OrderPaid(order_id=order.id, user_id=order.user_id,
-                                  total=order.total, paid_at=datetime(2026, 11, 24))]
+                                  total=order.total, paid_at=datetime(2026, 11, 24, tzinfo=UTC))]
 
 def test_checkout_charges_discounted_total():
     order, coupon = Order.stub(total=Money(amount=Decimal("1000"))), Coupon.stub(rate=Decimal("0.1"))
@@ -1074,26 +1074,25 @@ On highly contended tables, serialization failures and retries increase. Two kin
   - **A check that needs the field's type** (an enum column ordered against another enum column, a value of the wrong type) resolves that field's annotation lazily, at the operator, with `annotationlib` in `FORWARDREF` format (maintainer, 2026-11-30).
     - How: Python evaluates a class's annotations together, so the owner's annotations are read and the field's is taken from them; a missing name in another field's annotation does not matter, but any other error in one surfaces there.
     - At run time: If the value type itself is not defined yet (`Col[Later | None]` before `Later` exists reads as one forward reference; `Col[Id[User]]` before `User` keeps `Id` and is defined, [spike 0009](../spikes/0009-inline-library-parity.md)), the operator raises `UsageError` at once, with a hint to define the type first or to move the comparison into a lambda that seal evaluates; the check is never deferred to seal or to compilation. Nothing is cached, so a later call sees a name defined in the meantime.
-    - Pinned by: Unit tests on the real descriptors pin this (`tests/unit/core/model/test_value_type.py`).
+    - Pinned by: Unit tests on the real descriptors pin this (`tests/unit/core/model/test_declared_type.py`).
   - **A predicate has no truth value.** `bool(pred)` raises `UsageError`, so `if Order.status == s:`, `pred1 and pred2` and a chained comparison (`Decimal(0) < Order.amount < Decimal(10)`, which both checkers type as a `Pred`) fail at once instead of meaning something else. `Pred.__bool__` is typed `-> bool`; `-> Never` was rejected (maintainer, 2026-12-01): pyright then rejects `if p:`, `not p` and `assert p` (`reportGeneralTypeIssues`), but mypy, without `warn_unreachable` (not part of `--strict`), stays silent and stops checking the code after them.
   - **A column has no truth value either** (maintainer, 2026-12-01): `Column.__bool__` raises `UsageError`, so `if Order.active:` and `not Order.active` (always true / always false before) fail at once. The hint is by cause: `not Order.active` is `Order.active == False`, and a value to branch on is read from an instance (`order.active`).
-  - **One run-time value check** (maintainer, 2026-12-01) serves the comparisons, every value of `in_`, `.to(value)` and `.add(delta)`, for a caller the types did not stop. The declared type is read as the checkers read it (`Annotated` stripped, `type` aliases resolved, a `NewType` as its supertype) and the value is checked against a run-time class:
+  - **One run-time value check** (maintainer, 2026-12-01)
+    - Rule: a column whose type has no row in the type mapping (below) takes no operation - comparisons, `in_`, `is_null()` / `is_not_null()`, `.to()` (`.to(None)` too) and `.add()` are a `UsageError`. On other columns each value is checked against the value class the mapping gives. `.to(None)` is valid on a nullable column only; a comparison sends `None` to the null tests. A `Node`, `Op`, `ColumnRef`, relation or entity is not a `T`.
+    - Why: one table, not two (#9 part E1), so a type seal accepts is one the operators can check. The rows rest on [spike 0012](../spikes/0012-column-type-mapping.md): a `bool` against a number column fails only in the database, a `datetime` against a `date` column matches or is stored wrongly; an `int` above 2^53 on a `float` column is rounded silently (accepted).
+    - Pinned by: `tests/unit/core/model/test_column_values.py`, `tests/unit/core/schema/test_mapping.py`, `test_mapping_laws.py`.
+  - **`datetime` is `timestamptz`, and its values are aware** (maintainer, 2026-12-01)
+    - Rule: a `datetime` field maps to `timestamptz`; the value check accepts an aware `datetime` only, one whose `utcoffset()` is not `None`. There is no column type for naive values in Phase 1a (#88).
+    - Why: a naive value into `timestamptz` is read in the session `TimeZone`, so the same code stores different instants per session; an aware value into `timestamp` is converted to the session zone; comparisons across the two match differently per session, without an error (spike 0012).
+    - At run time: `==`, `.to()` and `in_` with a naive value are `UsageError`s whose hint names an aware value.
+  - **An enum column stores its members' values** (maintainer, 2026-12-01)
+    - Rule: `enum_as` defaults to `"text"` and stores each member's value, so every member value must be a `str`: an `IntEnum` and a plain `Enum` with `int` values have no row, so the operators reject such a column and seal will (#9's registry part). `enum_as="native"` needs a type name, whose naming is #25's; seal rejects it until then. An `IntEnum` member on an `int` column stays a value (part D).
+    - Why: psycopg's default dumper sends a plain `Enum` member's name, not its value (spike 0012); the dumper that sends values is #18's, and nothing writes an enum column before #18.
+    - At run time: the hint says why - an enum column stores its members' values, so use a `StrEnum` or declare the column with the values' type (`Col[int]`).
+  - **`Literal[...]` and generic types have no column type in Phase 1a** (maintainer, 2026-12-01)
+    - Rule: `Literal[...]`, a generic alias (`list[str]`), `object`, `Any` and a union other than `X | None` have no row; a closed set of values is an `Enum` (one way). Allowing one later is compatible.
+    - Why: a `Literal` as text with a `CHECK` and `list[str]` as `text[]` or `jsonb` work in the database (spike 0012) but each needs rules of its own (`True == 1` for membership, `Jsonb` wrapping); none is needed in Phase 1a.
 
-    | declared `T` | accepted values |
-    |---|---|
-    | `int` | `int` and its subclasses except `bool` (an `IntEnum` member is accepted) |
-    | `float` | `float`, and `int` but not `bool` (the typing spec's promotion) |
-    | `Decimal` | `Decimal` |
-    | `bool` | `bool` |
-    | `str` | `str` and its subclasses (a `StrEnum` member is accepted) |
-    | `date` | exactly `date`, not a `datetime` |
-    | an `Enum` subclass | its members |
-    | `Id[E]` | `uuid.UUID`: a key is stored as a plain `UUID` (D3) |
-    | a `@value` class | its instances (`.to(Money(...))`; an embedded value is never compared) |
-    | any other class | its instances |
-    | `Literal[...]`, a generic alias (`list[str]`), `object`, `Any`, a union other than `X \| None` | nothing: a `UsageError` saying Phase 1a has no column type for it |
-
-    `None` is not a value here: `.to(None)` is valid on a nullable column and a `UsageError` on a non-null one, and a comparison sends it to the null tests. A `Node`, an `Op`, a `ColumnRef`, a relation or an entity is not a `T` and gets no rule of its own. The final list of types the check knows is the type mapping's (#9's registry part). Measured against PostgreSQL 18 and psycopg 3.3 (default adapters): a `bool` parameter against an `integer`, `bigint`, `numeric` or `double precision` column fails (42883 in `=`, `+`, `ANY`; 42804 in `SET`), so accepting it would only defer the error; a `datetime` against a `date` column never equals a non-midnight value, `SET` drops the time silently and an aware value's date depends on the session `TimeZone`; an `IntEnum` / `StrEnum` member is sent as its value and works. An `int` above 2^53 on a `float` column is rounded by the database without an error: accepted, recorded here.
   - **The order of the checks** (maintainer, 2026-12-01): the kind of the column (a field of a `@value` or an `@event`, a whole embedded value, enum ordering, on either side of a column-column comparison), then `None`, then an operand that is not a column, then the value type. `Order.total == None` names the embedded value, not the null test.
   - **`in_(value, *values)`** (maintainer, 2026-12-01): at least one value by type (`in_()` is a type error in both checkers, pyright `reportCallIssue`, mypy `call-arg`), so a list is starred - `in_(*skus)` type-checks in both - and a string is one value; `Iterable[T]` was rejected because both checkers accept `in_("abc")`, which splits it into characters. An unpacking that is empty at run time is a predicate that is always false (the compilation is #10's). Each value gets the value check; `None` and an operand among them are `UsageError`s.
   - **Column against column at run time**: the run-time classes of the two declared types, `None` removed, are the same class - no promotion between columns. Two `Id[...]` columns of different entities are both `UUID` there: the types reject the comparison, the run time accepts it (an accepted residual gap, maintainer, 2026-12-01; no entity check on stored keys, D3).
@@ -1102,6 +1101,22 @@ On highly contended tables, serialization failures and retries increase. Two kin
   - **A predicate on a `bool` column is written with `==`** (maintainer, 2026-12-01): `Order.active == True`, `Order.active == flag`, `Order.active == False`; no `.is_true()`, no bare column as a predicate. Ruff's E712 (in its default rule set) flags `== True` / `== False` and offers an unsafe fix that rewrites `Order.where(Order.active == True)` to `Order.where(Order.active)` (a type error in both checkers) and `Order.active == False` to `not Order.active` (a plain `bool`, now a `UsageError` because a column has no truth value); `is True`, which an older message suggested, is a `bool` that every place requiring a predicate rejects. User code therefore needs `# noqa: E712` or an E712 entry in ruff's `per-file-ignores` (ruff 0.17, measured).
   - **Comparing columns of different numeric types** (`Decimal` against `int`) needs an explicit cast. Deferred to #89 (#9, decision 5): until a cast is designed it is a type error.
 - Cost: annotations get longer, `Column` has two type parameters wherever it is named, value objects declare `Col[...]` fields, and an increment of a part of a value object goes through its path (`Wallet.balance.path(Money.amount).add(n)`). `Order.total.amount` cannot be typed by a generic column.
+
+**The type mapping** (maintainer, 2026-12-01; `platina.core.schema.mapping`). The column kind is dialect-neutral; the dialect spells it (#16, #20). Nullability is the `| None` of the annotation, not a kind.
+
+| declared `T` | accepted values | column |
+|---|---|---|
+| `int` | `int` and its subclasses except `bool` (an `IntEnum` member is accepted) | `bigint` |
+| `float` | `float`, and `int` but not `bool` (the typing spec's promotion) | `double precision` |
+| `Decimal` | `Decimal` | `numeric`, no precision or scale |
+| `bool` | `bool` | `boolean` |
+| `str` | `str` and its subclasses (a `StrEnum` member is accepted) | `text`; `varchar(n)` with `column(length=n)` |
+| `date` | exactly `date`, not a `datetime` | `date` |
+| `datetime` | an aware `datetime` | `timestamptz` |
+| `uuid.UUID`, `Id[E]` | `uuid.UUID`: a key is stored as a plain `UUID` (D3) | `uuid` |
+| an `Enum` whose member values are all `str` | its members | text storing the values; native with `enum_as="native"` |
+| a `@value` class | its instances (`.to(Money(...))`; an embedded value is never compared) | one column per field, prefixed |
+| any other type (`Literal[...]`, `list[str]`, `object`, `Any`, `time`, `bytes`, a plain class, an `Enum` with no members or with a member value that is not a `str` - an `IntEnum`, a plain `Enum` with `int` values -, a union other than `X \| None`) | nothing: a `UsageError` saying Phase 1a has no column type for it | none |
 
 **What the type checkers do not stop**
 
@@ -1123,7 +1138,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 | a comparison on a field of a `@value` or an `@event` (`Money.amount >= x`) | gap | rejected wherever a predicate is required | rejected wherever a predicate is required | the call | `tests/typing/pass_comparisons.py` | - |
 | an optional-typed value compared with a non-null column (`Order.number == s`, `s: str \| None`) | gap | passes | rejected by mypy where a predicate is required | the call | - | - |
 | a value typed as a union with a member of the wrong type (`Order.amount == v`, `v: Decimal \| int`) | gap | `Pred[Order] \| bool`; rejected by both where a predicate is required | `bool`; rejected by both where a predicate is required | the call | - | - |
-| `is_null()` on a `Col[object]` column | gap | rejects | passes | seal | - | #9's type mapping; #88 |
+| `is_null()` on a `Col[object]` column | gap | rejects | passes | the call; seal | `tests/unit/core/model/test_column_null.py` | #9's type mapping; #88 |
 | `Order.ref(user.id)` | gap | passes | passes | - | `tests/typing/pass_entities.py` | - |
 | A subclass of an entity (`class SubOrder(Order, table="sub_orders")`) | gap | passes | passes | class creation | `tests/typing/pass_entities.py` | - |
 | A field specifier on an event field (`note: Col[str] = column()`) | gap | passes | passes | class creation | `tests/typing/pass_events.py` | - |
@@ -1135,6 +1150,8 @@ On highly contended tables, serialization failures and retries increase. Two kin
 | `dataclasses.replace(op, ...)` | gap | passes | passes | the call | `tests/typing/pass_operations.py` | - |
 | `copy.replace(op, ...)` | gap | rejects | passes | the call | - | - |
 | a `bool` on an `int`, `float` or `Decimal` column (`Product.stock.add(True)`, `.to(True)`, `== True`) | rule | passes | passes | the call | - | - |
+| a naive `datetime` for a `datetime` column (`== datetime(2026, 1, 1)`, `.to(...)`, `in_(...)`) | rule | passes | passes | the call | `tests/unit/core/model/test_column_values.py` | - |
+| a column of a type with no column type (`Col[time]`, `Col[bytes]`, a plain class) used at an operator | rule | passes | passes | the call; seal | `tests/unit/core/model/test_column_values.py` | #88 |
 | `del m.amount` | gap | rejects | passes | the call | - | - |
 | assigning to a class access (`Money.amount = ...`) | gap | rejects | rejects | not stopped | - | - |
 | `.to()` on a `parent_fk` column | rule | passes | passes | the call | - | - |
@@ -1150,7 +1167,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
     - a comparison on a field of a `@value` or an `@event` (`Money.amount >= x`) is a `Pred[Money]` to both checkers, rejected wherever a predicate is required, and a `UsageError` at the operator, as `.to()` / `.add()` on such a field (`tests/typing/pass_comparisons.py` pins it as passing);
     - an optional-typed value compared with a non-null column (`Order.number == s`, `s: str | None`) is accepted by pyright and rejected by mypy where a predicate is required (spike 0008 N10e/f), and a `None` value is caught at run time;
     - likewise a value typed as a union with a member of the wrong type (`Order.amount == v`, `v: Decimal | int`) is `Pred[Order] | bool` to pyright and `bool` to mypy, rejected by both where a predicate is required (maintainer, 2026-12-01; no overload shape closes either case);
-    - `is_null()` on a `Col[object]` column is rejected by pyright only, and a `Col[object]` field never gets that far: the type mapping has no column type for `object`, so seal rejects the declaration (#9's type mapping; a declaration API for other column types is #88).
+    - `is_null()` on a `Col[object]` column is rejected by pyright only; at run time the call is a `UsageError`, since the type mapping has no column type for `object`, and seal rejects the declaration (#9's type mapping; a declaration API for other column types is #88).
 - Residual gaps of #9's entities and events, accepted (maintainer, 2026-11-30); the rule each one slips past is enforced at run time:
   - `Order.ref(user.id)` type-checks, because `ref` takes a `UUID` and an `Id[User]` is one (`tests/typing/pass_entities.py` pins it as passing).
   - A subclass of an entity (`class SubOrder(Order, table="sub_orders")`) type-checks and is a `UsageError` when it is defined; rejecting it by type would need `@final` on every entity (`tests/typing/pass_entities.py` pins it as passing).
@@ -1257,7 +1274,6 @@ On highly contended tables, serialization failures and retries increase. Two kin
 | Residual gaps of the relation specifiers | over an `int` key, `many_to_one` type-checks with a key to another entity, with an `int` column that is not a key and with a non-null key declared `Rel[Counter \| None]` - seal checks these (#9's registry part) | - |
 | Residual gaps of the relation specifiers | seal checks that the child class is exactly the owner of `target` / `order_by`, which also covers a name defined after the class (#9's registry part) | - |
 | **When the rejection fires.** | A `Check`, `Index` or `@invariant(fields=...)` lambda is evaluated by seal after it has resolved the annotations: seal catches the `UsageError` and raises a `SealError` naming the entity, the declaration and the lambda's file and line, with the `UsageError` as `__cause__` | #9 checklist |
-| **One run-time value check** | The final list of types the check knows is the type mapping's (#9's registry part) | - |
 | **Comparisons decided in #9**; Residual gaps, accepted (maintainer, 2026-11-30) | the type mapping has no column type for `object`, so seal rejects the declaration (#9's type mapping; a declaration API for other column types is #88) | - |
 | Residual gaps of #9's column operations | whether a value may hold a value at all is decided with the type mapping (#9's registry part) | - |
 | Residual gap of the class-creation checks | Telling a quoted type from a `Literal` value or `Annotated` metadata needs the evaluated annotation, not its source text; a complete check is seal's (#9's registry part) | - |
@@ -1267,6 +1283,8 @@ On highly contended tables, serialization failures and retries increase. Two kin
 | **Write syntax: `.set` for loaded rows, `insert` for new rows, `.delete()`** | an `identity`-key root that declares `owns_many` is a `SealError` in Phase 1a | ADR-0010 |
 | **Aggregate boundaries: `aggregate_root` and `owns_many`** | seal checks the declarations against each other - an `owns_many` over a plain `fk`, a `parent_fk` that no `owns_many` names, that two name or that targets another class, `owns_many` on a class without `aggregate_root=True`, and a class with a `parent_fk` that is an aggregate root, owns children or has a second `parent_fk` are `SealError`s | ADR-0010 |
 | **Marking Python-only invariants** | A `parent_fk` column in `fields=` is a `SealError` (#76, "Creation syntax") | #9 checklist |
+| **An enum column stores its members' values** | seal rejects a column of an enum with a member value that is not a `str` (#9's registry part) | #9 part E1 (maintainer, 2026-12-01) |
+| **An enum column stores its members' values** | seal rejects `enum_as="native"` until #25 names the type (#9's registry part) | #9 part E1 (maintainer, 2026-12-01) |
 
 ### 8.3 Consistency and transactions
 

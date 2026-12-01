@@ -4,10 +4,13 @@ Each message or hint that must differ by the kind of what it is about - a value 
 event field, a field's or a relation's kind, the declaring class, nullability, a column or a
 path column or a relation as a class access - is one table entry or function; a case here pins
 each entry's text, so a kind that shares another's wording by mistake shows up as a failing row.
+A declared type in a message is written by ``type_name``: a class by its qualified name, a
+nullable one member by member (``Level | None``, no module prefix), like the non-null ``Level``.
 """
 
 import pytest
 
+from platina import UsageError
 from platina.core.expr.refs import ColumnRef
 from platina.core.model.messages import (
     EVALUABLE,
@@ -26,7 +29,9 @@ from platina.core.model.messages import (
     written_record_hint,
 )
 from tests.support.class_access import PATH_COLUMN, change_rejection, pickle_rejection
+from tests.support.comparisons import Sheet, apply_operator
 from tests.support.fields import Money
+from tests.support.operations import untyped
 from tests.support.relations import Order, Post
 
 AMOUNT = ColumnRef(Money, "amount")
@@ -327,3 +332,34 @@ def test_wording_class_access_change_rejection_by_access_kind(access, message, h
     rejection = change_rejection(access)
     # then
     assert (rejection.args[0], rejection.hint) == (message, hint)
+
+
+@pytest.mark.parametrize(
+    ("column", "message"),
+    [
+        (Sheet.level, "Sheet.level ==: Phase 1a has no column type for Level"),
+        (Sheet.maybe_level, "Sheet.maybe_level ==: Phase 1a has no column type for Level | None"),
+    ],
+    ids=["non-null", "nullable"],
+)
+def test_wording_no_column_type_message_by_nullability(column, message):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        apply_operator("eq", column, 1)
+    assert raised.value.args[0] == message
+
+
+@pytest.mark.parametrize(
+    ("column", "message"),
+    [
+        (Sheet.name, "Sheet.name cannot be incremented: its type is str"),
+        (Sheet.level, "Sheet.level cannot be incremented: its type is Level"),
+        (Sheet.maybe_level, "Sheet.maybe_level cannot be incremented: its type is Level | None"),
+    ],
+    ids=["non-null-builtin", "non-null-class", "nullable-class"],
+)
+def test_wording_add_on_a_non_number_message_by_nullability(column, message):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        untyped(column).add(1)
+    assert raised.value.args[0] == message

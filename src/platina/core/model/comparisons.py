@@ -16,15 +16,7 @@ from platina.core.expr.nodes import Compare, CompareOp, InValues, IsNull, Param
 from platina.core.expr.operand import is_operand
 from platina.core.expr.pred import Pred, build_pred
 from platina.core.expr.refs import ColumnRef
-from platina.core.model.checks import (
-    accepts,
-    check_value,
-    declared_type,
-    leaf,
-    mismatch_hint,
-    value_class,
-    without_none,
-)
+from platina.core.model.checks import check_value, column_value_class, declared_type, leaf
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.kinds import FieldKind
 from platina.core.model.messages import (
@@ -36,6 +28,8 @@ from platina.core.model.messages import (
     record_kind,
     usage,
 )
+from platina.core.schema import mapping
+from platina.core.schema.mapping import accepts, mismatch_hint, mismatch_message, without_none
 from platina.core.schema.types import is_entity_class
 
 type KindOf = Callable[[ColumnRef], FieldKind]
@@ -76,8 +70,8 @@ def compare(ref: ColumnRef, op: CompareOp, other: object, kind_of: KindOf) -> Pr
             "the column is not nullable, so the comparison is never true; remove it",
         )
     if right_ref is not None:
-        left_class = value_class(ref, operation)
-        right_class = value_class(right_ref, operation)
+        left_class = column_value_class(ref, operation)
+        right_class = column_value_class(right_ref, operation)
         if left_class is not right_class:
             raise usage(
                 ref,
@@ -101,6 +95,7 @@ def null_test(ref: ColumnRef, *, negated: bool, kind_of: KindOf) -> Pred[Any]:
     """``is_null()`` / ``is_not_null()``: only on a nullable column."""
     operation = f"{field_label(ref)}.{NULL_TESTS[negated]}"
     _reject_compared_kind(ref, "eq", operation, kind_of)
+    column_value_class(ref, operation)  # a column of a type with no column type has no null test
     _, nullable = without_none(declared_type(ref, operation=operation))
     if not nullable:
         raise usage(
@@ -129,14 +124,14 @@ def in_values(ref: ColumnRef, values: tuple[object, ...], kind_of: KindOf) -> Pr
                 f"{operation} takes values, not {type(value).__qualname__}",
                 "pass plain values; compare columns with == instead",
             )
-    cls = value_class(ref, operation)
+    cls = column_value_class(ref, operation)
     if not values:
         return build_pred(InValues(ref, ()))
     for value in values:
         if not accepts(cls, value):
             raise usage(
                 ref,
-                f"{operation} takes {cls.__qualname__} values, not {type(value).__qualname__}",
+                f"{operation} {mismatch_message(cls, value)}",
                 mismatch_hint(cls, value),
             )
     return build_pred(InValues(ref, tuple(Param(value) for value in values)))
@@ -159,8 +154,9 @@ def _reject_compared_kind(ref: ColumnRef, op: CompareOp, operation: str, kind_of
             "compare a part through its path: `Order.total.path(Money.amount) >= Decimal(0)`",
         )
     if op in _ORDERING:
-        base, _ = without_none(declared_type(ref, operation=operation))
-        if isinstance(base, type) and issubclass(base, enum.Enum):
+        # Through the mapping, so a NewType over an enum is an enum here too.
+        cls = mapping.value_class(declared_type(ref, operation=operation))
+        if cls is not None and issubclass(cls, enum.Enum):
             raise usage(
                 ref,
                 f"{operation} orders an enum column, which Phase 1a does not",
