@@ -1087,7 +1087,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
     - At run time: `==`, `.to()` and `in_` with a naive value are `UsageError`s whose hint names an aware value.
   - **An enum column stores its members' values** (maintainer, 2026-12-01)
     - Rule: `enum_as` defaults to `"text"` and stores each member's value, so every member value must be a `str`: an `IntEnum` and a plain `Enum` with `int` values have no row, so the operators reject such a column and seal will (#9's registry part). `enum_as="native"` needs a type name, whose naming is #25's; seal rejects it until then. An `IntEnum` member on an `int` column stays a value (part D).
-    - Why: psycopg's default dumper sends a plain `Enum` member's name, not its value (spike 0012); the dumper that sends values is #18's, and nothing writes an enum column before #18.
+    - Why: psycopg's default dumper sends a plain `Enum` member's name, not its value (spike 0012); the dumper that sends values is #103's, and nothing writes an enum column before #103.
     - At run time: the hint says why - an enum column stores its members' values, so use a `StrEnum` or declare the column with the values' type (`Col[int]`).
   - **`Literal[...]` and generic types have no column type in Phase 1a** (maintainer, 2026-12-01)
     - Rule: `Literal[...]`, a generic alias (`list[str]`), `object`, `Any` and a union other than `X | None` have no row; a closed set of values is an `Enum` (one way). Allowing one later is compatible.
@@ -1102,7 +1102,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
   - **Comparing columns of different numeric types** (`Decimal` against `int`) needs an explicit cast. Deferred to #89 (#9, decision 5): until a cast is designed it is a type error.
 - Cost: annotations get longer, `Column` has two type parameters wherever it is named, value objects declare `Col[...]` fields, and an increment of a part of a value object goes through its path (`Wallet.balance.path(Money.amount).add(n)`). `Order.total.amount` cannot be typed by a generic column.
 
-**The type mapping** (maintainer, 2026-12-01; `platina.core.schema.mapping`). The column kind is dialect-neutral; the dialect spells it (#16, #20). Nullability is the `| None` of the annotation, not a kind.
+**The type mapping** (maintainer, 2026-12-01; `platina.core.schema.mapping`). The column kind is dialect-neutral; the dialect spells it (#16, #25). Nullability is the `| None` of the annotation, not a kind.
 
 | declared `T` | accepted values | column |
 |---|---|---|

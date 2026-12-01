@@ -11,7 +11,7 @@ design 8.2 and spike 0012 (maintainer, 2026-12-01).
 
 A declared type is read as the type checkers read it: ``Annotated`` stripped, a PEP 695 ``type``
 alias resolved, unions flattened (``X | None`` is ``X``, nullable), a ``NewType`` as its
-supertype. ``ColumnType`` is dialect-neutral: the dialect turns a kind into SQL (#16, #20).
+supertype. ``ColumnType`` is dialect-neutral: the dialect turns a kind into SQL (#16, #25).
 """
 
 import annotationlib

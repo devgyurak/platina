@@ -1,7 +1,7 @@
 # Spike 0012: Column type mapping - what PostgreSQL and psycopg do with each Python type
 
 - Design section: 8.2 (the type mapping and the run-time value check; "Items 8.2 leaves to #9")
-- Issue: #9 (parts D and E1); facts handed to #18 (driver adapters) and #20 (migrations)
+- Issue: #9 (parts D and E1); facts handed to #103 (driver adapters) and #25 (migrations)
 - Date: 2026-12-01
 - Code: `spikes/0012-column-type-mapping/` (throwaway; the probes print to stdout - redirect to
   `results/<probe>.txt`, git-ignored, to keep a run)
@@ -93,9 +93,9 @@ without precision; `bool` -> `boolean`; `str` -> `text` (`varchar(n)` with `leng
 values; `Literal`, generics and other types have no column type in Phase 1a. A `bool` on a
 number column and a `datetime` on a `date` column are rejected at the call (part D).
 
-For #18 (driver): register a value dumper for enums (the default sends the name), register
+For #103 (driver adapters): register a value dumper for enums (the default sends the name), register
 native enums by oid on a per-pool `AdaptersMap`, and expect `bytes` from an unregistered enum in
-binary results and 0A000 after migrations from elsewhere. For #20 (migrations): identity keys as
+binary results and 0A000 after migrations from elsewhere. For #25 (migrations): identity keys as
 `GENERATED ALWAYS`, no `numeric(p, s)` or `real` by default, and `varchar(n)` drops trailing
 spaces past `n`.
 
@@ -118,4 +118,4 @@ scripts of their own, against PostgreSQL 18.6 and psycopg 3.3.9, and got the sam
 
 Not checked by a second party: the adapters and the pool's `AdaptersMap`, registering a native
 enum and its oid, 0A000 for a prepared statement after DDL, `Literal` / lists / `jsonb`, and
-`infinity` dates. #18 and #20 recheck these before relying on them.
+`infinity` dates. #103 and #25 recheck these before relying on them.

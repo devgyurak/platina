@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=b066c8d6770c translation-sha256=8399dbf0f784 -->
+<!-- i18n: source=docs/design/design.md source-sha256=7af7a119ff3a translation-sha256=8f08912cf81c -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1087,7 +1087,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
     - 런타임: naive 값을 쓴 `==`, `.to()`, `in_`은 aware 값을 알려 주는 힌트를 단 `UsageError`다.
   - **enum 컬럼은 멤버의 값을 저장한다**(메인테이너, 2026-12-01)
     - 규칙: `enum_as`의 기본값은 `"text"`이고 각 멤버의 값을 저장하므로, 모든 멤버 값이 `str`이어야 한다. `IntEnum`과 `int` 값을 가진 평범한 `Enum`에는 행이 없으므로, 연산자가 그런 컬럼을 거부하고 seal도 거부한다(#9의 레지스트리 부분). `enum_as="native"`에는 타입 이름이 필요하고 그 이름을 짓는 일은 #25의 몫이므로, 그때까지 seal이 거부한다. `int` 컬럼에 주는 `IntEnum` 멤버는 그대로 값이다(D 부분).
-    - 이유: psycopg의 기본 덤퍼는 평범한 `Enum` 멤버의 값이 아니라 이름을 보낸다(스파이크 0012). 값을 보내는 덤퍼는 #18의 몫이고, #18 전에는 enum 컬럼에 쓰는 것이 없다.
+    - 이유: psycopg의 기본 덤퍼는 평범한 `Enum` 멤버의 값이 아니라 이름을 보낸다(스파이크 0012). 값을 보내는 덤퍼는 #103의 몫이고, #103 전에는 enum 컬럼에 쓰는 것이 없다.
     - 런타임: 힌트가 원인을 말한다. enum 컬럼은 멤버의 값을 저장하므로 `StrEnum`을 쓰거나, 컬럼을 값의 타입(`Col[int]`)으로 선언하라는 것이다.
   - **Phase 1a에는 `Literal[...]`과 제네릭 타입의 컬럼 타입이 없다**(메인테이너, 2026-12-01)
     - 규칙: `Literal[...]`, 제네릭 별칭(`list[str]`), `object`, `Any`, `X | None`이 아닌 union에는 행이 없다. 닫힌 값 집합은 `Enum`이다(한 가지 방법). 나중에 그중 하나를 허용하는 것은 호환된다.
@@ -1102,7 +1102,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - **숫자 타입이 다른 컬럼끼리의 비교**(`Decimal` 대 `int`)에는 명시적 캐스트가 필요하다. #89로 미룬다(#9, 결정 5): 캐스트를 설계하기 전까지는 타입 에러다.
 - 대가: 어노테이션이 길어지고, `Column`을 쓰는 곳마다 타입 파라미터가 둘이며, 값 객체가 `Col[...]` 필드를 선언하고, 값 객체 일부의 증감은 경로를 거친다(`Wallet.balance.path(Money.amount).add(n)`). `Order.total.amount`는 제네릭 컬럼으로 타입을 붙일 수 없다.
 
-**타입 매핑**(메인테이너, 2026-12-01. `platina.core.schema.mapping`). 컬럼 종류는 방언에 중립적이고, 방언이 그것을 표기한다(#16, #20). null 허용 여부는 어노테이션의 `| None`이며, 종류가 아니다.
+**타입 매핑**(메인테이너, 2026-12-01. `platina.core.schema.mapping`). 컬럼 종류는 방언에 중립적이고, 방언이 그것을 표기한다(#16, #25). null 허용 여부는 어노테이션의 `| None`이며, 종류가 아니다.
 
 | 선언한 `T` | 받는 값 | 컬럼 |
 |---|---|---|
