@@ -4,12 +4,14 @@
 class and every kind of run-time value: ``ACCEPTED_KINDS`` (``tests/support/mapping.py``) is that
 rule as data (no ``bool`` for a number, ``int`` promoted to ``float``, exactly ``date`` for
 ``date``, an aware ``datetime`` for ``datetime``, a member for an enum, an instance for a
-``@value`` class). The law is exhaustive over the rows and the kinds (plain parametrize);
-Hypothesis draws only the value of a kind: 3 examples per (row, kind) pair, since the pairs are
-already exhaustive and each pair is a Hypothesis run of its own (its fixed cost dominates; 25
-examples took ``make test-unit-ft`` from about 35 s to about 90 s, 3 keep it near 50 s).
-``ACCEPTED_KINDS`` has a row for every declared type with a value class, so no row can be
-forgotten. ``value_class`` and ``column_type`` read a declared type the same way however it is
+``@value`` class). The law is exhaustive over the rows and the kinds (plain parametrize, no
+Hypothesis): each kind is one fixed representative value (``value_of``), chosen to discriminate
+the rules - an ``int`` that is not a ``bool``, a naive ``datetime``, one with a fixed offset and
+one with a ``ZoneInfo``, a bare ``date``, a member of each enum, and a ``datetime`` holding each
+broken ``tzinfo`` as a kind of its own. Within a kind the rule does not depend on the value, and
+a Hypothesis run per (row, kind) pair cost minutes on the free-threaded job's 8 threads for
+nothing more. ``ACCEPTED_KINDS`` has a row for every declared type with a value class, so no row
+can be forgotten. ``value_class`` and ``column_type`` read a declared type the same way however it is
 spelled (``| None``, ``Annotated``, ``NewType``, a PEP 695 alias): every declared type of the
 support module's groups crossed with every spelling. A type with no value class has no column
 type, and one with a column type has a value class; the reverse fails only for a ``@value`` class
@@ -20,8 +22,6 @@ None``): both are in the unmapped group.
 """
 
 import pytest
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 from platina.core.schema.mapping import accepts, column_type, value_class
 from tests.support.mapping import (
@@ -35,18 +35,16 @@ from tests.support.mapping import (
     declared_id,
     declared_with_a_row,
     mapped_class,
-    values_of,
+    value_of,
     wrapped,
 )
 
 
 @pytest.mark.parametrize("kind", VALUE_KINDS)
 @pytest.mark.parametrize(("declared", "accepted"), ACCEPTED_KINDS, ids=declared_id)
-@settings(max_examples=3)  # rows x kinds are exhaustive: only the value within a kind varies
-@given(data=st.data())
-def test_mapping_law_accepts_follows_the_documented_rule(declared, accepted, kind, data):
+def test_mapping_law_accepts_follows_the_documented_rule(declared, accepted, kind):
     # given
-    value = data.draw(values_of(kind))
+    value = value_of(kind)
     # when
     verdict = accepts(mapped_class(declared), value)
     # then

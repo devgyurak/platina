@@ -7,14 +7,16 @@ member value that is not a ``str`` among them: ``Level``, ``Rank``, ``Mixed``; a
 stores its members' values as text, maintainer 2026-12-01), and ``EMBEDDED`` a value class but no
 column type (a ``@value`` class, which seal expands into its fields' columns, E2). ``wrapped``
 spells a declared type the other ways the checkers read the same type (``| None``, ``Annotated``,
-``NewType``, a PEP 695 alias). ``values_of`` draws run-time values of one kind, and
-``ACCEPTED_KINDS`` is the documented rule as data: which kinds a column of
+``NewType``, a PEP 695 alias). ``value_of`` gives the fixed representative value of one kind (chosen to discriminate: an
+``int`` that is not a ``bool``, a naive ``datetime``, one with a fixed offset and one with a
+``ZoneInfo``, a bare ``date``, a member of each enum, a ``datetime`` holding each broken
+``tzinfo``), and ``ACCEPTED_KINDS`` is the documented rule as data: which kinds a column of
 each declared type accepts (no ``bool`` for a number, ``int`` promoted to ``float``, an
 ``IntEnum`` member an ``int``, exactly ``date`` for ``date``, an aware ``datetime`` for
 ``datetime``, a member for an enum, an instance for a ``@value`` class). Every declared type with
 a value class has a row, so a law parametrized over the rows and ``VALUE_KINDS`` is exhaustive.
 ``declared_id`` names a declared type for a parametrize id. The broken ``tzinfo`` classes make
-``utcoffset()`` raise; ``recursive_alias`` builds a PEP 695 alias that refers to itself.
+``utcoffset()`` raise (``NotImplementedError``, ``TypeError``, ``ValueError``, ``RuntimeError``); ``recursive_alias`` builds a PEP 695 alias that refers to itself.
 ``UNHASHABLE_LITERAL`` is a declared type with an unhashable member (``Literal[[1]] | None``).
 ``NON_TEXT_ENUM_HINT`` / ``MIXED_ENUM_HINT`` / ``GENERIC_HINT`` are the hints of a type with no
 column type: an enum whose values are all ``int``s, an enum of mixed value types, anything else.
@@ -33,8 +35,6 @@ from enum import Enum
 from typing import Annotated, Any, ForwardRef, Literal, NewType, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
-
-from hypothesis import strategies as st
 
 from platina import Id
 from platina.core.schema.mapping import value_class
@@ -264,43 +264,43 @@ def declared_id(declared: object) -> str | None:
 
 # --------------------------------------------------------------------------- values by kind
 
-_FINITE_DECIMALS = st.decimals(allow_nan=False, allow_infinity=False)
-_OFFSETS = st.builds(
-    timezone,
-    st.timedeltas(min_value=timedelta(hours=-23, minutes=-59), max_value=timedelta(hours=23)),
-)
-
-_VALUES: Mapping[str, st.SearchStrategy[object]] = types.MappingProxyType(
+_VALUES: Mapping[str, object] = types.MappingProxyType(
     {
-        "int": st.integers(),
-        "bool": st.booleans(),
-        "float": st.floats(),
-        "decimal": st.decimals(),
-        "str": st.text(),
-        "bytes": st.binary(),
-        "date": st.dates(),
-        "naive": st.datetimes(),
-        "aware": st.datetimes(timezones=_OFFSETS),
-        "no-offset": st.builds(lambda moment: moment.replace(tzinfo=NoOffset()), st.datetimes()),
-        "uuid": st.uuids(),
-        "color": st.sampled_from(Color),
-        "level": st.sampled_from(Level),
-        "tone": st.sampled_from(Tone),
-        "rank": st.sampled_from(Rank),
-        "mixed": st.sampled_from(Mixed),
-        "broken-offset": st.sampled_from(BROKEN_TZINFOS).map(with_tzinfo),
-        "money": st.builds(Money, amount=_FINITE_DECIMALS),
-        "price": st.builds(Price, amount=_FINITE_DECIMALS),
+        "int": 7,
+        "bool": True,
+        "float": 1.5,
+        "decimal": Decimal("1.5"),
+        "str": "text",
+        "bytes": b"text",
+        "date": DAY,
+        "naive": NAIVE,
+        "aware": AWARE_PLUS_NINE,
+        "aware-zone": AWARE_ZONE,
+        "no-offset": NO_OFFSET,
+        "broken-offset-not-implemented": with_tzinfo(Unimplemented()),
+        "broken-offset-type-error": with_tzinfo(RaisingOffset()),
+        "broken-offset-out-of-range": with_tzinfo(OutOfRange()),
+        "broken-offset-not-a-timedelta": with_tzinfo(NotADelta()),
+        "broken-offset-runtime-error": with_tzinfo(FailingOffset()),
+        "uuid": KEY,
+        "color": Color.RED,
+        "level": Level.LOW,
+        "tone": Tone.SOFT,
+        "rank": Rank.FIRST,
+        "mixed": Mixed.WORD,
+        "money": Money(amount=Decimal(1)),
+        "price": Price(amount=Decimal(1)),
     }
 )
 
 
 VALUE_KINDS: tuple[str, ...] = tuple(_VALUES)
-"""Every kind of run-time value ``values_of`` draws."""
+"""Every kind of run-time value ``value_of`` gives; each ``broken-offset-*`` kind is a
+``datetime`` holding one of ``BROKEN_TZINFOS``."""
 
 
-def values_of(kind: str) -> st.SearchStrategy[object]:
-    """Run-time values of one of ``VALUE_KINDS``."""
+def value_of(kind: str) -> object:
+    """The fixed representative value of one of ``VALUE_KINDS``."""
     return _VALUES[kind]
 
 
@@ -311,7 +311,7 @@ ACCEPTED_KINDS: tuple[tuple[object, frozenset[str]], ...] = (
     (bool, frozenset({"bool"})),
     (str, frozenset({"str", "tone"})),
     (date, frozenset({"date"})),
-    (datetime, frozenset({"aware"})),
+    (datetime, frozenset({"aware", "aware-zone"})),
     (UUID, frozenset({"uuid"})),
     (Id[Order], frozenset({"uuid"})),
     (GHOST_ID, frozenset({"uuid"})),
