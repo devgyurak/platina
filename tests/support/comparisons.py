@@ -5,8 +5,10 @@ The classes live at module level so every test shares them read-only. ``Sheet`` 
 per row of the value table (design 8.2): every value type, its nullable variant where a rule
 needs one, an ``fk``, an embedded ``Money``, an embedded ``Switch`` (a ``bool`` and a nullable
 field reached through a path), the types Phase 1a has no column type for (#9 part E1: a plain
-class, ``time``, ``timedelta``, ``bytes``, an enum without members and an enum whose member
-values are not ``str`` - ``Level``, ``Rank`` - among them, also nullable) and spellings the
+class, ``time``, ``timedelta``, ``bytes``, ``object``, a generic alias, an enum without members
+and an enum whose member values are not ``str`` - ``Level``, ``Rank`` - among them; ``bytes``,
+``object``, ``list[str]``, ``Level`` and the enum without members also nullable: such a column
+takes no operation, ``.to(None)`` and the null tests included, maintainer 2026-12-01) and spellings the
 operators read through (an ``Annotated`` ``datetime``, a ``NewType`` of an enum, a ``NewType`` of
 ``bool``). ``Ledger`` is a second entity for column-against-column comparisons. ``Stamp`` is a
 ``@value`` and ``Stamped`` an ``@event`` (decision 8: a comparison on their fields is rejected at
@@ -173,12 +175,15 @@ class Sheet(Entity, table="sheets"):
     maybe_aliased: Col[MaybeCount] = column()
     kind: Col[Literal["a", "b"]] = column()
     tags: Col[list[str]] = column()
+    maybe_tags: Col[list[str] | None] = column()
     anything: Col[object] = column()
+    maybe_anything: Col[object | None] = column()
     loose: Col[Any] = column()
     either: Col[int | str] = column()
     clock: Col[time] = column()
     span: Col[timedelta] = column()
     blob: Col[bytes] = column()
+    maybe_blob: Col[bytes | None] = column()
 
 
 # The six operators as functions, so a test parametrizes over them.

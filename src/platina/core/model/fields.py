@@ -23,7 +23,7 @@ from platina.core.expr.nodes import Node
 from platina.core.expr.operand import Expr, is_operand
 from platina.core.expr.pred import Pred, UseIsNull
 from platina.core.expr.refs import ColumnRef
-from platina.core.model.checks import check_value, declared_type, leaf
+from platina.core.model.checks import check_value, column_value_class, declared_type, leaf
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.comparisons import compare, in_values, null_test
 from platina.core.model.kinds import FieldKind
@@ -139,6 +139,9 @@ class Column(ClassAccess[ColumnRef], Expr[_O_co], Generic[_O_co, _T]):  # noqa: 
         unassignable = UNASSIGNABLE.get(_spec(ref).kind)
         if unassignable is not None:
             raise usage(ref, f"{field_label(ref)} {unassignable.message}", unassignable.hint)
+        # A column with no column type takes no operation, `.to(None)` included (maintainer,
+        # 2026-12-01): this check comes before "never NULL".
+        column_value_class(ref, f"{field_label(ref)}.to()")
         if value is None:
             _, nullable = without_none(declared_type(ref, operation=f"{field_label(ref)}.to()"))
             if not nullable:

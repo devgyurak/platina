@@ -428,8 +428,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `datetime` (`utcoffset()` is `None`) and a column of a type with no row (`time`, `bytes`, a
   plain class, an `Enum` with no members or with a member value that is not a `str`), as it
   already rejected `Literal`, generics, `object` and `Any`; the row "any other class: its
-  instances" is gone. `is_null()` / `is_not_null()` reject such a column too. An `IntEnum`
-  member on an `int` column is still a value.
+  instances" is gone. A column of such a type takes no operation: `is_null()` /
+  `is_not_null()` and `.to(None)` reject it too. An `IntEnum` member on an `int` column is
+  still a value.
 - Entity syntax (ADR-0003, accepted): entities inherit `Entity` with table options as class
   keywords instead of an `@entity` decorator, are created with the keyword constructor
   `Order(...)` instead of `Entity.new(...)`, are frozen at the type level (hashable in both

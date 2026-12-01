@@ -11,7 +11,9 @@ maintainer 2026-12-01; rejected at ``==``, ``.to()`` and ``in_`` - also after an
 a nullable column and through ``Annotated`` - with a hint naming an aware value by its
 ``utcoffset()`` and a message saying an aware ``datetime`` is taken, not a naive one whose
 ``utcoffset()`` is ``None`` or fails, after the operation: ``Sheet.at ==``, ``Sheet.at.to()``,
-``Sheet.at.in_()``; a ``tzinfo`` whose ``utcoffset()`` raises is rejected the same way), a member
+``Sheet.at.in_()``; a ``tzinfo`` whose ``utcoffset()`` raises - whatever it raises,
+``RuntimeError`` included - is rejected the same way, a ``UsageError`` and never the ``tzinfo``'s
+own exception), a member
 of the enum, a ``UUID`` for an
 ``Id``, an instance of a ``@value`` class; any other wrong value's message names the expected and
 the given type. An ``IntEnum`` member is an ``int`` (and so a ``float``). A type
@@ -34,7 +36,10 @@ access and an entity are not a ``T``. Each rejection is a ``UsageError`` naming 
 
 ``.to()`` and ``.add()`` apply the check after C1's own rejections (a key, ``version``, a parent
 key, a path, a field of a value or an event, a nullable number), whose order stays; ``.to(None)``
-is valid on a nullable column only.
+is valid on a nullable column only. A column of a type with no column type takes no operation,
+``.to(None)`` included (maintainer, 2026-12-01): on a nullable one (``bytes | None``, an
+``IntEnum | None``, ``object | None``, ``list[str] | None``) it is the "no column type"
+``UsageError``, and on a non-null one that comes before "never NULL".
 """
 
 import re
@@ -68,13 +73,20 @@ from tests.support.comparisons import (
 )
 from tests.support.entities import Item, Order
 from tests.support.fields import Money, Price
-from tests.support.mapping import AWARE_PLUS_NINE, AWARE_ZONE, NO_OFFSET, RaisingOffset
+from tests.support.mapping import (
+    AWARE_PLUS_NINE,
+    AWARE_ZONE,
+    NO_OFFSET,
+    FailingOffset,
+    RaisingOffset,
+)
 from tests.support.operations import untyped
 from tests.support.relations import Order as RelationOrder
 
 NAIVE = datetime(2026, 12, 1, 12, 0)
 AWARE = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 BROKEN_OFFSET = NAIVE.replace(tzinfo=RaisingOffset())
+FAILING_OFFSET = NAIVE.replace(tzinfo=FailingOffset())
 DAY = date(2026, 12, 1)
 KEY = UUID("01890000-0000-7000-8000-0000000000d2")
 
@@ -220,8 +232,13 @@ NAIVE_USES = pytest.mark.parametrize(
 )
 NAIVE_VALUES = pytest.mark.parametrize(
     "value",
-    [NAIVE, NO_OFFSET, BROKEN_OFFSET],
-    ids=["no-tzinfo", "tzinfo-without-offset", "utcoffset-raises"],
+    [NAIVE, NO_OFFSET, BROKEN_OFFSET, FAILING_OFFSET],
+    ids=[
+        "no-tzinfo",
+        "tzinfo-without-offset",
+        "utcoffset-raises",
+        "utcoffset-raises-runtime-error",
+    ],
 )
 
 
@@ -542,6 +559,30 @@ def test_column_to_on_a_type_without_a_column_type_raises_usage_error(column, va
     with pytest.raises(UsageError, match="Phase 1a has no column type for") as raised:
         untyped(column).to(value)
     assert (raised.value.entity, raised.value.field) == (Sheet, name)
+
+
+@pytest.mark.parametrize(
+    ("column", "name"),
+    [
+        (Sheet.maybe_blob, "maybe_blob"),
+        (Sheet.maybe_level, "maybe_level"),
+        (Sheet.maybe_anything, "maybe_anything"),
+        (Sheet.maybe_tags, "maybe_tags"),
+    ],
+    ids=["bytes", "int-enum", "object", "generic-alias"],
+)
+def test_column_to_none_on_a_nullable_type_without_a_column_type_raises_usage_error(column, name):
+    # when / then
+    with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
+        untyped(column).to(None)
+    assert (raised.value.entity, raised.value.field) == (Sheet, name)
+
+
+def test_column_to_none_on_a_non_null_type_without_a_column_type_says_no_column_type_first():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        untyped(Sheet.blob).to(None)
+    assert raised.value.args[0] == "Sheet.blob.to(): Phase 1a has no column type for bytes"
 
 
 def test_value_check_on_a_new_type_over_a_union_raises_usage_error_for_no_column_type():

@@ -13,6 +13,7 @@ are raised.
 """
 
 import types
+import typing
 from collections.abc import Mapping
 from typing import NamedTuple
 
@@ -49,6 +50,12 @@ def relation_label(ref: RelationRef) -> str:
 
 
 def type_name(tp: object) -> str:
+    """A declared type for a message: a class by its qualified name, a union member by member
+    (`Lvl | None`, not `__main__.Lvl | None`), anything else by its ``repr``."""
+    if typing.get_origin(tp) in (typing.Union, types.UnionType):
+        return " | ".join(type_name(arg) for arg in typing.get_args(tp))
+    if tp is types.NoneType:
+        return "None"
     return tp.__qualname__ if isinstance(tp, type) else repr(tp)
 
 

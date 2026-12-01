@@ -202,10 +202,11 @@ def _str_values(cls: type[enum.Enum]) -> bool:
 
 
 def _offset(value: datetime) -> object:
-    """``value.utcoffset()``, or ``None`` when a broken ``tzinfo`` raises instead."""
+    """``value.utcoffset()``, or ``None`` when a broken ``tzinfo`` raises instead: a value whose
+    offset cannot be read is refused, whatever it raises (maintainer, 2026-12-01)."""
     try:
         return value.utcoffset()
-    except NotImplementedError, TypeError, ValueError:
+    except Exception:  # any failure of a user tzinfo means "no offset"
         return None
 
 

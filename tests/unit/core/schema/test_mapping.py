@@ -16,7 +16,8 @@ maintainer 2026-12-01). ``no_column_type_hint`` says why such an enum has no col
 the values' type as the example (`` `Col[int]` ``) when they share one, none for mixed value
 types - and gives the generic hint for any other type. ``accepts`` is D's rule plus an aware
 ``datetime`` (a naive value would be read in the session ``TimeZone``, maintainer 2026-12-01; a
-``tzinfo`` whose ``utcoffset()`` raises is not aware either, and ``accepts`` does not raise), and
+``tzinfo`` whose ``utcoffset()`` raises - whatever it raises, ``RuntimeError`` included - is not
+aware either, and ``accepts`` does not raise), and
 ``mismatch_hint`` names an aware value by its ``utcoffset()`` for a naive one. An ``IntEnum``
 member is an ``int``; a member of a plain ``Enum`` with ``int`` values is not.
 ``mismatch_message`` says a naive ``datetime`` (or one whose ``tzinfo`` raises) is not aware -
@@ -445,7 +446,13 @@ def test_accepts_rejects_a_naive_datetime_for_a_datetime(value):
 @pytest.mark.parametrize(
     "zone",
     BROKEN_TZINFOS,
-    ids=["not-implemented", "raises-type-error", "out-of-range", "not-a-timedelta"],
+    ids=[
+        "not-implemented",
+        "raises-type-error",
+        "out-of-range",
+        "not-a-timedelta",
+        "raises-runtime-error",
+    ],
 )
 def test_accepts_rejects_a_datetime_whose_tzinfo_breaks_utcoffset_without_raising(zone):
     # given
@@ -560,7 +567,13 @@ def test_mismatch_message_of_a_naive_datetime_says_an_aware_one_is_taken(value):
 @pytest.mark.parametrize(
     "zone",
     BROKEN_TZINFOS,
-    ids=["not-implemented", "raises-type-error", "out-of-range", "not-a-timedelta"],
+    ids=[
+        "not-implemented",
+        "raises-type-error",
+        "out-of-range",
+        "not-a-timedelta",
+        "raises-runtime-error",
+    ],
 )
 def test_mismatch_message_of_a_datetime_whose_tzinfo_breaks_utcoffset_says_an_aware_one_is_taken(
     zone,

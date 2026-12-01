@@ -8,8 +8,8 @@ rejects it for typed ones), says the column is never NULL; a whole embedded valu
 non-null is never NULL too, and names the dotted field (``total.amount``).
 
 A null test first needs a column type (#9 part E1): on a nullable column of a type Phase 1a has
-no column type for (an ``IntEnum``, an enum without members, a ``type`` alias that refers to
-itself) it says so, with the hint of the type mapping (for an enum whose values are ``int``s, to
+no column type for (an ``IntEnum``, an enum without members, ``object`` - design 8.2's gap
+"``is_null()`` on a ``Col[object]`` column" -, a ``type`` alias that refers to itself) it says so, with the hint of the type mapping (for an enum whose values are ``int``s, to
 use a ``StrEnum`` or ``Col[int]``).
 """
 
@@ -108,8 +108,12 @@ def test_null_test_on_a_path_to_a_non_null_field_says_never_null_naming_the_dott
 
 @pytest.mark.parametrize(
     ("column", "name"),
-    [(Sheet.maybe_level, "maybe_level"), (Sheet.maybe_hollow, "maybe_hollow")],
-    ids=["int-enum", "enum-without-members"],
+    [
+        (Sheet.maybe_level, "maybe_level"),
+        (Sheet.maybe_hollow, "maybe_hollow"),
+        (Sheet.maybe_anything, "maybe_anything"),
+    ],
+    ids=["int-enum", "enum-without-members", "object"],
 )
 @pytest.mark.parametrize("method", ["is_null", "is_not_null"])
 def test_null_test_on_a_nullable_column_without_a_column_type_raises_usage_error(
@@ -123,8 +127,12 @@ def test_null_test_on_a_nullable_column_without_a_column_type_raises_usage_error
 
 @pytest.mark.parametrize(
     ("column", "hint"),
-    [(Sheet.maybe_level, NON_TEXT_ENUM_HINT), (Sheet.maybe_hollow, GENERIC_HINT)],
-    ids=["int-enum", "enum-without-members"],
+    [
+        (Sheet.maybe_level, NON_TEXT_ENUM_HINT),
+        (Sheet.maybe_hollow, GENERIC_HINT),
+        (Sheet.maybe_anything, GENERIC_HINT),
+    ],
+    ids=["int-enum", "enum-without-members", "object"],
 )
 @pytest.mark.parametrize("method", ["is_null", "is_not_null"])
 def test_null_test_on_a_nullable_column_without_a_column_type_hint_is_the_mappings(

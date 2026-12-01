@@ -104,6 +104,14 @@ class OutOfRange(tzinfo):
         return timedelta(days=1)
 
 
+class FailingOffset(tzinfo):
+    """A ``tzinfo`` whose ``utcoffset`` raises ``RuntimeError``: any exception, not only the
+    ones ``datetime`` itself raises, means "no offset"."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        raise RuntimeError("broken tzinfo")
+
+
 class NotADelta(tzinfo):
     """A ``tzinfo`` whose offset is not a ``timedelta``: ``datetime.utcoffset()`` raises
     ``TypeError``."""
@@ -112,7 +120,13 @@ class NotADelta(tzinfo):
         return 60
 
 
-BROKEN_TZINFOS: tuple[tzinfo, ...] = (Unimplemented(), RaisingOffset(), OutOfRange(), NotADelta())
+BROKEN_TZINFOS: tuple[tzinfo, ...] = (
+    Unimplemented(),
+    RaisingOffset(),
+    OutOfRange(),
+    NotADelta(),
+    FailingOffset(),
+)
 """Every way ``utcoffset()`` raises: a ``datetime`` holding one is not aware."""
 
 

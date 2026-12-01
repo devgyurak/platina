@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=4783a4d92d96 translation-sha256=8280a12a8f0c -->
+<!-- i18n: source=docs/design/design.md source-sha256=b3971a870ed0 translation-sha256=b772492514e8 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1078,7 +1078,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - **술어에는 진릿값이 없다.** `bool(pred)`는 `UsageError`를 내므로, `if Order.status == s:`, `pred1 and pred2`, 연쇄 비교(`Decimal(0) < Order.amount < Decimal(10)`. 두 체커 모두 `Pred`로 타입을 붙인다)는 다른 뜻이 되는 대신 곧바로 실패한다. `Pred.__bool__`의 타입은 `-> bool`이다. `-> Never`는 채택하지 않았다(메인테이너, 2026-12-01): 그러면 pyright는 `if p:`, `not p`, `assert p`를 거부하지만(`reportGeneralTypeIssues`), mypy는 `warn_unreachable`(`--strict`에 들어 있지 않다) 없이는 아무것도 보고하지 않고 그 뒤의 코드를 검사하지 않는다.
   - **컬럼에도 진릿값이 없다**(메인테이너, 2026-12-01): `Column.__bool__`은 `UsageError`를 내므로, `if Order.active:`와 `not Order.active`(전에는 항상 참 / 항상 거짓이었다)는 곧바로 실패한다. 힌트는 원인에 따라 다르다: `not Order.active`는 `Order.active == False`이고, 분기에 쓸 값은 인스턴스에서 읽는다(`order.active`).
   - **런타임 값 검사는 하나다**(메인테이너, 2026-12-01)
-    - 규칙: 비교, `in_`의 각 값, `.to(value)`, `.add(delta)`는 타입 매핑(아래)이 컬럼의 타입에 주는 값 클래스에 대해 값을 검사한다. 행이 없는 타입은 `UsageError`다(Phase 1a에는 그 컬럼 타입이 없다). `.to(None)`은 nullable 컬럼에서만 유효하고, 비교는 `None`을 null 검사로 보낸다. `Node`, `Op`, `ColumnRef`, 관계, 엔티티는 `T`가 아니며 따로 규칙을 두지 않는다.
+    - 규칙: 타입 매핑(아래)에 행이 없는 타입의 컬럼에는 어떤 연산도 할 수 없다. 비교, `in_`, `is_null()` / `is_not_null()`, `.to()`(`.to(None)`도), `.add()`가 모두 `UsageError`다. 다른 컬럼에서는 각 값을 매핑이 주는 값 클래스에 대해 검사한다. `.to(None)`은 nullable 컬럼에서만 유효하고, 비교는 `None`을 null 검사로 보낸다. `Node`, `Op`, `ColumnRef`, 관계, 엔티티는 `T`가 아니다.
     - 이유: 표가 둘이 아니라 하나이므로(#9 부분 E1), seal이 받아들이는 타입은 연산자가 검사할 수 있는 타입이다. 각 행은 [스파이크 0012](../spikes/0012-column-type-mapping.md)에 근거한다: 숫자 컬럼에 대한 `bool`은 데이터베이스에서야 실패하고, `date` 컬럼에 대한 `datetime`은 잘못 일치하거나 잘못 저장된다. `float` 컬럼에 대한 2^53보다 큰 `int`는 조용히 반올림된다(받아들임).
     - 고정한 테스트: `tests/unit/core/model/test_column_values.py`, `tests/unit/core/schema/test_mapping.py`, `test_mapping_laws.py`.
   - **`datetime`은 `timestamptz`이고, 그 값은 aware다**(메인테이너, 2026-12-01)
