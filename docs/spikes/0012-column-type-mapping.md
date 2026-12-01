@@ -1,6 +1,6 @@
 # Spike 0012: Column type mapping - what PostgreSQL and psycopg do with each Python type
 
-- Design section: 8.2 (the type mapping and the run-time value check; "Items 8.2 leaves to #9")
+- Design section: 8.2 (the type mapping and the run-time value check)
 - Issue: #9 (parts D and E1); facts handed to #103 (driver adapters) and #25 (migrations)
 - Date: 2026-12-01
 - Code: `spikes/0012-column-type-mapping/` (throwaway; the probes print to stdout - redirect to

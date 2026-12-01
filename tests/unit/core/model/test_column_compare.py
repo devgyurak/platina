@@ -361,6 +361,30 @@ def test_comparison_on_a_field_of_a_value_message_says_it_is_not_an_entity():
         _ = Stamp.amount >= Decimal(1)
 
 
+def test_comparison_on_a_field_of_a_value_says_it_compares_the_field():
+    """``.desc()`` shares this rule and says "orders" instead (``test_column_desc.py``)."""
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        _ = Stamp.amount >= Decimal(1)
+    assert "compares a field of Stamp, which is not an entity" in raised.value.args[0]
+
+
+def test_comparison_on_a_whole_embedded_value_says_it_compares_it():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        _ = Sheet.total == Money(amount=Decimal(1))
+    assert "compares a whole embedded value, Sheet.total" in raised.value.args[0]
+
+
+def test_comparison_on_a_whole_embedded_value_hint_compares_a_part_through_its_path():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        _ = Sheet.total == Money(amount=Decimal(1))
+    assert raised.value.hint == (
+        "compare a part through its path: `Order.total.path(Money.amount) >= Decimal(0)`"
+    )
+
+
 @pytest.mark.parametrize(
     ("op", "advice"), [("eq", "is_null()"), ("ne", "is_not_null()")], ids=["eq", "ne"]
 )

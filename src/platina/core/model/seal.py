@@ -3,8 +3,9 @@
 :func:`seal_entities` is pure: it evaluates the annotations and the specifier lambdas, checks the
 declarations against each other, and returns the sealed entity map of ``schema`` (ADR-0001,
 ADR-0012, ADR-0014). It raises ``SealError`` at the first violation, in a fixed order: each
-entity in registry order (its annotations, its columns, then its relations, each in declaration
-order), each value, each event, then the rules across classes (names, ownership).
+entity in registry order (its annotations, its columns, then its relations, then its indexes,
+checks and invariants, each in declaration order), each value, each event, then the rules across
+classes (names, ownership).
 
 What it checks (design 8.2; #9 comments 7276136550 and 7281900567; ADR-0010; maintainer,
 2026-12-01):
@@ -19,7 +20,12 @@ What it checks (design 8.2; #9 comments 7276136550 and 7281900567; ADR-0010; mai
   references the declaring class;
 - an event's aggregate is its own non-null ``Id[R]`` column of an aggregate root ``R``;
 - table and column names, and the ownership declarations against each other;
-- a class reached by a declaration is part of the registry (ADR-0014 point 6).
+- a class reached by a declaration is part of the registry (ADR-0014 point 6);
+- the constraints (#9 part E3): an index is a non-empty tuple of the entity's columns and
+  orderings - no whole embedded value, no column twice, at most 32 columns - a check a predicate
+  over the entity's columns, no index or check twice in one ``Meta``, and ``@invariant(fields=)``
+  a non-empty tuple of the entity's columns - a whole embedded value and a path included - with
+  no field twice and no parent key, primary key or version column.
 
 A specifier lambda that raises any ``Exception`` becomes a ``SealError`` naming the declaration
 and the original exception's type, with the original as ``__cause__`` and the lambda's location.
@@ -33,9 +39,12 @@ import annotationlib
 import types
 import typing
 from collections.abc import Callable
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeIs
 
-from platina.core.errors import SealError, SourceLocation, UsageError
+from platina.core.errors import PlatinaError, SealError, SourceLocation, UsageError
+from platina.core.expr.nodes import Compare, InValues, IsNull, Node
+from platina.core.expr.ordering import Ordering
+from platina.core.expr.pred import Pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model import declare
 from platina.core.model.entity import Layout, layout_of
@@ -46,11 +55,15 @@ from platina.core.model.registry import Registry
 from platina.core.model.relations import Owned, Rel, is_relation_field
 from platina.core.schema import mapping
 from platina.core.schema.entities import (
+    CheckInfo,
     ColumnInfo,
     ColumnRole,
     EntityInfo,
     EntityMap,
     EventInfo,
+    IndexInfo,
+    IndexTerm,
+    InvariantInfo,
     RelationInfo,
 )
 from platina.core.schema.types import ENTITY_MARKER, Id, is_entity_class, is_value_class
@@ -101,6 +114,15 @@ class _Seal:
             if typing.get_origin(annotations[name]) in (Rel, Owned)
         )
         root = next((c.references for c in columns if c.role == "parent_fk"), None)
+        indexes = _constraints(
+            cls, "index", [(_index(cls, index.columns), index.columns) for index in layout.indexes]
+        )
+        checks = _constraints(
+            cls,
+            "check",
+            [(_check(cls, check.predicate), check.predicate) for check in layout.checks],
+        )
+        invariants = tuple(_invariant(cls, name, fields) for name, fields in layout.invariants)
         return EntityInfo(
             cls=cls,
             table=layout.table,
@@ -109,6 +131,9 @@ class _Seal:
             columns=tuple(columns),
             relations=relations,
             root=root,
+            indexes=indexes,
+            checks=checks,
+            invariants=invariants,
         )
 
     def _columns(
@@ -634,6 +659,275 @@ class _Seal:
         )
 
 
+# --------------------------------------------------------------------------- constraints
+
+_MAX_INDEX_COLUMNS = 32
+"""PostgreSQL 18.6: "cannot use more than 32 columns in an index" (54011) past 32."""
+
+_UNPROTECTED: dict[str, str] = {
+    "parent_fk": "the parent key",
+    "pk": "the primary key",
+    "version": "the version column",
+}
+"""The field kinds ``.to()`` refuses, so an invariant over one protects nothing."""
+
+
+def _index(cls: type, fn: Callable[[], object]) -> IndexInfo:
+    """An index of ``Meta.indexes``: a non-empty tuple of the entity's columns and orderings, no
+    whole embedded value, no column twice, at most 32 columns (maintainer, 2026-12-01)."""
+    owner = cls.__qualname__
+    result = _call(cls, None, "Index(...)", fn)
+    if not _is_tuple(result):
+        _fail(
+            cls,
+            None,
+            f"{owner}: Index(...) returns {_label(result)}, not a tuple",
+            "return a tuple: `Index(lambda: (Order.user_id,))`, with the trailing comma",
+            fn,
+        )
+    items = result
+    if not items:
+        _fail(cls, None, f"{owner}: Index(...) returns no column", "name the indexed columns", fn)
+    terms: list[IndexTerm] = []
+    for item in items:
+        ordering = item if _is_ordering(item) else None
+        ref = ordering.ref if ordering is not None else _ref_of(cls, None, "Index(...)", item, fn)
+        if ref is None:
+            _fail(
+                cls,
+                None,
+                f"{owner}: Index(...) holds {_label(item)}, not a column or a column's .desc()",
+                "index columns by class access: `Order.user_id`, `Order.created_at.desc()`",
+                fn,
+            )
+        _require_own(cls, None, "Index(...)", ref, fn)
+        if ref.part is None and _field_spec(ref).kind == "embedded":
+            _fail(
+                cls,
+                None,
+                f"{owner}: Index(...) holds the whole embedded value {_ref_label(ref)}",
+                f"index its parts: `{owner}.{ref.name}.path(...)`",
+                fn,
+            )
+        path = _path(ref)
+        if any(term.path == path for term in terms):
+            _fail(
+                cls,
+                None,
+                f"{owner}: Index(...) holds {_ref_label(ref)} twice",
+                "name each column once: a second one adds nothing to the index",
+                fn,
+            )
+        terms.append(IndexTerm(path, ordering is not None and ordering.descending))
+    if len(terms) > _MAX_INDEX_COLUMNS:
+        _fail(
+            cls,
+            None,
+            f"{owner}: Index(...) has {len(terms)} columns, more than PostgreSQL's "
+            f"{_MAX_INDEX_COLUMNS}",
+            f"index at most {_MAX_INDEX_COLUMNS} columns",
+            fn,
+        )
+    return IndexInfo(tuple(terms))
+
+
+def _check(cls: type, fn: Callable[[], object]) -> CheckInfo:
+    """A check of ``Meta.checks``: a predicate over the entity's columns only."""
+    owner = cls.__qualname__
+    result = _call(cls, None, "Check(...)", fn)
+    if not _is_pred(result):
+        _fail(
+            cls,
+            None,
+            f"{owner}: Check(...) returns {_label(result)}, not a predicate",
+            "return a comparison: `Check(lambda: Order.total.path(Money.amount) >= 0)`",
+            fn,
+        )
+    for ref in _node_refs(result.node):
+        _require_own(cls, None, "Check(...)", ref, fn)
+    return CheckInfo(result.node)
+
+
+def _invariant(cls: type, name: str, fn: Callable[[], object]) -> InvariantInfo:
+    """An ``@invariant`` method's fields: a non-empty tuple of the entity's columns - a whole
+    embedded value and a path included - none that ``.to()`` refuses, none twice."""
+    label = f"{cls.__qualname__}.{name}"
+    result = _call(cls, name, "@invariant(fields=...)", fn)
+    if not _is_tuple(result):
+        _fail(
+            cls,
+            name,
+            f"{label}: @invariant(fields=...) returns {_label(result)}, not a tuple",
+            "return a tuple: `fields=lambda: (Order.status,)`, with the trailing comma",
+            fn,
+        )
+    items = result
+    if not items:
+        _fail(
+            cls,
+            name,
+            f"{label}: @invariant(fields=...) names no field, so there is nothing to protect",
+            "name the fields the invariant reads",
+            fn,
+        )
+    paths: list[tuple[str, ...]] = []
+    for item in items:
+        ref = _ref_of(cls, name, "@invariant(fields=...)", item, fn)
+        if ref is None:
+            _fail(
+                cls,
+                name,
+                f"{label}: @invariant(fields=...) holds {_label(item)}, not a column",
+                "name fields by class access: `fields=lambda: (Order.status, Order.total)`",
+                fn,
+            )
+        _require_own(cls, name, "@invariant(fields=...)", ref, fn)
+        kind = _field_spec(ref).kind
+        unprotected = _UNPROTECTED.get(kind)
+        if unprotected is not None:
+            _fail(
+                cls,
+                name,
+                f"{label}: @invariant(fields=...) names {_ref_label(ref)}, {unprotected}, which "
+                ".to() refuses, so there is nothing to protect",
+                "name the fields a write can change",
+                fn,
+            )
+        path = _path(ref)
+        overlapping = next((other for other in paths if _overlaps(path, other)), None)
+        if overlapping == path:
+            _fail(
+                cls,
+                name,
+                f"{label}: @invariant(fields=...) names {_ref_label(ref)} twice",
+                "name each field once",
+                fn,
+            )
+        if overlapping is not None:
+            _fail(
+                cls,
+                name,
+                f"{label}: @invariant(fields=...) names {_path_label(cls, overlapping)} and "
+                f"{_ref_label(ref)}, which overlap (a whole embedded value covers its parts)",
+                "name each field once",
+                fn,
+            )
+        paths.append(path)
+    return InvariantInfo(name, tuple(paths))
+
+
+def _constraints[T](
+    cls: type, kind: str, found: list[tuple[T, Callable[[], object]]]
+) -> tuple[T, ...]:
+    """The sealed indexes or checks of one ``Meta``, after rejecting a second identical one (at
+    the second one's lambda)."""
+    items = [item for item, _ in found]
+    for position, (item, fn) in enumerate(found):
+        if any(_same(cls, kind, item, earlier, fn) for earlier in items[:position]):
+            _fail(
+                cls,
+                None,
+                f"{cls.__qualname__}: Meta declares the same {kind} twice",
+                f"keep one: a second identical {kind} adds nothing",
+                fn,
+            )
+    return tuple(items)
+
+
+def _same(cls: type, kind: str, item: object, other: object, fn: Callable[[], object]) -> bool:
+    """``item == other``; a value in a check that cannot be compared (``Decimal("sNaN")``) is a
+    ``SealError``."""
+    try:
+        return bool(item == other)
+    except Exception as exc:
+        raise SealError(
+            f"{cls.__qualname__}: Meta's {kind}s cannot be compared: it raised "
+            f"{type(exc).__name__}: {exc}",
+            entity=cls,
+            hint="use values that compare (a signalling NaN does not)",
+            location=location_of(fn),
+        ) from exc
+
+
+def _require_own(
+    cls: type, field: str | None, what: str, ref: ColumnRef, fn: Callable[[], object]
+) -> None:
+    """The column ``ref`` names belongs to ``cls`` (a path's owner is the entity)."""
+    if ref.owner is not cls:
+        label = f"{cls.__qualname__}.{field}" if field else cls.__qualname__
+        _fail(
+            cls,
+            field,
+            f"{label}: {what} names {_ref_label(ref)}, a column of "
+            f"{ref.owner.__qualname__}, not of {cls.__qualname__}",
+            f"name columns of {cls.__qualname__} only (a part through "
+            f"`{cls.__qualname__}.<field>.path(...)`)",
+            fn,
+        )
+
+
+def _is_tuple(value: object) -> TypeIs[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _is_ordering(value: object) -> TypeIs[Ordering[Any]]:
+    return isinstance(value, Ordering)
+
+
+def _is_pred(value: object) -> TypeIs[Pred[Any]]:
+    return isinstance(value, Pred)
+
+
+def _ref_of(
+    cls: type, field: str | None, what: str, item: object, fn: Callable[[], object]
+) -> ColumnRef | None:
+    """The ``ColumnRef`` of a column's class access, else ``None``; an item whose attribute
+    access raises is a ``SealError`` with the original as ``__cause__``, as in
+    :func:`_column_of`."""
+    if isinstance(item, type):
+        return None
+    try:
+        ref: object = getattr(item, "__platina_ref__", None)
+    except Exception as exc:
+        label = f"{cls.__qualname__}.{field}" if field else cls.__qualname__
+        raise SealError(
+            f"{label}: {what} holds {_label(item)}, whose attribute access raised "
+            f"{type(exc).__name__}: {exc}",
+            entity=cls,
+            field=field,
+            hint="name columns by class access: `Order.status`",
+            location=location_of(fn),
+        ) from exc
+    return ref if isinstance(ref, ColumnRef) else None
+
+
+def _path_label(cls: type, path: tuple[str, ...]) -> str:
+    if len(path) == 1:
+        return f"{cls.__qualname__}.{path[0]}"
+    return f"{cls.__qualname__}.{path[0]} (its part {path[1]})"
+
+
+def _path(ref: ColumnRef) -> tuple[str, ...]:
+    return (ref.name,) if ref.part is None else (ref.name, ref.part.name)
+
+
+def _overlaps(path: tuple[str, ...], other: tuple[str, ...]) -> bool:
+    """The same field, or a whole embedded value and one of its parts."""
+    return path[0] == other[0] and (len(path) == 1 or len(other) == 1 or path == other)
+
+
+def _node_refs(node: Node) -> tuple[ColumnRef, ...]:
+    """The columns a predicate's node names."""
+    if isinstance(node, Compare):
+        right = (node.right,) if isinstance(node.right, ColumnRef) else ()
+        return (node.left, *right)
+    if isinstance(node, (IsNull, InValues)):
+        return (node.ref,)
+    # Fail closed: a predicate node this does not know (And / Or with #10) must not pass the
+    # owner check unread.
+    raise TypeError(f"seal does not read the columns of a {type(node).__qualname__} node")
+
+
 # --------------------------------------------------------------------------- across classes
 
 
@@ -813,11 +1107,16 @@ def _call(cls: type[object], field: str | None, what: str, fn: Callable[[], obje
         return fn()
     except Exception as exc:
         label = f"{cls.__qualname__}.{field}" if field else cls.__qualname__
+        hint = "fix the lambda: it runs at seal, when every module of the app is imported"
+        detail = str(exc)
+        if isinstance(exc, PlatinaError):  # its own message and hint, not its rendered form
+            detail = str(exc.args[0]) if exc.args else ""
+            hint = exc.hint or hint
         raise SealError(
-            f"{label}: {what} raised {type(exc).__name__}: {exc}",
+            f"{label}: {what} raised {type(exc).__name__}: {detail}",
             entity=cls,
             field=field,
-            hint="fix the lambda: it runs at seal, when every module of the app is imported",
+            hint=hint,
             location=location_of(fn),
         ) from exc
 

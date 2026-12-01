@@ -44,8 +44,17 @@ RELATION_NAMES = [
     ("owns_many", "platina.core.model.specifiers"),
 ]
 
+# #9 part E3: table constraints and invariants. ``Ordering`` stays internal.
+CONSTRAINT_NAMES = [
+    ("Check", "platina.core.model.constraints"),
+    ("Index", "platina.core.model.constraints"),
+    ("invariant", "platina.core.model.constraints"),
+]
 
-@pytest.mark.parametrize(("name", "module"), FIELD_NAMES + DECLARATION_NAMES + RELATION_NAMES)
+
+@pytest.mark.parametrize(
+    ("name", "module"), FIELD_NAMES + DECLARATION_NAMES + RELATION_NAMES + CONSTRAINT_NAMES
+)
 def test_platina_public_name_is_the_core_object(name, module):
     # given
     defining = importlib.import_module(module)
@@ -55,10 +64,22 @@ def test_platina_public_name_is_the_core_object(name, module):
     assert exported is getattr(defining, name)
 
 
-def test_platina_all_lists_exactly_the_exceptions_field_declaration_and_relation_names():
+def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
     # given
-    declared = set(dict(FIELD_NAMES)) | set(dict(DECLARATION_NAMES)) | set(dict(RELATION_NAMES))
+    declared = (
+        set(dict(FIELD_NAMES))
+        | set(dict(DECLARATION_NAMES))
+        | set(dict(RELATION_NAMES))
+        | set(dict(CONSTRAINT_NAMES))
+    )
     # when
     public = set(platina.__all__)
     # then
     assert public == set(EXCEPTION_NAMES) | declared
+
+
+def test_platina_does_not_export_ordering():
+    # when
+    exported = vars(platina)
+    # then
+    assert "Ordering" not in exported

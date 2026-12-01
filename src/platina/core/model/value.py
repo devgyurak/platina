@@ -16,6 +16,7 @@ from typing import dataclass_transform
 
 from platina.core.errors import UsageError
 from platina.core.model import declare
+from platina.core.model.constraints import reject_constraints
 from platina.core.model.specifiers import column
 from platina.core.schema.types import VALUE_CLASS_MARKER, is_value_class
 
@@ -50,6 +51,7 @@ def value[C](cls: type[C], /) -> type[C]:
         )
     declare.reject_generated(cls, _GENERATED, "@value")
     declare.reject_post_init(cls, "@value")
+    reject_constraints(cls, "@value")
     names = declare.annotated_fields(cls, kind="value")
     declare.reject_inherited_fields(cls, "value")
     for name in names:

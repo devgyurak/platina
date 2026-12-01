@@ -38,6 +38,7 @@ from platina.core.changes.types import Changes, Op, RelOp, RowSet
 from platina.core.errors import UsageError
 from platina.core.expr.pred import Pred
 from platina.core.model import declare
+from platina.core.model.constraints import Check, Index, checked_invariants, checked_meta
 from platina.core.model.fields import Col, FieldSpec, immutable_field
 from platina.core.model.kinds import FieldKind
 from platina.core.model.relations import Owned, Rel, is_relation_field
@@ -94,6 +95,10 @@ class Layout:
     key: int
     signature: inspect.Signature
     parameters: frozenset[str]
+    indexes: tuple[Index, ...]
+    checks: tuple[Check, ...]
+    invariants: tuple[tuple[str, Callable[[], object]], ...]
+    """The ``@invariant`` methods' names and ``fields`` lambdas, in class-body order."""
 
 
 @dataclass_transform(
@@ -270,7 +275,9 @@ def _layout(
     specs: tuple[FieldSpec, ...],
     key: int,
 ) -> Layout:
+    """The layout, with the ``Meta`` and the ``@invariant`` methods read for shape."""
     parameters = tuple(name for name, spec in zip(names, specs, strict=True) if _is_parameter(spec))
+    indexes, checks = checked_meta(cls)
     return Layout(
         table=table,
         aggregate_root=aggregate_root,
@@ -279,6 +286,9 @@ def _layout(
         key=key,
         signature=declare.keyword_signature(cls, parameters),
         parameters=frozenset(parameters),
+        indexes=indexes,
+        checks=checks,
+        invariants=checked_invariants(cls),
     )
 
 

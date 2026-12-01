@@ -1,4 +1,5 @@
-"""The run-time bodies of a column's comparisons: the six operators, ``in_`` and the null tests.
+"""The run-time bodies of a column's comparisons: the six operators, ``in_``, the null tests and
+``.desc()``, which follows their rules (#9 part E3).
 
 ``Column``'s operators are thin delegates to these (design 8.2; spike 0008 V-D6). A body takes
 the column's ``ColumnRef``, never the ``Column`` object, and the one fact only ``fields`` knows -
@@ -14,6 +15,7 @@ from typing import Any, TypeIs
 
 from platina.core.expr.nodes import Compare, CompareOp, InValues, IsNull, Param
 from platina.core.expr.operand import is_operand
+from platina.core.expr.ordering import Ordering, build_ordering
 from platina.core.expr.pred import Pred, build_pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model.checks import check_value, column_value_class, declared_type, leaf
@@ -108,6 +110,16 @@ def null_test(ref: ColumnRef, *, negated: bool, kind_of: KindOf) -> Pred[Any]:
     return build_pred(IsNull(ref, negated))
 
 
+def descending(ref: ColumnRef, kind_of: KindOf) -> Ordering[Any]:
+    """``.desc()``: the comparisons' rules in their order - the kind of the column (a field of a
+    value or an event, a whole embedded value), then its column type (maintainer, 2026-12-01).
+    An enum column may be ordered here: an index orders by the stored value."""
+    operation = f"{field_label(ref)}.desc()"
+    _reject_compared_kind(ref, None, operation, kind_of)
+    column_value_class(ref, operation)
+    return build_ordering(ref, True)
+
+
 def in_values(ref: ColumnRef, values: tuple[object, ...], kind_of: KindOf) -> Pred[Any]:
     """``in_(value, *values)``; no values is a predicate that is always false."""
     operation = f"{field_label(ref)}.in_()"
@@ -140,21 +152,27 @@ def in_values(ref: ColumnRef, values: tuple[object, ...], kind_of: KindOf) -> Pr
     return build_pred(InValues(ref, tuple(Param(value) for value in values)))
 
 
-def _reject_compared_kind(ref: ColumnRef, op: CompareOp, operation: str, kind_of: KindOf) -> None:
+def _reject_compared_kind(
+    ref: ColumnRef, op: CompareOp | None, operation: str, kind_of: KindOf
+) -> None:
     """The kind rules of a compared column: a field of a value or an event, a whole embedded
-    value, and ordering on an enum (design 8.2)."""
+    value, and ordering on an enum (design 8.2). ``op`` is ``None`` for ``.desc()``, which orders
+    a column rather than compares it and may order an enum (an index orders stored values)."""
+    verb = "orders" if op is None else "compares"
     if not is_entity_class(ref.owner):
         owner = ref.owner.__qualname__
         raise usage(
             ref,
-            f"{operation} compares a field of {owner}, which is not an entity",
+            f"{operation} {verb} a field of {owner}, which is not an entity",
             compared_record_hint(record_kind(ref.owner), owner),
         )
     if kind_of(leaf(ref)) == "embedded":
         raise usage(
             ref,
-            f"{operation} compares a whole embedded value, {field_label(ref)}",
-            "compare a part through its path: `Order.total.path(Money.amount) >= Decimal(0)`",
+            f"{operation} {verb} a whole embedded value, {field_label(ref)}",
+            "order a part through its path: `Order.total.path(Money.amount).desc()`"
+            if op is None
+            else "compare a part through its path: `Order.total.path(Money.amount) >= Decimal(0)`",
         )
     if op in _ORDERING:
         # Through the mapping, so a NewType over an enum is an enum here too.

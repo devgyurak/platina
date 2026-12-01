@@ -10,6 +10,7 @@ is expanded into one column per field of its value class, named with the field's
 from dataclasses import dataclass
 from typing import Literal
 
+from platina.core.expr.nodes import Node
 from platina.core.schema.mapping import ColumnType
 from platina.core.schema.types import Generated
 
@@ -58,6 +59,37 @@ class RelationInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class IndexTerm:
+    """A column of an index: its field path and whether it is in descending order."""
+
+    path: tuple[str, ...]
+    descending: bool
+
+
+@dataclass(frozen=True, slots=True)
+class IndexInfo:
+    """An index of ``Meta.indexes``; its name, ``unique=`` and a partial form are #25 / #70's."""
+
+    terms: tuple[IndexTerm, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CheckInfo:
+    """A check of ``Meta.checks``: the predicate's AST node, over the entity's columns."""
+
+    node: Node
+
+
+@dataclass(frozen=True, slots=True)
+class InvariantInfo:
+    """An ``@invariant`` method and the field paths it protects (seal stage ④, #83 / #33, reads
+    them; #91 runs the method)."""
+
+    name: str
+    fields: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class EntityInfo:
     """An entity and its table."""
 
@@ -70,6 +102,9 @@ class EntityInfo:
     relations: tuple[RelationInfo, ...]
     root: type[object] | None = None
     """The aggregate root of an owned child (through its ``parent_fk``)."""
+    indexes: tuple[IndexInfo, ...] = ()
+    checks: tuple[CheckInfo, ...] = ()
+    invariants: tuple[InvariantInfo, ...] = ()
 
     def column(self, *path: str) -> ColumnInfo:
         """The column at the field path ``path``; a ``KeyError`` when there is none."""
