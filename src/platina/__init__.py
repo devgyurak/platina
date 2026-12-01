@@ -2,8 +2,9 @@
 
 Public so far: the exception hierarchy (design section 10.12, ADR-0006) and the declarations of
 #9 - ``Entity``, ``@event``, ``@value``, ``Col`` / ``Column``, ``Id``, the column field
-specifiers, and the relations ``Rel`` / ``Owned`` with their class access and specifiers (design
-section 4.2, ADR-0003, ADR-0004, ADR-0010). The rest of the surface (``App``, ``usecase``,
+specifiers, the relations ``Rel`` / ``Owned`` with their class access and specifiers, and the
+constraints ``Check``, ``Index`` and ``@invariant`` (design section 4.2, ADR-0003, ADR-0004,
+ADR-0010). The rest of the surface (``App``, ``usecase``,
 ``Load``, ...) is sketched in docs/design/design.md section 4 and lands item by item
 through the feature loop.
 """
@@ -31,6 +32,7 @@ from platina.core.errors import (
     VersionMismatch,
 )
 from platina.core.expr.nodes import server_now
+from platina.core.model.constraints import Check, Index, invariant
 from platina.core.model.entity import Entity
 from platina.core.model.event import event
 from platina.core.model.fields import Col, Column
@@ -51,6 +53,7 @@ from platina.core.schema.types import Id
 
 __all__ = [
     "ChainClosed",
+    "Check",
     "CheckViolation",
     "Col",
     "Column",
@@ -61,6 +64,7 @@ __all__ = [
     "Entity",
     "ForeignKeyViolation",
     "Id",
+    "Index",
     "IntraUsecaseConflict",
     "ModuleBoundaryError",
     "MovedSnapshotAccess",
@@ -83,6 +87,7 @@ __all__ = [
     "embedded",
     "event",
     "fk",
+    "invariant",
     "many_to_one",
     "one_to_many",
     "owns_many",

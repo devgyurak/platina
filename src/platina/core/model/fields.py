@@ -21,11 +21,12 @@ from platina.core.changes.types import Op, build_op
 from platina.core.errors import UsageError
 from platina.core.expr.nodes import Node
 from platina.core.expr.operand import Expr, is_operand
+from platina.core.expr.ordering import Ordering
 from platina.core.expr.pred import Pred, UseIsNull
 from platina.core.expr.refs import ColumnRef
 from platina.core.model.checks import check_value, column_value_class, declared_type, leaf
 from platina.core.model.class_access import ClassAccess
-from platina.core.model.comparisons import compare, in_values, null_test
+from platina.core.model.comparisons import compare, descending, in_values, null_test
 from platina.core.model.kinds import FieldKind
 from platina.core.model.messages import (
     FIELD_KIND_NAMES,
@@ -243,6 +244,12 @@ class Column(ClassAccess[ColumnRef], Expr[_O_co], Generic[_O_co, _T]):  # noqa: 
             )
         result: Column[_O_co, U] = Column(ColumnRef(ref.owner, ref.name, part))
         return result
+
+    def desc(self, /) -> Ordering[_O_co]:
+        """This column in descending order, for an ``Index`` (``Order.created_at.desc()``);
+        rejected at the call where a comparison would be (a field of a value or an event, a
+        whole embedded value, a column with no column type)."""
+        return descending(self.__platina_ref__, _kind)
 
     # --- comparisons (design 8.2; spike 0008 V-D6) ----------------------------------------
     # A value is exactly ``T``; two columns compare when their value types are equal, up to

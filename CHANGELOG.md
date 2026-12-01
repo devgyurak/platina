@@ -422,6 +422,29 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   - Design 4.2 and 4.12 use aware `datetime`s; design 8.2 (+ KO) has the type mapping table and
     the `datetime`, enum and `Literal` / generic decisions; spike 0012 records the database
     facts, with notes for #103 and #25.
+- `Check`, `Index` and `@invariant`, exported from `platina`, with `Column.desc()` (#9, eighth part,
+  E3; maintainer 2026-12-01).
+  - `platina.core.model.constraints`: `Check(lambda: <predicate>)`, `Index(lambda: (<column or
+    ordering>, ...))` and `invariant(fields=lambda: (<column>, ...))`, which keeps the method's
+    type; the lambdas are stored unevaluated. `@invariant` on a `staticmethod`, `classmethod` or
+    `property` is a `UsageError`, and so are a non-callable `fields=`, anything but a plain
+    function, a coroutine or generator function and a second `@invariant` on one function; the
+    method is typed `(self) -> bool`, and an empty `fields=` or `Index` is a type error.
+  - Class creation reads an entity's `Meta` for shape (a class without a base, only `indexes` /
+    `checks`, tuples of `Index` / `Check` holding lambdas); an `@invariant` wrapped in a
+    descriptor (`cached_property` included) is refused; a `@value` or `@event` with a `Meta` or
+    an `@invariant` is a `UsageError`.
+  - `Column.desc()` returns `Ordering[O]` (`platina.core.expr.ordering`, not exported): `Pred`'s
+    shape, not an operand, rejected at the call where a comparison is.
+  - Seal checks them after each entity's relations, in declaration order: an index is a non-empty
+    tuple of the entity's columns and orderings, no whole embedded value, no column twice, at
+    most 32 columns (PostgreSQL 18.6); a check is a predicate over the entity's columns; one
+    `Meta` declares no index or check twice; `@invariant(fields=...)` names the entity's columns -
+    a whole embedded value and a path included - none twice, and no parent key, primary key or
+    version column. `EntityInfo` gains `indexes`, `checks` and `invariants` (`IndexInfo`,
+    `IndexTerm`, `CheckInfo`, `InvariantInfo`).
+  - Design 4.2 and 8.2 (+ KO): the `.desc()`, index / check and invariant items; "Items 8.2 leaves
+    to #9" is gone, every row implemented.
 - The registry and seal stage ① (#9, seventh part, E2; ADR-0014). Not exported from `platina`.
   - `platina.core.model.registry`: `Registry` (entities, `@value` and `@event` classes),
     `Registry.of(...)` and `collect(modules)`, which keeps the declarations each imported module

@@ -24,6 +24,7 @@ from typing import Any, dataclass_transform
 
 from platina.core.errors import UsageError
 from platina.core.model import declare
+from platina.core.model.constraints import reject_constraints
 from platina.core.model.fields import Column
 from platina.core.model.specifiers import column
 
@@ -57,6 +58,7 @@ def event[C](*, aggregate: Callable[[], Column[Any, Any]]) -> Callable[[type[C]]
             )
         declare.reject_generated(cls, _GENERATED, "@event")
         declare.reject_post_init(cls, "@event")
+        reject_constraints(cls, "@event")
         names = declare.annotated_fields(cls, kind="event")
         declare.reject_inherited_fields(cls, "event")
         with_value = [name for name in names if name in cls.__dict__]

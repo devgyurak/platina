@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=07f699960f5d translation-sha256=e2d102ebe091 -->
+<!-- i18n: source=docs/design/design.md source-sha256=1a7f5eb250d8 translation-sha256=99aeff2a96f0 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -290,7 +290,8 @@ class OrderPaid:
   - 지정자가 어노테이션과 맞지 않는 관계(메인테이너, 2026-11-30): 관계 지정자가 없거나 컬럼 지정자를 쓴 `Rel[...]` / `Owned[...]`, 관계 지정자를 쓴 `Col[...]`, `Rel[...]` 아래의 `owns_many`나 `Owned[...]` 아래의 `one_to_many` / `many_to_one`, 정확히 `Rel[list[E]]` / `Owned[list[E]]`가 아닌 컬렉션 관계와 정확히 `Rel[E]` / `Rel[E | None]`이 아닌 `many_to_one`(`E`는 엔티티 클래스 하나의 이름이고, 그 둘레에 union, `Annotated`, 별칭, 중첩 리스트가 없어야 한다), 그리고 이미 정의된 `E`가 엔티티 클래스가 아니거나(`int`, `object`, 값) `Entity` 자신인 경우. 클래스보다 나중에 정의되는 이름만 seal에 남긴다. `Rel` / `Owned` 안의 따옴표로 감싼 타입이나 평가할 수 없는 타입은 `Col` 안에서처럼 거부한다(아래);
   - `@value`도 거부하는 것: `Col[...]`도 관계도 아닌 어노테이션(`ClassVar` 포함), 문자열이나 따옴표로 감싼 어노테이션, 어노테이션 없는 `Col`, 평범한 기본값이나 해시할 수 없는 기본값, `__post_init__`(직접 정의했든 상속했든), 그리고 `__init__`, `__eq__`, `__hash__`, `__setattr__`, `__delattr__`, `__init_subclass__`, `__slots__`를 정의한 클래스(`__repr__`은 유지한다);
   - `__copy__`, `__deepcopy__`, `__reduce__`, `__reduce_ex__`, `__replace__`, `__signature__`를 정의한 클래스(`Entity`가 거부하는 것, 즉 아래에서 다루는 복사와 pickle을 되살리게 된다), 그리고 `Entity`가 생성하는 멤버나 내부 이름을 이름으로 쓴 필드(`__eq__: Col[int]`, `__platina_state__: Col[int]`);
-  - 엔티티에 붙인 `@value`나 `@event`, 그리고 `Entity(...)` 자체를 호출하는 것.
+  - 엔티티에 붙인 `@value`나 `@event`, 그리고 `Entity(...)` 자체를 호출하는 것;
+  - 베이스 없는 클래스가 아니거나, 던더 이름을 빼면 속성이 `indexes`(`Index(lambda: ...)`의 튜플)와 `checks`(`Check(lambda: ...)`의 튜플)뿐이 아닌 `Meta`, 그리고 `staticmethod`, `classmethod`, `property`, `cached_property`로 감싼 `@invariant`(#9 부분 E3, 메인테이너 2026-12-01). `Meta`나 `@invariant`를 가진 `@value`나 `@event` 클래스는 데코레이트할 때 `UsageError`다: 제약은 엔티티의 것이다.
 
   `Entity` 앞에 놓인 믹스인이 `super().__init_subclass__()`를 호출하지 않으면 이 검사들을 건너뛴다. 그러면 그 클래스는 처음 쓰일 때 "`Entity`만 상속한다" 에러로 거부된다. 이미 만든 엔티티에 `__init__`을 다시 호출하는 것은 값 객체와 마찬가지로 `UsageError`다.
 - **이벤트**(`@event`, #9)는 키워드 생성자로 만들고, 불변이며, 필드로 동등성과 해시를 정한다. 순서 비교는 없다. Phase 1a에서 이벤트 필드에는 아무것도 붙지 않는다(`order_id: Col[Id[Order]]`): 기본값이나 필드 지정자는 `column()`을 포함해 클래스를 데코레이트할 때 `UsageError`다. 나머지 선언 규칙은 `@value`의 것이다: 엔티티에 붙이거나 두 번 적용한 `@event`, 문자열이나 따옴표로 감싼 어노테이션, `Col[...]`이 아닌 어노테이션(관계 포함: 이벤트에는 관계가 없다), 생성되는 멤버, `__post_init__`, 상속한 필드는 클래스를 데코레이트할 때 거부되고, 이벤트의 서브클래스는 정의할 때 거부된다. `aggregate=`(`lambda: OrderPaid.order_id`, 타입은 `Callable[[], Column[Any, Any]]`)는 평가하지 않은 채 저장하고, seal이 이를 검사한다(메인테이너, 2026-11-30).
@@ -1048,12 +1049,12 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - 이유: 이유(스파이크 0001, P-A): 한 호출에 두 엔티티의 컬럼을 주면 pyright는 소유자를 합집합 `Order | Item`으로, mypy는 공통 기반 `Entity`로 추론해, 같은 오용이 한 체커에서만 에러가 된다.
 - **변성은 추론하지 않고 선언한다**(#9, [스파이크 0009](../spikes/0009-inline-library-parity.md)): `Column`의 소유자 파라미터는 공변, 값 파라미터는 불변이며, 옛 방식의 타입 변수(`# noqa: UP046`)로 쓴다. PEP 695 추론은 존재하는 멤버를 따르는데, `Column`에 값을 받거나 돌려주는 멤버가 없는 동안 두 체커 모두에서 값 파라미터를 공변으로 만들었기 때문이다. `Col[T]`는 불변이고(`__get__` / `__set__`에서 추론), `Id[E]`는 불변으로 선언한다. 타입 테스트가 각 방향을 고정한다(`tests/typing/fail_fields.py`). 선언한 변경 타입과 술어 타입도 같은 규칙을 따른다([ADR-0004](../adr/0004-owner-typed-columns-and-embedded-paths.md) Decision 3): `Op`와 `Pred`는 공변, `RelOp`와 `RowSet`은 불변이다(`tests/typing/fail_entities.py`). 스파이크 0009는 스파이크 0001, 0006, 0007의 스텁을 인라인 타입 모듈로 바꿔 다시 돌렸고, 모든 판정이 같다(type-reviewer가 재현했다).
 - **피연산자 마커는 `Expr[O]`다**(#9, 메인테이너 2026-11-30, [스파이크 0011](../spikes/0011-operand-marker-and-add.md)):
-  - 규칙: `core/expr`의 클래스 하나로, 소유자에 대해 공변으로 선언하며 `platina`에서 export하지 않는다. `Column`과 `Pred`가 이를 상속한다. 스텁의 `OwnedExpr[O]`는 `Expr[O]`이고, 소유자 없는 `Expr`는 `Expr[object]`다(프로브는 클래스 하나일 때와 둘일 때 같은 판정을 냈다). 소유자 없는 피연산자는 `Expr[object]`다. `Expr[Never]`를 만드는 곳은 없다. 그런 값은 소유자를 고정하는 모든 자리를 통과하기 때문이다. `Expr[O]` 타입의 자리는 `O`의 술어나 정렬도 받으므로, 그런 자리(`Load(...)`, `Profile(...)`, `Index`, `@invariant(fields=...)`, `emit_each(**fields)`, `StepResult.updated()`)는 각각 만들 때 더 좁은 타입을 고른다. AST 노드는 `Node`(예전 이름이 `Expr`였던 기반 클래스)를 상속하고 노드나 `ColumnRef`만 가리키며, 마커는 결코 가리키지 않는다. `column(server_default=...)`는 `Node`를 받는다.
-  - 나중에: 정렬 타입은 아직 없고(`.desc()`), `Relation` / `RelColumn`이 피연산자인지는 #14 / #52에서 정한다.
+  - 규칙: `core/expr`의 클래스 하나로, 소유자에 대해 공변으로 선언하며 `platina`에서 export하지 않는다. `Column`과 `Pred`가 이를 상속한다. 스텁의 `OwnedExpr[O]`는 `Expr[O]`이고, 소유자 없는 `Expr`는 `Expr[object]`다(프로브는 클래스 하나일 때와 둘일 때 같은 판정을 냈다). 소유자 없는 피연산자는 `Expr[object]`다. `Expr[Never]`를 만드는 곳은 없다. 그런 값은 소유자를 고정하는 모든 자리를 통과하기 때문이다. `Expr[O]` 타입의 자리는 `O`의 술어도 받으므로, 그런 자리(`Load(...)`, `Profile(...)`, `Ordering`도 받는 `Index`, `@invariant(fields=...)`, `emit_each(**fields)`, `StepResult.updated()`)는 각각 만들 때 더 좁은 타입을 고른다. AST 노드는 `Node`(예전 이름이 `Expr`였던 기반 클래스)를 상속하고 노드나 `ColumnRef`만 가리키며, 마커는 결코 가리키지 않는다. `column(server_default=...)`는 `Node`를 받는다.
+  - 나중에: `Relation` / `RelColumn`이 피연산자인지는 #14 / #52에서 정한다. `Ordering[O]`(`.desc()`, 아래)는 피연산자가 아니다.
 - **`.add()`는 타입상 `int`, `float`, `Decimal` 컬럼만 받는다**(#9, 메인테이너 2026-11-30, 스파이크 0011):
   - 타입: self 타입을 붙인 세 오버로드(`self: Column[O, int]` / `float` / `Decimal`) 때문에 `str`, `bool`, enum, `IntEnum`, null 허용, 키, 임베디드 값 전체 컬럼에서 `.add()`는 두 체커 모두에서 타입 에러다. 제약된 타입 변수 하나로 쓰면 두 체커의 판단이 갈렸다. `int`의 `NewType`(`NewType("UserNo", int)`)도 타입과 호출 양쪽에서 거부된다: 숫자의 `NewType`은 받으면서 `bool`과 `IntEnum`은 막는 타입 형태가 없다.
   - 런타임: `Col[int]` 타입의 키와 `version`은 타입을 통과하므로, 호출이 기본 키, 외래 키, 부모 키, `version`, 임베디드 값 전체, null을 허용하는 숫자(NULL + n은 NULL), 그리고 타입이 막지 못한 호출자라면 그 밖의 모든 값 타입도 `UsageError`로 거부한다. 호출은 체커와 같은 방식으로 타입을 읽는다(`Annotated`는 벗기고 `type` 별칭은 풀어낸다). 런타임에는 `.to()`와 `.add()`도 값이 `T`인지 검사하며, 비교가 쓰는 바로 그 검사 하나를 쓴다(아래. #9, 메인테이너 2026-12-01).
-- **관계 지정자의 타입은 키 컬럼이 정한다**(#9, 메인테이너 2026-11-30): `owns_many[E](target: Callable[[], Column[E, Any]], /, *, order_by=...)`는 `Owned[list[E]]`를 돌려주고 `one_to_many`는 같은 방식으로 `Rel[list[E]]`를 돌려주므로, 다른 엔티티의 대상이나 `order_by`, 다른 어노테이션 아래의 지정자, 한 행으로 선언한 컬렉션은 두 체커 모두에서 타입 에러다(pyright는 대입을, mypy는 인자를 보고한다). `many_to_one`은 `via`에 대한 오버로드 넷을 갖는다: `Column[Any, Id[T]]`는 `Rel[T]`를, `Column[Any, Id[T] | None]`은 `Rel[T | None]`을 주고, `int` 키(`identity` 키를 쓰는 대상)에서는 `Column[Any, int]` / `Column[Any, int | None]`이 `T`를 어노테이션에서 얻는다(스파이크 0001 L1). 정렬 타입이 생기기 전까지 `order_by`는 컬럼만 받는다. `via`의 소유자는 타입으로 정하지 않는다: 그것이 선언하는 클래스의 `fk`나 `parent_fk` 컬럼인지는 seal이 검사한다(#9 부분 E2, "seal 단계 ①"). 두 체커에서 C2 프로브로 확인했고 메인테이너가 재현했다.
+- **관계 지정자의 타입은 키 컬럼이 정한다**(#9, 메인테이너 2026-11-30): `owns_many[E](target: Callable[[], Column[E, Any]], /, *, order_by=...)`는 `Owned[list[E]]`를 돌려주고 `one_to_many`는 같은 방식으로 `Rel[list[E]]`를 돌려주므로, 다른 엔티티의 대상이나 `order_by`, 다른 어노테이션 아래의 지정자, 한 행으로 선언한 컬렉션은 두 체커 모두에서 타입 에러다(pyright는 대입을, mypy는 인자를 보고한다). `many_to_one`은 `via`에 대한 오버로드 넷을 갖는다: `Column[Any, Id[T]]`는 `Rel[T]`를, `Column[Any, Id[T] | None]`은 `Rel[T | None]`을 주고, `int` 키(`identity` 키를 쓰는 대상)에서는 `Column[Any, int]` / `Column[Any, int | None]`이 `T`를 어노테이션에서 얻는다(스파이크 0001 L1). `order_by`는 컬럼만 받는다(메인테이너, 2026-12-01). `via`의 소유자는 타입으로 정하지 않는다: 그것이 선언하는 클래스의 `fk`나 `parent_fk` 컬럼인지는 seal이 검사한다(#9 부분 E2, "seal 단계 ①"). 두 체커에서 C2 프로브로 확인했고 메인테이너가 재현했다.
 - **관계의 변성은 선언한다**(#9, [ADR-0011](../adr/0011-row-set-loads.md)): `Relation[O, E]`와 `RelColumn[O, T]`는 소유자에 대해 공변, 두 번째 파라미터에 대해 불변이다. `OwnedRelation[O, E]`는 `AddOp` / `RelOp`를 통해 둘 다에 대해 불변이다. `RelOp` / `AddOp`는 불변이다. `Rel[T]`와 `Owned[T]`는 `T`에 대해 불변이다(`Owned`의 `__get__`은 결코 `T`를 돌려주지 않으므로 pyright라면 반공변으로 추론할 것이다). 타입 테스트가 두 체커에서 각각을 고정한다.
 - **관계 연산은 객체 동일성으로 동등성과 해시를 정한다**(메인테이너, 2026-11-30): 새 행은 객체 동일성으로 식별되고, 서로 다른 두 새 자식이 값으로는 같을 수 있으며, `identity` 키를 쓰는 새 자식에는 해시가 없다. `Op`와 `RelOp`의 최종 동등성은 #13에서 정한다. 얕은 복사(`copy.copy`)는 같은 자식을 담았지만 원래 것과 같지 않은 두 번째 연산이다. `deepcopy`와 `pickle`은 자식 엔티티를 복사하므로 `UsageError`다(메인테이너, 2026-11-30. #13의 diff가 복사본을 어떻게 다룰지는 #13이 정한다).
 - **클래스 접근 객체는 pickle하지 않는다**(메인테이너, 2026-12-01): `Column`(경로 컬럼 포함), `Relation`, `OwnedRelation`, `RelColumn`의 `pickle.dumps`는 `dumps` 시점의 `UsageError`이고, 힌트는 클래스에서 다시 읽으라고(`Order.number`, `Order.total.path(Money.amount)`, `Order.items`) 말한다. 소유하지 않는 관계는 연산을 만들지 않고, 소유 관계의 연산은 자식 엔티티를 담아 역시 pickle되지 않는다. 컬럼이라면 직렬화할 것은 그것이 만드는 연산이고, `Op`(경로의 `Op` 포함)은 pickle 왕복 뒤에도 같다. `copy`와 `deepcopy`는 여전히 같은 객체를 돌려준다. 나중에 허용으로 바꾸는 것은 호환되지만 그 반대는 아니다.
@@ -1155,6 +1156,14 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 | `column(length=0)`, `length=True`, 그리고 1에서 10485760 밖의 모든 `length=` | 규칙 | 통과 | 통과 | seal | `tests/unit/core/model/test_seal_fields.py` | - |
 | 한 엔티티의 `version_column()` 필드 두 개 | 빈틈 | 통과 | 통과 | 클래스 생성 | `tests/typing/pass_entities.py`, `tests/unit/core/model/test_entity_declaration.py` | - |
 | `Col[Id[Money]]`(`@value`)와 `Col[Id[int]]`: `Id`에 bound가 없다 | 빈틈 | 통과 | 통과 | seal | `tests/typing/pass_entities.py`, `tests/unit/core/model/test_seal_fields.py` | - |
+| 다른 엔티티의 컬럼을 이름으로 드는 `Index`, `Check`, `@invariant(fields=...)` | 빈틈 | 통과 | 통과 | seal | `tests/typing/pass_constraints.py`, `tests/unit/core/model/test_seal_constraints.py` | - |
+| 모듈 수준 함수에 붙인 `@invariant` | 빈틈 | 통과 | 통과 | - (효과 없음) | `tests/unit/core/model/test_constraints.py` | - |
+| `@value` / `@event`의 필드와 임베디드 값 전체에 대한 `.desc()` | 규칙 | 통과 | 통과 | 호출 | `tests/typing/pass_constraints.py`, `tests/unit/core/model/test_column_desc.py` | - |
+| 엔티티의 `@invariant` 메서드 위에 붙인 `@staticmethod` / `@classmethod` | 규칙 | 통과 | 통과 | 클래스 생성 | `tests/typing/pass_constraints.py`, `tests/unit/core/model/test_entity_meta.py` | - |
+| `@value` / `@event`의 `Meta`나 `@invariant` 메서드 | 규칙 | 통과 | 통과 | 데코레이트할 때 | `tests/typing/pass_constraints.py`, `tests/unit/core/model/test_entity_meta.py` | - |
+| 잘못된 모양의 `Meta`(리스트인 `indexes`, 뒤의 쉼표가 빠진 `Index(...)`, 베이스 클래스) | 규칙 | 통과 | 통과 | 클래스 생성 | `tests/typing/pass_constraints.py`, `tests/unit/core/model/test_entity_meta.py` | - |
+| `dataclasses.replace(ordering, ...)` | 빈틈 | 통과 | 통과 | 호출(`TypeError`) | `tests/typing/pass_constraints.py`, `tests/unit/core/expr/test_ordering.py` | - |
+| `copy.replace(ordering, ...)` | 빈틈 | 거부 | 통과 | 호출(`TypeError`) | `tests/unit/core/expr/test_ordering.py` | - |
 | `del m.amount` | 빈틈 | 거부 | 통과 | 호출 | - | - |
 | 클래스 접근에 대입하는 것(`Money.amount = ...`) | 빈틈 | 거부 | 거부 | 막지 않음 | - | - |
 | `parent_fk` 컬럼에 대한 `.to()` | 규칙 | 통과 | 통과 | 호출 | - | - |
@@ -1197,7 +1206,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - 대가: 남는 대가: `identity` 키 새 엔티티는 커밋 전에 set 원소나 dict 키가 될 수 없고, 값이 같은 두 새 엔티티는 같다고 비교되므로, 엔진과 플래너는 새 행을 `==`가 아니라 객체 정체성으로 구별한다.
 - **owned 자식의 키는 부모가 채운다**(#49): 자식은 이 키를 자신의 필드 지정자 `parent_fk(lambda: Order)`(최종 이름, #9)로 선언하고, 이 키는 생성자 파라미터가 아니며, 부모가 `Order.items.add(Item(...))`로 공급한다. owned가 아닌 관계의 자식은 평범한 필수 파라미터인 `fk(lambda: Order)`를 그대로 쓴다. `fk`에 플래그를 다는 방식(`fk(..., parent=True)`)은 기각했다: 지정자 하나가 두 가지를 뜻하게 되므로 이름을 달리한다("설정으로 의미를 바꾸지 않는다"). 근거: 스파이크 0002에서 모든 owned 자식이 부모 키를 손으로 넘겼고, 한 부모에 다른 부모의 키를 가진 자식을 추가해도 두 체커가 모두 받아들였다. 파라미터가 없으면 새 자식을 다른 부모의 키로 만들 수 없다("감지보다 제거"). [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)이 두 체커에서 확인했다.
 - 새 루트의 owned 자식은 `insert(t, Transfer.legs.add(...), ...)`로 쓰고, owned가 아닌 관계에는 `add`가 없다(#60에서 결정, [ADR-0010](../adr/0010-writes-beyond-set.md)). seal은 `owns_many`, `parent_fk`, `aggregate_root=True`를 서로 대조해 검사한다([ADR-0010](../adr/0010-writes-beyond-set.md)).
-- 자식은 다른 부모로 옮겨지지 않는다(#9): `parent_fk` 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`다. 자식을 다른 부모로 가리키게 하는 모든 방법 - 자식 갱신, 집합 변경, `item.set(...)` - 은 `Item.order_id.to(...)`를 거치므로 검사 하나로 모두 덮이고, 로드한 자식의 `add`는 이미 `UsageError`다([ADR-0010](../adr/0010-writes-beyond-set.md)). 타입은 여전히 이 호출을 받아들인다(스파이크 0006 O9). `.to()`를 타입으로 없애려면 키에 다른 어노테이션이 필요하다.
+- 자식은 다른 부모로 옮겨지지 않는다(#9): `parent_fk` 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`다. 자식을 다른 부모로 가리키게 하는 모든 방법 - 자식 갱신, 집합 변경, `item.set(...)` - 은 `Item.order_id.to(...)`를 거치므로 검사 하나로 모두 덮이고, 로드한 자식의 `add`는 [ADR-0010](../adr/0010-writes-beyond-set.md)의 표에 따라 `UsageError`이며, 이는 #13이 구현한다. 타입은 여전히 이 호출을 받아들인다(스파이크 0006 O9). `.to()`를 타입으로 없애려면 키에 다른 어노테이션이 필요하다.
 - **값이 없는 컬럼은 읽으면 에러를 낸다**(#76에서 결정):
   - 규칙: 새 엔티티에서 아직 값이 없는 컬럼 - 커밋 전의 `identity` 키(이미 [ADR-0010](../adr/0010-writes-beyond-set.md)), 서버 기본값, `version`, 호출자가 생성한 owned 자식의 부모 키 - 을 읽으면 `entity`, `field`, `hint`를 가진 평범한 `UsageError`다(부모 키라면 힌트는 부모의 id `order.id`다). 새 에러 클래스는 없다. 생성한 자식은 `add` 뒤에도 부모 키를 보여 주지 않는다: 변경을 만들 때 `order.set(...)`이나 `insert(t, ...)`의 수신자가 키를 공급하고, 변경으로부터 만들어지는 스냅샷(`r.inserted(Item)`, 뒤 `chain` 단계의 뷰, 이후의 로드. #13)이 키를 가진다.
   - 동등성, 해시, 그 밖의 읽기: `==`는 예외 없이 #54의 규칙을 따르고 에러를 내지 않는다. 해시는 영향을 받지 않는다(부모 키는 결코 기본 키의 일부가 아니다). `item.order_id`로 만든 이벤트나 `returning(...)`은 명시적인 읽기이므로 그 줄에서 에러를 낸다. `repr()`은 에러를 내지 않고 그 컬럼을 값 없음(unset)으로 보여 준다(#9).
@@ -1205,7 +1214,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
   - 근거: 한 종류의 상태에 한 가지 에러 - `identity` 키 규칙과 같은 모양이다. 생성한 객체에 키를 채우면 생성 뒤에 스냅샷이 바뀌고, 같은 `item.order_id`가 한 줄에서는 에러를 내고 다음 줄에서는 동작하게 된다. `add`는 새 엔티티만 받고 `order.set(...)`이나 `insert(t, ...)` 안에만 나타나므로 부모는 언제나 스코프 안에 있다. 스파이크 0002와 0007의 어떤 유스케이스도 새 자식의 부모 키를 읽지 않는다(로드한 행, 이벤트, 자식 자신의 id를 읽는다). `version`이 값 없이 시작하는 것은 호환되는 방향이다: 에러는 나중에 값이 될 수 있지만 그 반대는 안 된다.
   - 기각: `UnloadedReference`(새 자식은 ref가 아니고, 그 클래스의 힌트는 행을 로드하라는 것이다). 변경을 만들 때 생성한 객체에 키를 채우기(불변성을 깨고, 두 부모에 추가한 자식은 어느 키가 이기는지 규칙이 필요해진다). 부모 키를 `==`에서 빼기(어떤 유스케이스도 필요로 하지 않은, #54 규칙의 예외). 대가: 생성한 자식과 나중에 그 행에 대해 만들어지는 스냅샷은 같지 않다. 서버 기본값을 가진 새 엔티티와 마찬가지다.
   - stub(방향. #27과 #50을 위해): `Order.stub(items=[...])` 안의 자식은 루트의 키를 가진다. `order_id=` 없이 단독으로 만든 `Item.stub()`은 그 키에 값이 없다(생성한 자식의 상태이고, 읽으면 같은 `UsageError`다). 지어낸 id를 갖지 않는다. 명시한 `order_id=`가 루트의 키와 다르면 `UsageError`다. stub은 로드한 스냅샷이므로, 로드한 스냅샷이 값이 없는 컬럼을 갖는 곳은 이곳뿐이다. 읽기 규칙은 여기에도 그대로 적용된다.
-  - `parent_fk` 컬럼을 이름으로 드는 `@invariant(fields=...)`는 `SealError`다(#9의 seal 단계): 이 컬럼은 결코 바뀌지 않고 `add` 전에는 값이 없으므로 보호할 것이 없다. `self.order_id`를 읽는 메서드 본문은 위의 읽기 규칙에 해당한다.
+  - `parent_fk` 컬럼, 기본 키, `version_column()`을 이름으로 드는 `@invariant(fields=...)`는 `SealError`다(#9 부분 E3, 메인테이너 2026-12-01): `.to()`가 이들을 모두 거부하므로 보호할 것이 없다. 부모 키는 `add` 전에는 값도 없다. `self.order_id`를 읽는 메서드 본문은 위의 읽기 규칙에 해당한다.
 - 미결: `Order.stub(...)`의 키워드는 타입 검사되지 않는다(#50). `@invariant` 메서드가 인스턴스에서 언제 실행되는지(생성 시, `.set` 시, 커밋 시)는 정하지 않았다(#91).
 
 **의존 로드: 선언형만, 제너레이터 없음**
@@ -1261,14 +1270,14 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 - 부분 `.where(...)`는 상수 술어를 받고 자신이 이어 가는 행의 단계에 접힌다(파라미터 자체의 선언 아래에서는 1단계). 로드한 값, 파라미터, `Now`에 달린 필터는 행 집합 로드다(`Load.after`, 단계 하나 더). 부분 `.where` 로드를 행 집합으로 대체하는 안은 기각했다. 그러면 모든 상수 필터가 왕복을 하나씩 치르게 되기 때문이다(§8.3). 그 술어 안의 날짜와 날짜-시각 상수는 seal에서 거부한다([ADR-0011](../adr/0011-row-set-loads.md)).
 
 **Python 전용 불변식 표시**
-- 결정: `@invariant(fields=lambda: (Order.status, ...))`로 보호 필드를 명시(문자열 대신 참조). 집합 기반 갱신이 해당 필드를 건드리면 seal 시점 에러. SQL로 표현 가능한 규칙은 `Check(...)`로 선언해 DB `CHECK` 제약으로 내리고, 이런 필드는 집합 갱신을 허용. `fields=`에 `parent_fk` 컬럼을 넣으면 `SealError`(#76, "생성 문법").
+- 결정: `@invariant(fields=lambda: (Order.status, ...))`로 보호 필드를 명시(문자열 대신 참조). 집합 기반 갱신이 해당 필드를 건드리면 seal 시점 에러. SQL로 표현 가능한 규칙은 `Check(...)`로 선언해 DB `CHECK` 제약으로 내리고, 이런 필드는 집합 갱신을 허용. `fields=`에 `parent_fk` 컬럼, 기본 키, `version_column()`을 넣으면 `SealError`: `.to()`가 이들을 모두 거부하므로 보호할 것이 없다(#76, "생성 문법". 메인테이너 2026-12-01). `fields=`는 임베디드 값 전체와 경로를 받고, `Index`는 경로만 받는다.
 - 탈출구: `.set(..., unsafe_bypass="사유")`. 사유는 ChangeSet과 감사 로그에 남는다.
 
 **모듈 경계 선언**
 - 결정: 패키지의 `__init__.py`에 `Module("billing", exposes=[...])`. 엔티티는 정의된 패키지의 모듈에 속한다. 로드 선언의 모듈 경계는 seal에서 검증하고, import 수준은 `platina contracts`가 생성한 import-linter 독립성 계약으로 검증.
 - 근거: import 그래프 분석은 import-linter가 이미 잘 한다. 직접 만들 이유가 없다.
 
-**seal 단계 ①**(#9 부분 E2, 메인테이너 2026-12-01. `platina.core.model.seal`). `seal_entities(registry)`는 `Registry`([ADR-0014](../adr/0014-explicit-registry.md))의 어노테이션과 지정자 람다를 평가하고, 선언들을 서로 대조해 검사한 뒤, seal된 엔티티 맵(`platina.core.schema.entities`)을 돌려준다. 첫 위반에서 `SealError`를 내며, 그 순서는 정해져 있다: 각 엔티티(어노테이션, 컬럼, 관계), 각 값, 각 이벤트, 그다음 클래스에 걸친 이름과 소유(`tests/unit/core/model/test_seal_order.py`). seal 자체는 I/O를 하지 않는다. seal이 실행하는 어노테이션과 람다는 사용자 코드이므로, 그 안의 import(그것들이 읽는 지연 import된 이름)는 거기서 일어난다.
+**seal 단계 ①**(#9 부분 E2, 메인테이너 2026-12-01. `platina.core.model.seal`). `seal_entities(registry)`는 `Registry`([ADR-0014](../adr/0014-explicit-registry.md))의 어노테이션과 지정자 람다를 평가하고, 선언들을 서로 대조해 검사한 뒤, seal된 엔티티 맵(`platina.core.schema.entities`)을 돌려준다. 첫 위반에서 `SealError`를 내며, 그 순서는 정해져 있다: 각 엔티티(어노테이션, 컬럼, 관계, 그다음 그 인덱스, 체크, 불변식을 선언 순서대로), 각 값, 각 이벤트, 그다음 클래스에 걸친 이름과 소유(`tests/unit/core/model/test_seal_order.py`). seal 자체는 I/O를 하지 않는다. seal이 실행하는 어노테이션과 람다는 사용자 코드이므로, 그 안의 import(그것들이 읽는 지연 import된 이름)는 거기서 일어난다.
 
 - **레지스트리 밖의 클래스**(ADR-0014)
   - 규칙: 선언이 닿는 클래스 - `fk` / `parent_fk`의 대상, `Id[E]`의 `E`, 관계의 엔티티, 임베디드 값이나 이벤트 필드의 값, 이벤트의 집계 루트 - 는 레지스트리의 클래스다. 그렇지 않으면 그 클래스와 모듈을 알려 주는 `SealError`다. 힌트는 원인에 따라 다르다: 그 모듈을 `App(modules=[...])`에 넣거나, 중첩된 클래스나 함수 안에서 정의한 클래스(`__qualname__`에 `.`이 있는 것)라면 모듈 수준에 선언하라는 것이다.
@@ -1298,18 +1307,22 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 - **소유**([ADR-0010](../adr/0010-writes-beyond-set.md) 제안 2와 5)
   - 규칙: 다음은 모두 두 선언을 알려 주는 `SealError`다 - 평범한 `fk` 위의 `owns_many`; 어느 `owns_many`도 가리키지 않거나 둘이 가리키는 `parent_fk`; `aggregate_root=True`가 없거나 `identity` 키를 쓰는 클래스의 `owns_many`; `parent_fk`를 가진 클래스가 집계 루트이거나, `owns_many`를 선언하거나, 두 번째 `parent_fk`를 가지는 것. 소유자가 아닌 다른 클래스를 대상으로 하는 `parent_fk`는 위의 관계 규칙이 다룬다. `parent_fk` 위의 `many_to_one(via=...)`은 허용한다.
   - 고정한 테스트: `tests/unit/core/model/test_seal_across.py`.
+- **`.desc()`와 `Ordering[O]`**(#9 부분 E3, 메인테이너 2026-12-01)
+  - 규칙: `Column.desc()`는 `Index`를 위해 내림차순의 컬럼인 `Ordering[O]`를 돌려준다. `Pred`와 같은 모양이다 - frozen이고, 필드로 동등성과 해시를 정하며, 공개 생성자가 없고, 소유자에 대해 공변이다(선언) - 하지만 피연산자가 아니고 `.desc()` / `.asc()`가 없다. 오름차순은 컬럼 그대로다. export하지 않는다. 호출에서 `.desc()`는 비교를 그 순서대로 따른다: `@value` / `@event`의 필드와 임베디드 값 전체, 그다음 컬럼 타입이 없는 컬럼은 `UsageError`다.
+  - 나중에: 쿼리의 `order_by`(§4.3)가 같은 타입을 받을 수 있다. 그때 소유자를 검사할지는 #52에서 정한다.
+  - 고정한 테스트: `tests/unit/core/expr/test_ordering.py`, `tests/unit/core/model/test_column_desc.py`, `tests/typing/pass_constraints.py`, `fail_constraints.py`.
+- **인덱스와 체크**(#9 부분 E3, 메인테이너 2026-12-01)
+  - 규칙: `Index(lambda: (...))`는 엔티티 자신의 컬럼과 정렬로 된 비어 있지 않은 튜플을 돌려준다(빈 튜플은 타입 에러이기도 하다): 임베디드 값 전체는 안 되고(그 부분을 `.path(...)`로 인덱싱한다), 방향과 상관없이 같은 컬럼을 두 번 쓸 수 없으며, 컬럼은 32개 이하다. `Check(lambda: ...)`는 엔티티의 컬럼으로 된 술어를 돌려준다. 한 `Meta`는 같은 인덱스나 체크를 되풀이하지 않는다. seal은 모양과 소유를 검사하지 쓸모를 검사하지는 않는다: 언제나 거짓인 체크, 키 하나만의 인덱스, 자기 자신과 비교한 컬럼은 통과한다. enum은 정렬할 수 있다. 텍스트로 저장한 enum은 그 문자열로 정렬된다.
+  - 이유: 타입은 소유자를 검사하지 않는다(§ "소유자를 검사하는 곳"). PostgreSQL 18.6은 33번째 컬럼을 거부하지만(54011) 같은 컬럼 두 번, 같은 인덱스 둘, 같은 체크 둘은 받아들인다. 이것들은 아무 의미가 없다.
+  - 고정한 테스트: `tests/unit/core/model/test_seal_constraints.py`, `test_entity_meta.py`.
+- **불변식**(#9 부분 E3, 메인테이너 2026-12-01)
+  - 규칙: `fields=lambda: (...)`는 엔티티의 컬럼으로 된 비어 있지 않은 튜플을 돌려준다. 임베디드 값 전체와 경로는 필드가 된다(`Index`와 다르다). 부모 키, 기본 키, `version_column()`은 필드가 되지 않는다(`.to()`가 이들을 거부한다: 보호할 것이 없다). 같은 필드를 두 번 쓸 수 없다(임베디드 값 전체와 그 부분도 포함한다). seal은 메서드 이름과 필드 경로를 저장한다. 그것들을 실행하는 것은 #91의 몫이고, 집합 변경은 단계 ④(#83 / #33)의 몫이다.
+  - 데코레이트할 때(`UsageError`): 호출할 수 없는 `fields=`. 평범한 함수가 아닌 모든 것(`staticmethod`, `classmethod`, `property`, `cached_property`, `partial`, 내장 함수). 코루틴 함수나 제너레이터 함수(언제나 참이다). 두 번 표시한 함수. 타입: `(self) -> bool`, 필드 하나 이상.
+  - 남은 빈틈: 모듈 수준 함수에 붙인 `@invariant`는 효과가 없다. 표시한 함수를 다른 래퍼(사용자 데코레이터)로 감싸면 표시가 가려진다.
+  - 고정한 테스트: `tests/unit/core/model/test_seal_constraints.py`, `test_constraints.py`.
 - **어노테이션과 람다**(메인테이너, 2026-12-01)
   - 규칙: seal은 모든 어노테이션을 평가한다. 정의되지 않은 이름, 또는 제네릭과 `type` 별칭을 거쳐 타입을 평가한 뒤에도 남은 따옴표는 `SealError`다(#9, C1 부분에 단 코멘트). 지정자 람다는 seal에서 실행된다. 람다가 내는 모든 `Exception`은 선언과 원래 예외의 타입을 알려 주는 `SealError`가 되고, 원래 예외를 `__cause__`로 두며 람다의 파일과 줄을 담는다.
   - 고정한 테스트: `tests/unit/core/model/test_seal_annotations.py`, `test_seal_lambdas.py`.
-
-**8.2가 #9에 남기는 항목**
-
-| 8.2의 위치 | 남은 일 | 근거 |
-|---|---|---|
-| **소유자를 검사하는 곳** | `Index`, `Check`, `@invariant(fields=...)`는 seal이 검증한다 | #9 체크리스트 |
-| **거부가 일어나는 시점.** | `Check`, `Index`, `@invariant(fields=...)` 람다는 seal이 어노테이션을 해석한 뒤에 평가한다: seal은 람다가 내는 모든 `Exception`을 잡아 엔티티, 선언, 원래 예외의 타입, 람다의 파일과 줄을 알려 주는 `SealError`를 내고, 원래 예외를 `__cause__`로 둔다(메인테이너, 2026-12-01) | #9 체크리스트 |
-| **값이 없는 컬럼은 읽으면 에러를 낸다** | `parent_fk` 컬럼을 이름으로 드는 `@invariant(fields=...)`는 `SealError`다(#9의 seal 단계) | - |
-| **Python 전용 불변식 표시** | `fields=`에 `parent_fk` 컬럼을 넣으면 `SealError`(#76, "생성 문법") | #9 체크리스트 |
 
 ### 8.3 정합성·트랜잭션
 
