@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=b3971a870ed0 translation-sha256=b772492514e8 -->
+<!-- i18n: source=docs/design/design.md source-sha256=b066c8d6770c translation-sha256=8399dbf0f784 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1138,7 +1138,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 | `@value`나 `@event`의 필드에 대한 비교(`Money.amount >= x`) | 빈틈 | 술어가 필요한 모든 곳에서 거부 | 술어가 필요한 모든 곳에서 거부 | 호출 | `tests/typing/pass_comparisons.py` | - |
 | null을 허용하지 않는 컬럼과 비교한 옵셔널 타입의 값(`Order.number == s`, `s: str \| None`) | 빈틈 | 통과 | 거부; 술어가 필요한 곳에서 | 호출 | - | - |
 | 잘못된 타입의 멤버를 포함한 union 타입의 값(`Order.amount == v`, `v: Decimal \| int`) | 빈틈 | `Pred[Order] \| bool`; 술어가 필요한 곳에서는 둘 다 거부한다 | `bool`; 술어가 필요한 곳에서는 둘 다 거부한다 | 호출 | - | - |
-| `Col[object]` 컬럼의 `is_null()` | 빈틈 | 거부 | 통과 | seal | - | #9의 타입 매핑; #88 |
+| `Col[object]` 컬럼의 `is_null()` | 빈틈 | 거부 | 통과 | 호출; seal | `tests/unit/core/model/test_column_null.py` | #9의 타입 매핑; #88 |
 | `Order.ref(user.id)` | 빈틈 | 통과 | 통과 | - | `tests/typing/pass_entities.py` | - |
 | 엔티티의 서브클래스(`class SubOrder(Order, table="sub_orders")`) | 빈틈 | 통과 | 통과 | 클래스 생성 | `tests/typing/pass_entities.py` | - |
 | 이벤트 필드의 필드 지정자(`note: Col[str] = column()`) | 빈틈 | 통과 | 통과 | 클래스 생성 | `tests/typing/pass_events.py` | - |
@@ -1167,7 +1167,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
     - `@value`나 `@event`의 필드에 대한 비교(`Money.amount >= x`)는 두 체커 모두에게 `Pred[Money]`이고, 술어가 필요한 모든 곳에서 거부되며, 그런 필드의 `.to()` / `.add()`처럼 연산자에서 `UsageError`다(`tests/typing/pass_comparisons.py`가 이를 통과하는 경우로 고정한다).
     - null을 허용하지 않는 컬럼과 비교한 옵셔널 타입의 값(`Order.number == s`, `s: str | None`)은 술어가 필요한 곳에서 pyright가 받아들이고 mypy가 거부하며(스파이크 0008 N10e/f), `None` 값은 런타임에 잡힌다.
     - 마찬가지로 잘못된 타입의 멤버를 포함한 union 타입의 값(`Order.amount == v`, `v: Decimal | int`)은 pyright에는 `Pred[Order] | bool`, mypy에는 `bool`이며, 술어가 필요한 곳에서는 둘 다 거부한다(메인테이너, 2026-12-01. 어느 오버로드 형태로도 두 경우 모두 닫히지 않는다).
-    - `Col[object]` 컬럼의 `is_null()`은 pyright만 거부하며, `Col[object]` 필드는 거기까지 가지 않는다: 타입 매핑에 `object`의 컬럼 타입이 없으므로 seal이 그 선언을 거부한다(#9의 타입 매핑. 다른 컬럼 타입을 선언하는 API는 #88).
+    - `Col[object]` 컬럼의 `is_null()`은 pyright만 거부한다. 타입 매핑에 `object`의 컬럼 타입이 없으므로 런타임에는 그 호출이 `UsageError`이고, seal도 그 선언을 거부한다(#9의 타입 매핑. 다른 컬럼 타입을 선언하는 API는 #88).
 - #9 엔티티와 이벤트의 남은 빈틈, 받아들임(메인테이너, 2026-11-30). 각각이 빠져나가는 규칙은 런타임에 강제된다:
   - `Order.ref(user.id)`는 타입 검사를 통과한다. `ref`는 `UUID`를 받고 `Id[User]`도 `UUID`이기 때문이다(`tests/typing/pass_entities.py`가 이를 통과하는 경우로 고정한다).
   - 엔티티의 서브클래스(`class SubOrder(Order, table="sub_orders")`)는 타입 검사를 통과하고, 정의할 때 `UsageError`다. 타입으로 거부하려면 모든 엔티티에 `@final`이 필요하다(`tests/typing/pass_entities.py`가 이를 통과하는 경우로 고정한다).
@@ -1283,6 +1283,8 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 | **쓰기 문법: 로드한 행에는 `.set`, 새 행에는 `insert`, 그리고 `.delete()`** | `owns_many`를 선언한 `identity` 키 루트는 Phase 1a에서 `SealError`다 | ADR-0010 |
 | **집계 경계: `aggregate_root`와 `owns_many`** | seal은 선언들을 서로 대조해 검사한다 - 평범한 `fk` 위의 `owns_many`, 어느 `owns_many`도 가리키지 않거나 둘이 가리키거나 다른 클래스를 대상으로 하는 `parent_fk`, `aggregate_root=True`가 없는 클래스의 `owns_many`, 그리고 `parent_fk`를 가진 클래스가 집계 루트이거나 자식을 소유하거나 두 번째 `parent_fk`를 가지면 `SealError`다 | ADR-0010 |
 | **Python 전용 불변식 표시** | `fields=`에 `parent_fk` 컬럼을 넣으면 `SealError`(#76, "생성 문법") | #9 체크리스트 |
+| **enum 컬럼은 멤버의 값을 저장한다** | seal은 `str`이 아닌 멤버 값을 가진 enum의 컬럼을 거부한다(#9의 레지스트리 부분) | #9 E1 부분(메인테이너, 2026-12-01) |
+| **enum 컬럼은 멤버의 값을 저장한다** | seal은 #25가 타입 이름을 정할 때까지 `enum_as="native"`를 거부한다(#9의 레지스트리 부분) | #9 E1 부분(메인테이너, 2026-12-01) |
 
 ### 8.3 정합성·트랜잭션
 

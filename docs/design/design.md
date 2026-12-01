@@ -1138,7 +1138,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 | a comparison on a field of a `@value` or an `@event` (`Money.amount >= x`) | gap | rejected wherever a predicate is required | rejected wherever a predicate is required | the call | `tests/typing/pass_comparisons.py` | - |
 | an optional-typed value compared with a non-null column (`Order.number == s`, `s: str \| None`) | gap | passes | rejected by mypy where a predicate is required | the call | - | - |
 | a value typed as a union with a member of the wrong type (`Order.amount == v`, `v: Decimal \| int`) | gap | `Pred[Order] \| bool`; rejected by both where a predicate is required | `bool`; rejected by both where a predicate is required | the call | - | - |
-| `is_null()` on a `Col[object]` column | gap | rejects | passes | seal | - | #9's type mapping; #88 |
+| `is_null()` on a `Col[object]` column | gap | rejects | passes | the call; seal | `tests/unit/core/model/test_column_null.py` | #9's type mapping; #88 |
 | `Order.ref(user.id)` | gap | passes | passes | - | `tests/typing/pass_entities.py` | - |
 | A subclass of an entity (`class SubOrder(Order, table="sub_orders")`) | gap | passes | passes | class creation | `tests/typing/pass_entities.py` | - |
 | A field specifier on an event field (`note: Col[str] = column()`) | gap | passes | passes | class creation | `tests/typing/pass_events.py` | - |
@@ -1167,7 +1167,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
     - a comparison on a field of a `@value` or an `@event` (`Money.amount >= x`) is a `Pred[Money]` to both checkers, rejected wherever a predicate is required, and a `UsageError` at the operator, as `.to()` / `.add()` on such a field (`tests/typing/pass_comparisons.py` pins it as passing);
     - an optional-typed value compared with a non-null column (`Order.number == s`, `s: str | None`) is accepted by pyright and rejected by mypy where a predicate is required (spike 0008 N10e/f), and a `None` value is caught at run time;
     - likewise a value typed as a union with a member of the wrong type (`Order.amount == v`, `v: Decimal | int`) is `Pred[Order] | bool` to pyright and `bool` to mypy, rejected by both where a predicate is required (maintainer, 2026-12-01; no overload shape closes either case);
-    - `is_null()` on a `Col[object]` column is rejected by pyright only, and a `Col[object]` field never gets that far: the type mapping has no column type for `object`, so seal rejects the declaration (#9's type mapping; a declaration API for other column types is #88).
+    - `is_null()` on a `Col[object]` column is rejected by pyright only; at run time the call is a `UsageError`, since the type mapping has no column type for `object`, and seal rejects the declaration (#9's type mapping; a declaration API for other column types is #88).
 - Residual gaps of #9's entities and events, accepted (maintainer, 2026-11-30); the rule each one slips past is enforced at run time:
   - `Order.ref(user.id)` type-checks, because `ref` takes a `UUID` and an `Id[User]` is one (`tests/typing/pass_entities.py` pins it as passing).
   - A subclass of an entity (`class SubOrder(Order, table="sub_orders")`) type-checks and is a `UsageError` when it is defined; rejecting it by type would need `@final` on every entity (`tests/typing/pass_entities.py` pins it as passing).
@@ -1283,6 +1283,8 @@ On highly contended tables, serialization failures and retries increase. Two kin
 | **Write syntax: `.set` for loaded rows, `insert` for new rows, `.delete()`** | an `identity`-key root that declares `owns_many` is a `SealError` in Phase 1a | ADR-0010 |
 | **Aggregate boundaries: `aggregate_root` and `owns_many`** | seal checks the declarations against each other - an `owns_many` over a plain `fk`, a `parent_fk` that no `owns_many` names, that two name or that targets another class, `owns_many` on a class without `aggregate_root=True`, and a class with a `parent_fk` that is an aggregate root, owns children or has a second `parent_fk` are `SealError`s | ADR-0010 |
 | **Marking Python-only invariants** | A `parent_fk` column in `fields=` is a `SealError` (#76, "Creation syntax") | #9 checklist |
+| **An enum column stores its members' values** | seal rejects a column of an enum with a member value that is not a `str` (#9's registry part) | #9 part E1 (maintainer, 2026-12-01) |
+| **An enum column stores its members' values** | seal rejects `enum_as="native"` until #25 names the type (#9's registry part) | #9 part E1 (maintainer, 2026-12-01) |
 
 ### 8.3 Consistency and transactions
 
