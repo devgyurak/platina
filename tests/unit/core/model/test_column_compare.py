@@ -13,7 +13,8 @@ Rejected with a ``UsageError`` naming the root owner (``entity``) and the dotted
 (``field``) - for a field of a ``@value`` / ``@event`` on the right, that field's owner (the
 cause; maintainer, 2026-12-01) - in this order: (1) a field of a ``@value`` / ``@event``, any comparison on a whole
 embedded value (either side), ordering on an enum column (either side, also behind a ``NewType``
-of an enum); (2) ``None`` - on a
+of an enum); (2) ``None`` - on a column of a type with no column type every operator says
+Phase 1a has no column type, with the type mapping's hint, before any null-test advice; on a
 nullable column ``==`` / ``!=`` name ``is_null()`` / ``is_not_null()`` and an ordering says it is
 never true in SQL, on a non-null column every operator says the column is never NULL and gives no
 null-test advice; (3) a predicate as the operand, before the value type; (4) a value that is not a
@@ -44,7 +45,7 @@ from tests.support.comparisons import (
     compare,
 )
 from tests.support.fields import Money
-from tests.support.mapping import NON_TEXT_ENUM_HINT
+from tests.support.mapping import GENERIC_HINT, NON_TEXT_ENUM_HINT
 from tests.support.operations import declare_holder_of_undefined_part
 
 OPS = ["eq", "ne", "lt", "le", "gt", "ge"]
@@ -550,3 +551,41 @@ def test_comparison_on_a_field_of_an_event_hint_names_no_path(make):
         make()
     assert "path(" not in str(raised.value.hint)
     assert "an entity's column" in str(raised.value.hint)
+
+
+@pytest.mark.parametrize(
+    ("column", "name"),
+    [
+        (Sheet.maybe_level, "maybe_level"),
+        (Sheet.maybe_hollow, "maybe_hollow"),
+        (Sheet.maybe_anything, "maybe_anything"),
+    ],
+    ids=["int-enum", "enum-without-members", "object"],
+)
+@pytest.mark.parametrize("op", OPS)
+def test_nullable_column_without_a_column_type_compared_with_none_says_no_column_type(
+    op, column, name
+):
+    # when / then
+    with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
+        compare(op, column, None)
+    assert (raised.value.entity, raised.value.field) == (Sheet, name)
+
+
+@pytest.mark.parametrize(
+    ("column", "hint"),
+    [
+        (Sheet.maybe_level, NON_TEXT_ENUM_HINT),
+        (Sheet.maybe_hollow, GENERIC_HINT),
+        (Sheet.maybe_anything, GENERIC_HINT),
+    ],
+    ids=["int-enum", "enum-without-members", "object"],
+)
+@pytest.mark.parametrize("op", ["eq", "ne"])
+def test_nullable_column_without_a_column_type_compared_with_none_gives_the_mappings_hint(
+    op, column, hint
+):
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        compare(op, column, None)
+    assert raised.value.hint == hint

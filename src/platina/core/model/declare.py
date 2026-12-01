@@ -637,6 +637,12 @@ def _reject_non_entity_target(cls: type[object], name: str, written: str, target
         )
 
 
+def relation_shape(kind: RelationKind, shape: object, /) -> tuple[object, ...] | None:
+    """``(E,)`` when ``shape`` (``T`` of ``Rel[T]`` / ``Owned[T]``) has exactly the shape ``kind``
+    takes, else ``None``; seal reruns it on the evaluated annotation."""
+    return _one_row(shape) if kind == "many_to_one" else _list_of_one(shape)
+
+
 def _list_of_one(shape: object) -> tuple[object, ...] | None:
     """``(E,)`` for exactly ``list[E]`` with ``E`` a name, else ``None``."""
     args = typing.get_args(shape)

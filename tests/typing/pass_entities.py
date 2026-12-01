@@ -6,7 +6,9 @@ owned child; an entity is hashable (``frozen_default``); the five ``Entity`` met
 final signatures; ``Op`` and ``Pred`` are covariant in their owner.
 
 The accepted residual gaps (design 8.2): ``Order.ref`` takes a ``UUID``, so an ``Id[User]`` passes;
-a subclass of an entity type-checks and is rejected when it is defined.
+a subclass of an entity type-checks and is rejected when it is defined; two ``version_column()``
+fields type-check and are rejected when the class is defined; ``Id[E]`` of a class that is not an
+entity (a ``@value``, ``int``) type-checks on an entity and is a ``SealError``.
 """
 
 from datetime import datetime
@@ -65,6 +67,18 @@ class SubOrder(Order, table="sub_orders"):  # the accepted residual gap: rejecte
     label: Col[str]
 
 
+class Revised(Entity, table="revised"):  # the accepted gap: rejected when defined
+    id: Col[Id[Revised]] = pk()
+    version: Col[int] = version_column()
+    revision: Col[int] = version_column()
+
+
+class Keyed(Entity, table="keyed"):  # the accepted gap: a SealError
+    id: Col[Id[Keyed]] = pk()
+    money_id: Col[Id[Money]]
+    int_id: Col[Id[int]]
+
+
 class Base: ...
 
 
@@ -91,6 +105,15 @@ def entities(uid: Id[User], user: User, u: UUID, p: Pred[Order]) -> None:
     assert_type(Order.where(p), RowSet[Order])
 
     assert_type(Order.ref(user.id), Order)  # the accepted residual gap: an Id[User] is a UUID
+
+
+def gaps(revised: Revised, keyed: Keyed) -> None:
+    assert_type(Revised.revision, Column[Revised, int])
+    assert_type(revised.revision, int)
+    assert_type(Keyed.money_id, Column[Keyed, Id[Money]])
+    assert_type(Keyed.int_id, Column[Keyed, Id[int]])
+    assert_type(keyed.money_id, Id[Money])
+    assert_type(keyed.int_id, Id[int])
 
 
 def op_covariant(op: Op[Sub]) -> Op[Base]:

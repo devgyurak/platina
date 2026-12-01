@@ -43,14 +43,16 @@ _ORDERING: tuple[CompareOp, ...] = ("lt", "le", "gt", "ge")
 
 def compare(ref: ColumnRef, op: CompareOp, other: object, kind_of: KindOf) -> Pred[Any]:
     """The shared run-time body of the six operators. Checks, in order: the kind of either
-    column (a field of a value or an event, a whole embedded value, enum ordering), ``None``, an
-    operand that is not a column, and the value type (maintainer, 2026-12-01)."""
+    column (a field of a value or an event, a whole embedded value, enum ordering), ``None`` -
+    after the column type: a column with no column type takes no operation - an operand that is
+    not a column, and the value type (maintainer, 2026-12-01)."""
     operation = f"{field_label(ref)} {_SYMBOLS[op]}"
     _reject_compared_kind(ref, op, operation, kind_of)
     right_ref = _column_ref(other)
     if right_ref is not None:
         _reject_compared_kind(right_ref, op, operation, kind_of)
     if other is None:
+        column_value_class(ref, operation)
         _, nullable = without_none(declared_type(ref, operation=operation))
         if op not in ("eq", "ne") and nullable:
             raise usage(
@@ -112,6 +114,7 @@ def in_values(ref: ColumnRef, values: tuple[object, ...], kind_of: KindOf) -> Pr
     _reject_compared_kind(ref, "eq", operation, kind_of)
     for value in values:
         if value is None:
+            column_value_class(ref, operation)
             _, nullable = without_none(declared_type(ref, operation=operation))
             raise usage(
                 ref,

@@ -9,7 +9,9 @@ dotted field path (``field``): ``None`` among the values (nullable or not), a va
 
 Order: the kind rules first (also with no values), then ``None`` and a predicate, value by value,
 then the column type (also with no values) and the type of each value. ``None`` says the column
-takes no ``None``; on a nullable column the hint names ``is_null()``, on a non-null one it says
+takes no ``None``, after the column type: a nullable column of a type with no column type says
+Phase 1a has no column type (with the type mapping's hint), never ``is_null()``; on another
+nullable column the hint names ``is_null()``, on a non-null one it says
 the column is never NULL and gives no null-test advice.
 """
 
@@ -23,6 +25,7 @@ from platina.core.expr.pred import build_pred
 from platina.core.expr.refs import ColumnRef
 from tests.support.comparisons import Color, Sheet, Stamp, Stamped, Tone, sample_predicate
 from tests.support.fields import Money
+from tests.support.mapping import GENERIC_HINT, NON_TEXT_ENUM_HINT
 from tests.support.operations import untyped
 
 
@@ -226,3 +229,21 @@ def test_column_in_with_no_values_on_a_column_without_a_column_type_raises_usage
     with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
         untyped(Sheet.anything).in_(*nothing)
     assert (raised.value.entity, raised.value.field) == (Sheet, "anything")
+
+
+@pytest.mark.parametrize(
+    ("column", "name", "hint"),
+    [
+        (Sheet.maybe_level, "maybe_level", NON_TEXT_ENUM_HINT),
+        (Sheet.maybe_hollow, "maybe_hollow", GENERIC_HINT),
+        (Sheet.maybe_anything, "maybe_anything", GENERIC_HINT),
+    ],
+    ids=["int-enum", "enum-without-members", "object"],
+)
+def test_column_in_none_on_a_nullable_column_without_a_column_type_says_no_column_type(
+    column, name, hint
+):
+    # when / then
+    with pytest.raises(UsageError, match="Phase 1a has no column type") as raised:
+        untyped(column).in_(None)
+    assert (raised.value.entity, raised.value.field, raised.value.hint) == (Sheet, name, hint)

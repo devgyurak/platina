@@ -175,6 +175,7 @@ def _declare(cls: type[Entity], table: object, aggregate_root: object) -> None:
     cols = tuple(item for item in checked if not is_relation_field(item))
     specs = tuple(col.spec() for col in cols)
     key = _key_index(cls, names, specs)
+    _reject_second_version(cls, names, specs)
     _reject_key_generation(cls, names[key], specs[key])
     layout = _layout(cls, checked_table, checked_root, names, specs, key)
     _claim(cls, cols, relations, layout)
@@ -235,6 +236,20 @@ def _key_index(cls: type[object], names: tuple[str, ...], specs: tuple[FieldSpec
             hint='declare the key once: `id: Col[Id[Order]] = pk()` (or pk(generated="identity"))',
         )
     return keys[0]
+
+
+def _reject_second_version(
+    cls: type[object], names: tuple[str, ...], specs: tuple[FieldSpec, ...]
+) -> None:
+    """At most one ``version_column()`` field (maintainer, 2026-12-01)."""
+    versions = [names[index] for index, spec in enumerate(specs) if spec.kind == "version"]
+    if len(versions) > 1:
+        raise UsageError(
+            f"{cls.__qualname__} has more than one version_column() field ({', '.join(versions)})",
+            entity=cls,
+            field=versions[1],
+            hint="keep one version: `version: Col[int] = version_column()`",
+        )
 
 
 def _reject_key_generation(cls: type[object], name: str, spec: FieldSpec) -> None:
@@ -299,6 +314,12 @@ def _is_parameter(spec: FieldSpec) -> bool:
     """Whether the constructor takes the field: not a key, a version, a server default or the
     parent key of an owned child (ADR-0003 Decision 2, #49)."""
     return spec.kind in ("column", "fk", "embedded") and spec.server_default is None
+
+
+def layout_of(cls: type[object], /) -> Layout:
+    """The layout an entity class was declared with (seal reads it); a ``UsageError`` for
+    ``Entity`` itself or a class that skipped the class-creation checks."""
+    return _layout_of(cls)
 
 
 # --------------------------------------------------------------------------- instances

@@ -56,6 +56,15 @@ def type_name(tp: object) -> str:
         return " | ".join(type_name(arg) for arg in typing.get_args(tp))
     if tp is types.NoneType:
         return "None"
+    if isinstance(tp, typing.NewType):  # `N1`, not `__main__.N1`
+        return tp.__name__
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin is typing.Literal:
+        return f"Literal[{', '.join(repr(arg) for arg in args)}]"
+    if origin is typing.Annotated:  # `Annotated[User, ...]`: metadata is user data, never repr'd
+        return f"Annotated[{type_name(args[0])}, ...]"
+    if isinstance(origin, type) and args:
+        return f"{origin.__qualname__}[{', '.join(type_name(arg) for arg in args)}]"  # Id[Order]
     return tp.__qualname__ if isinstance(tp, type) else repr(tp)
 
 

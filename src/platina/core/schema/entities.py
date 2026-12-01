@@ -1,0 +1,119 @@
+"""The sealed entity map: what seal resolved about the entities and events of an app.
+
+Seal's pure checks (``platina.core.model.seal``) build it from a ``Registry`` (ADR-0014), and the
+packages below the declarations read it as an argument - the planner, ``sql``, the driver's
+adapters, ``migrate`` (ADR-0012 point 3; ADR-0014 point 7). It holds frozen metadata and the
+classes as plain ``type`` objects, never a declaration object or the registry. An embedded value
+is expanded into one column per field of its value class, named with the field's ``prefix``.
+"""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from platina.core.schema.mapping import ColumnType
+from platina.core.schema.types import Generated
+
+type _Class = type[object]
+"""A class held by the map (``ColumnInfo`` has a field named ``type``)."""
+
+type ColumnRole = Literal["column", "pk", "fk", "parent_fk", "version"]
+"""What a column is to its entity; an embedded value's parts are plain columns."""
+
+type RelationKind = Literal["many_to_one", "one_to_many", "owns_many"]
+"""The specifier a relation was declared with."""
+
+
+@dataclass(frozen=True, slots=True)
+class ColumnInfo:
+    """One column of an entity's table."""
+
+    name: str
+    """The SQL column name: the field name, or the embedded field's prefix and the part's name."""
+    path: tuple[str, ...]
+    """The field path on the entity: ``("status",)``, ``("total", "amount")`` for a part."""
+    type: ColumnType
+    nullable: bool
+    role: ColumnRole
+    references: _Class | None = None
+    """The entity an ``fk`` / ``parent_fk`` points to."""
+    generated: Generated | None = None
+    """How the primary key of a new row is filled."""
+
+
+@dataclass(frozen=True, slots=True)
+class RelationInfo:
+    """A relation of an entity, resolved."""
+
+    name: str
+    kind: RelationKind
+    target: type[object]
+    """The related entity: the one row of ``many_to_one``, the child of a collection."""
+    key: tuple[str, ...]
+    """The key column's field path: on the declaring entity for ``many_to_one``, on the child
+    otherwise."""
+    nullable: bool = False
+    """``Rel[E | None]``: a ``many_to_one`` over a nullable key."""
+    order_by: tuple[str, ...] | None = None
+    """The child's field path a collection is ordered by."""
+
+
+@dataclass(frozen=True, slots=True)
+class EntityInfo:
+    """An entity and its table."""
+
+    cls: type[object]
+    table: str
+    aggregate_root: bool
+    key: str
+    """The primary key's column name."""
+    columns: tuple[ColumnInfo, ...]
+    relations: tuple[RelationInfo, ...]
+    root: type[object] | None = None
+    """The aggregate root of an owned child (through its ``parent_fk``)."""
+
+    def column(self, *path: str) -> ColumnInfo:
+        """The column at the field path ``path``; a ``KeyError`` when there is none."""
+        for info in self.columns:
+            if info.path == path:
+                return info
+        raise KeyError(".".join(path))
+
+    def relation(self, name: str, /) -> RelationInfo:
+        """The relation ``name``; a ``KeyError`` when there is none."""
+        for info in self.relations:
+            if info.name == name:
+                return info
+        raise KeyError(name)
+
+
+@dataclass(frozen=True, slots=True)
+class EventInfo:
+    """An event and the aggregate it belongs to."""
+
+    cls: type[object]
+    aggregate: type[object]
+    """The aggregate root entity."""
+    aggregate_field: str
+    """The event's field that holds the root's key."""
+
+
+@dataclass(frozen=True, slots=True)
+class EntityMap:
+    """The entities and events of an app, in registry order."""
+
+    entities: tuple[EntityInfo, ...]
+    events: tuple[EventInfo, ...] = ()
+
+    def entity(self, cls: type[object], /) -> EntityInfo:
+        """The entity ``cls``; a ``KeyError`` when it is not part of the map."""
+        for info in self.entities:
+            if info.cls is cls:
+                return info
+        raise KeyError(cls.__qualname__)
+
+    def event(self, cls: type[object], /) -> EventInfo:
+        """The event ``cls``; a ``KeyError`` when it is not part of the map."""
+        for info in self.events:
+            if info.cls is cls:
+                return info
+        raise KeyError(cls.__qualname__)

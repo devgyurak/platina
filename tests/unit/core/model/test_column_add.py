@@ -7,7 +7,8 @@ stripped, ``type`` aliases resolved, unions flattened). Rejected at the call wit
 an ``@event`` (only an entity's row is written); a key, an ``fk``, a parent
 key, ``version_column()`` or a whole embedded value (the types accept the ``Col[int]`` ones, the
 run-time rule stays); a nullable number (NULL + n is NULL); any other value type (a ``NewType``
-of ``int`` included: the value type is exactly a number or not), checked
+of ``int`` included: the value type is exactly a number or not; the message names a ``NewType``
+by its name, not its module), checked
 before nullability so ``Col[str | None]`` reports the non-numeric error; a path whose field type
 is not defined yet (the ``declared_type`` error, naming the root owner and the dotted path).
 """
@@ -263,3 +264,10 @@ def test_column_add_through_a_path_to_a_field_of_undefined_type_names_the_root_a
     with pytest.raises(UsageError) as raised:
         holder.box.path(box.inner).add(1)
     assert (raised.value.entity, raised.value.field) == (holder, "box.inner")
+
+
+def test_column_add_on_a_new_type_message_names_the_new_type_without_its_module():
+    # when / then
+    with pytest.raises(UsageError) as raised:
+        untyped(Ledger.user_no).add(1)
+    assert raised.value.args[0] == "Ledger.user_no cannot be incremented: its type is UserNo"
