@@ -2,7 +2,8 @@
 
 - Status: Proposed
 - Date: 2026-11-26
-- Related: design sections 4.2 (`pk(generated=...)`, "Client-generated IDs are the default"),
+- Related: spike 0005 (`docs/spikes/0005-entity-key-generators.md`, the measurements of Decision
+  4); design sections 4.2 (`pk(generated=...)`, "Client-generated IDs are the default"),
   7.3, 8.3 (internal-table rule), 9.2, 9.5; ADR-0002 (injected ID source), ADR-0003 (its
   `pk(generated="uuid7")` example); spike 0003 (`docs/spikes/0003-ssi-internal-tables.md`, A6,
   A7, C3); issues #3, #58, #65
@@ -33,8 +34,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   the rightmost leaf (the order it inserted one command earlier), 32 workers inserted with no pause,
   the table had 100,000 rows and no foreign keys, and the pattern needs the same command to read the
   right edge **and** insert into the same index. A read conflicts only while its row is within about
-  one leaf's worth of the newest inserts into that index; how fast that window closes as rows age
-  was not measured.
+  one leaf's worth of the newest inserts into that index (measured since, below: gone from 384
+  commits on).
 - **Foreign keys reach the same edge without any read in the use case** (A7, fixed
   interleavings, added after the first version of this ADR; reproduced in round 3): a child
   INSERT's FK check (`SELECT 1 FROM ONLY <parent> x WHERE id = $1 FOR KEY SHARE OF x`, with the
@@ -48,7 +49,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   rows in the reproducer's probe) the check is a sequential scan with a relation-level lock, and
   every order fails with uuid4 parents too - the small-table case of spike 0003 item 4b, which no
   key generator fixes. Creating an aggregate root with owned children is the most common write,
-  so the foreign-key case may matter more than C3's read-then-insert; its rate was not measured.
+  so its rate was the open question. Measured since (below): harmless at 100 commands per second,
+  unlike a read of a recent row, and high under closed-loop load and at 1,000 commands per second.
 - The conflicting transactions in A6, A7 and C3 touch disjoint rows: the failures are false
   conflicts, retried (safe by design 8.3) and, under sustained concurrency, ending in
   `RetryExhausted` - a command failure the caller sees, caused by the key generator. (Spike
@@ -56,14 +58,35 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   user's latest orders and inserts one, but through the `(user_id, id)` index, partly as true
   conflicts and partly from page granularity; a uuid4 primary key would not change that, so D is
   not evidence here.)
-- Not measured: uuid4 itself beyond C3/A6 (its ~0.1 % is at 100k rows, about 400 leaves; small
-  tables with random keys share few leaves, and A5 adds relation locks from sequential scans);
-  the insert-side cost of random keys on this stack (page splits, WAL after each checkpoint,
-  cache misses once the index exceeds `shared_buffers`) - measured by the 9.5 item (#65); how common
-  the pattern is in real use cases. REPEATABLE READ is not affected (it has no SSI).
+- **Measured since (spike 0005, #65; key cells reproduced on 2026-12-24).** 40001 / `RetryExhausted`:
+  - "Create a parent and its children" in the engine's shape, closed loop: uuid7 15 / 53 / 76 % of
+    attempts and 0.2 / 9 / 33 % of commands at 8 / 32 / 64 workers; uuid4 at most 0.08 % and none.
+  - At a fixed 100 commands per second that command is harmless with both keys (uuid7 about 0.1 %,
+    none exhausted), but "load a recent aggregate, insert a child" is not: with 5 ms between the two
+    round trips uuid7 lost 0.7 % of commands, with 20 ms 66 %; reading a recent row and inserting
+    lost 8 % and 58 %. uuid4 lost none in any cell. With no time between the round trips (a client on
+    the database's machine) uuid7 lost 3 of 24,040 commands, without one saturated run that lost 343 of
+    12,057. Nothing between 0 and 5 ms was measured.
+  - Those two commands always touch the newest row of the table: the worst case for a recent row, not an
+    application rate.
+  - The window is about one index leaf: no relief within 16 commits, none left from 384, about 4 seconds
+    at 100 inserts per second.
+  - uuid4's insert cost with the index at about 1x `shared_buffers`: 5x the WAL per insert at 1,000
+    inserts per second (full-page images; the same without them), 60 % of uuid7's inserts per second
+    one row per transaction, 47 % in batches of 100. By the criterion the spike fixed before
+    its runs (above 1.5x, below 80 %) that is a **large** cost. **At 10x it is not measured**: the host
+    ran out of memory.
+- Still not measured: uuid4 on small tables (random keys share few leaves there, and A5 adds relation
+  locks from sequential scans); cache misses once the index exceeds `shared_buffers` (the 10x size); how
+  common commands on just-created rows are in real use cases. REPEATABLE READ is not affected (it has no
+  SSI).
 
 ## Decision
-Proposed, for the maintainer to decide **after** the measurements of point 4 (#65):
+Proposed. The measurements of point 4 are in, except the 10x size; read against the maintainer's rule
+on #65 (failures visible at about 100 commands per second: accept the uuid4 default, then weigh its
+insert cost) they point to it. Of the two findings that point 4 says would favour keeping uuid7, one
+came out: uuid4's insert cost is large at 1x. The other did not: the window does not close within a few
+inserts. The proposal keeps uuid4 because its cost is insert speed and WAL, and uuid7's is failed commands:
 1. **The default entity key becomes a random UUID (v4), still client-generated**: `pk()` means
    `pk(generated="uuid4")`; `generated="uuid7"` and `generated="identity"` stay available as
    explicit choices, documented as "ever-increasing: under SERIALIZABLE, commands that read
@@ -77,7 +100,8 @@ Proposed, for the maintainer to decide **after** the measurements of point 4 (#6
 3. Indexes on other ever-increasing columns (timestamps, sequences; e.g. 4.2's
    `Index(user_id, created_at.desc())`) keep the right-edge pattern; 7.3 documents it, and the
    per-use-case retry metric makes it visible. This ADR cannot remove it.
-4. **Before acceptance**, three durable-profile measurements (a 9.5 item, #65): uuid4 vs uuid7
+4. **Before acceptance** (done in spike 0005, except the insert cost at 10x, which the maintainer
+   may ask for or accept as unknown), three durable-profile measurements (a 9.5 item, #65): uuid4 vs uuid7
    insert rate and WAL bytes per insert with the index at about 1x and 10x `shared_buffers`; the
    conflict window - C3 with the "recent" row aged by N inserts, as a curve; and a "create a parent
    and its children" load with a real foreign key (A7 under concurrency), uuid7 vs uuid4: 40001 per
@@ -115,7 +139,9 @@ Proposed, for the maintainer to decide **after** the measurements of point 4 (#6
   carries a decision most users cannot make without this ADR, which is why it is not proposed,
   but it fits "configuration never changes meaning" best and is cheap to state.
 - **A time-bucketed key** (a coarse prefix such as the minute, then random bits): keeps some
-  locality and most of the spread; a custom format, measurable with point 4's setup.
+  locality and most of the spread. Measured without a gap between the round trips: at most 0.11 % of
+  commands exhausted under closed-loop load, against none with uuid4; insert cost not measured. A
+  custom format.
 - **Leave it to REPEATABLE READ**: gives up write-skew protection (spike 0003 D: REPEATABLE READ
   broke the pocket invariant in 2-4 of 30 runs).
 
@@ -133,3 +159,6 @@ Proposed, for the maintainer to decide **after** the measurements of point 4 (#6
   in two orders, while the parent is read by an index scan) and drops "no foreign keys, not
   measured" from C3's scope; Decision 4 gains a third measurement (the rate of the foreign-key
   case). The direction is unchanged.
+- 2026-12-24 - spike 0005's results added to Context, Decision and Alternatives, and the sentences they
+  answer corrected. The direction is unchanged and follows the rule fixed on #65, although uuid4's insert
+  cost came out large at 1x, which point 4 counts for uuid7; the cost at 10x is still open.

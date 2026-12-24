@@ -165,6 +165,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   links the write-up; §4.3 / 4.4 / 4.7 / 4.8 / 8.2 change with the two follow-up ADRs (#60 point 4,
   #59 point 2), the second of which also decides whether row sets replace partial `.where`
   loads.
+- Spike 0005 (#65, design 9.5; PostgreSQL 18): entity key generators before ADR-0007. Write-up
+  `docs/spikes/0005-entity-key-generators.md`. At 100 commands per second with 5 ms between the round
+  trips, commands that load the newest row and insert end in `RetryExhausted` 0.7-8 % of the time with
+  uuid7 keys and never with uuid4; the conflict window is about one index leaf (none from 384 commits
+  on). uuid4 costs 5x the WAL per insert at 1,000 inserts per second and 40-53 % of the insert rate with
+  the index at about 1x `shared_buffers`; the 10x size is not measured. ADR-0007 (still Proposed) and
+  design 9.5 (+ KO) carry the results.
 - ADR-0010 (accepted by the maintainer 2026-11-26; #57, #60): writes beyond `.set`. Records the
   decisions of #57 / #60 (`insert(entity, *children)` in the commit batch, `insert_all` a separate
   bulk operation; owned rows only through their root and no write operations on other relations;
