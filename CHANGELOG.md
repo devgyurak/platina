@@ -475,6 +475,11 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   as an argument; a class outside it is a `SealError`. Design 10.3, 10.9 and 8.2 (+ KO),
   ADR-0001, ADR-0006 and ADR-0012 (amended in place), the architecture rule, the `model` and
   `migrate` docstrings and `docs/architecture.md` describe it.
+- The expression AST's boolean and aggregate nodes and its compile-cache key (#10):
+  `cache_key.split(node)` gives a hashable structure without bind values, and the values apart.
+  A user-defined node that follows the node rules takes part without registering, and a field that
+  breaks them is a `TypeError`. No public
+  syntax for OR / NOT yet (#52).
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

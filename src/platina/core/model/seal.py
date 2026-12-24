@@ -923,8 +923,8 @@ def _node_refs(node: Node) -> tuple[ColumnRef, ...]:
         return (node.left, *right)
     if isinstance(node, (IsNull, InValues)):
         return (node.ref,)
-    # Fail closed: a predicate node this does not know (And / Or with #10) must not pass the
-    # owner check unread.
+    # Fail closed: a predicate node this does not know (And / Or / Not, which no public syntax gives
+    # an index yet, #52) must not pass the owner check unread.
     raise TypeError(f"seal does not read the columns of a {type(node).__qualname__} node")
 
 
