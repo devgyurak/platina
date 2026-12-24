@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=1a7f5eb250d8 translation-sha256=99aeff2a96f0 -->
+<!-- i18n: source=docs/design/design.md source-sha256=f4f203244d87 translation-sha256=1870adad5208 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1546,7 +1546,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 - [ ] `.set(Column.to(...))`의 장황함이 실사용에서 수용 가능한지
 - [ ] 실행 ID·작업 테이블의 쓰기 증폭과 정리 비용 (#6에서 나눔: 실행 ID 테이블 #72, outbox 로그 #73, 작업 테이블 #32)
 - [ ] seal 시간 (유스케이스 수백 개 규모)
-- [ ] 엔티티 키 생성기([ADR-0007](../adr/0007-ever-increasing-entity-keys.md), 결정 전에; #65): 기본 키 인덱스가 `shared_buffers`의 약 1배와 10배일 때 uuid4와 uuid7의 INSERT 속도와 INSERT당 WAL 바이트; 계속 커지는 키의 거짓 충돌 창(스파이크 0003 C3에서 읽는 행을 INSERT N건만큼 묵혀 가며); 실제 외래 키가 있는 "부모와 자식 생성" 부하(스파이크 0003 A7을 동시 실행으로)에서 uuid7과 uuid4의 40001 비율과 `RetryExhausted` 비율
+- [ ] 엔티티 키 생성기([ADR-0007](../adr/0007-ever-increasing-entity-keys.md), 결정 전에; #65): 기본 키 인덱스가 `shared_buffers`의 약 1배와 10배일 때 uuid4와 uuid7의 INSERT 속도와 INSERT당 WAL 바이트; 계속 커지는 키의 거짓 충돌 창(스파이크 0003 C3에서 읽는 행을 INSERT N건만큼 묵혀 가며); 실제 외래 키가 있는 "부모와 자식 생성" 부하(스파이크 0003 A7을 동시 실행으로)에서 uuid7과 uuid4의 40001 비율과 `RetryExhausted` 비율 - 10배 크기를 빼고 [스파이크 0005](../spikes/0005-entity-key-generators.md)에서 측정했다: 초당 100개 커맨드에서 두 왕복 사이가 5 ms이면, 가장 최근 행을 로드하고 삽입하는 커맨드(최악의 경우)의 0.7-8 %가 uuid7에서 `RetryExhausted`로 끝나고 uuid4에서는 하나도 없다. uuid4는 초당 1,000건 삽입에서 WAL을 5배 쓰고, 대량 삽입 속도는 절반쯤이다. ADR-0007은 메인테이너가 결정한다
 
 ### 9.6 1차 범위 (결정됨, #6)
 범위가 넓다는 지적을 반영한 제안에서 출발했고, 메인테이너가 2026-11-26에 #6에서 §9.1-9.4의 판정과 그로부터 나온 결정 이슈의 권고를 보고 확정했다. 1차는 처음으로 동작하는 `app.run`을 기준으로 둘로 나눈다. 어떤 부분이 아직 열려 있는 결정 이슈에 달려 있으면 그 이슈의 결정을 따른다.
