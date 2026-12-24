@@ -21,6 +21,13 @@ description: Run, interpret and extend the mechanical guards (import-linter laye
 `make guard` runs import-linter + guards; `make check` runs everything fast. The edit hook
 (`tools/hooks/agent_hook.py`) runs guards + ruff on each edited file for every agent.
 
+`python -m tools.guards` takes nothing (the full scan), `--changed`, or paths: a file, or a
+directory for the tracked and untracked files under it (the repository root is the full scan). A
+path that names no file (a typo, a deleted file) exits with code 2. The last line says how many of
+the files were checked ("3 of 5 file(s) checked"), and `--changed` on a clean tree says that
+nothing was checked, so after a commit pass the paths instead. Read that line, never the absence of
+violations alone.
+
 ## Fixing a violation
 Fix the code, never the guard. Guards have no inline suppressions by design. If you believe
 a rule is wrong, stop and raise it with the maintainer (an ADR if it is architectural).

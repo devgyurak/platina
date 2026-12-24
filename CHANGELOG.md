@@ -532,3 +532,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   value"), and an event is never embedded; the hint is now only "build a new <Event> with its
   constructor". Calling `__init__` again on a built event said "called on a event"; it now says
   "an event", as do the other messages that name the declaring kind.
+- `python -m tools.guards tests/` checked no file and reported "0 violation(s)" (#92). A directory
+  now stands for the tracked and untracked files under it, and a path that names no file (a typo,
+  a deleted file, a path outside the repository) exits with code 2 and is named. The last line says
+  how many of the files a checker applied to, `--changed` without a changed file says that nothing
+  was checked, and a file named in another letter case (macOS) is checked under its real name.
