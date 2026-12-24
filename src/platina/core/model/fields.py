@@ -220,7 +220,7 @@ class Column(ClassAccess[ColumnRef], Expr[_O_co], Generic[_O_co, _T]):  # noqa: 
                 "path() reads one field of a value declared with embedded(prefix=...): "
                 "`Order.total.path(Money.amount)`",
             )
-        if not _is_column(field):
+        if not is_column(field):
             raise usage(
                 ref,
                 f"{field_label(ref)}.path() takes a field of the embedded value, not "
@@ -499,6 +499,11 @@ def _kind(ref: ColumnRef) -> FieldKind:
     return _spec(ref).kind
 
 
+def is_embedded(ref: ColumnRef, /) -> bool:
+    """Whether ``ref`` names a whole embedded value, not a column or a part of one."""
+    return _kind(leaf(ref)) == "embedded"
+
+
 def _reject_operand(ref: ColumnRef, value: object, operation: str) -> None:
     if is_operand(value):
         raise usage(
@@ -522,7 +527,7 @@ def _reject_record_owner(ref: ColumnRef, operation: str) -> None:
 
 # The two helpers below take ``object`` on purpose: they guard callers the types did not stop
 # (untyped code), and pyright strict calls the same checks on the typed parameters unnecessary.
-def _is_column(value: object) -> TypeIs[Column[Any, Any]]:
+def is_column(value: object, /) -> TypeIs[Column[Any, Any]]:
     return isinstance(value, Column)
 
 

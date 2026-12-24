@@ -6,8 +6,8 @@
 ``Relation[Post, Comment]``; ``items: Owned[list[Item]] = owns_many(...)`` an
 ``OwnedRelation[Order, Item]``, whose ``add`` / ``remove`` / ``update`` build the relation
 operations (``AddOp`` / ``RelOp``) that ``order.set(...)`` takes. On an instance a collection is a
-read-only ``Sequence[E]`` and a single relation its ``T``; reading one is #11's (loaded
-snapshots), so until then it raises ``NotImplementedError`` naming #11.
+read-only ``Sequence[E]`` and a single relation its ``T``, read through the reader ``Entity``
+installs when it claims the relation: it gives what was loaded and never loads (#11).
 
 Variance is declared, not inferred (ADR-0004 Decision 3, ADR-0011): ``Relation`` and
 ``RelColumn`` are covariant in the owner and invariant in the second parameter; ``OwnedRelation``
@@ -36,12 +36,17 @@ from platina.core.model.class_access import ClassAccess
 from platina.core.model.fields import immutable_field
 from platina.core.model.kinds import RelationKind
 from platina.core.model.messages import relation_label
+from platina.core.schema.mapping import without_none
 from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
 _O_co = TypeVar("_O_co", covariant=True)
 _O = TypeVar("_O")
 _E = TypeVar("_E")
 _T = TypeVar("_T")
+
+
+type Reader = Callable[[object, str], object]
+"""How an instance of the owner gives a loaded relation: ``reader(instance, name)``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,13 +143,13 @@ class _Field:
     """What ``Rel`` and ``Owned`` share at run time: the specifier record, the reference and
     class access built by ``__set_name__``, and the claim of an ``Entity``."""
 
-    __slots__ = ("_access", "_claimed", "_ref", "_spec")
+    __slots__ = ("_access", "_reader", "_ref", "_spec")
 
     def __init__(self, spec: RelationSpec, /) -> None:
         self._spec = spec
         self._ref: RelationRef | None = None
         self._access: RelationAccess | None = None
-        self._claimed = False
+        self._reader: Reader | None = None
 
     def __set_name__(self, owner: type[object], name: str, /) -> None:
         if self._ref is not None:
@@ -162,15 +167,15 @@ class _Field:
         """The specifier call this relation was declared with."""
         return self._spec
 
-    def claim(self) -> None:
-        """Mark the owner as an entity that declares this relation; called at class creation."""
-        self._claimed = True
+    def claim(self, reader: Reader, /) -> None:
+        """Install how instances of the owner, an entity, are read; called at class creation."""
+        self._reader = reader
 
     def _read(self, instance: object | None) -> object:
-        ref, access = self._ref, self._access
+        ref, access, reader = self._ref, self._access, self._reader
         if ref is None or access is None:
             raise UsageError("a relation field was read before its class was created")
-        if not self._claimed:
+        if reader is None:
             raise UsageError(
                 f"{relation_label(ref)} is a relation, but {ref.owner.__qualname__} is not an entity",
                 entity=ref.owner,
@@ -180,9 +185,7 @@ class _Field:
             )
         if instance is None:
             return access
-        raise NotImplementedError(
-            f"{relation_label(ref)} is not implemented yet; reading a relation arrives with #11"
-        )
+        return reader(instance, ref.name)
 
     def _name(self) -> str:
         return "?" if self._ref is None else self._ref.name
@@ -323,6 +326,22 @@ def _child_class(ref: RelationRef, operation: str) -> type[object]:
         entity=ref.owner,
         field=ref.name,
         hint="annotate an owned relation `Owned[list[Child]]`, where Child is an entity",
+    )
+
+
+def related_class(owner: type[object], name: str, /) -> tuple[type[object], bool]:
+    """The entity a ``many_to_one`` gives, resolved now, and whether it may be ``None``: ``T`` of
+    ``Rel[T]`` (``Rel[User | None]``: ``(User, True)``)."""
+    annotation = annotationlib.get_annotations(owner, format=annotationlib.Format.FORWARDREF)
+    declared = (typing.get_args(annotation[name]) or (annotationlib.ForwardRef("?"),))[0]
+    target, nullable = without_none(declared)
+    if isinstance(target, type) and is_entity_class(target):
+        return target, nullable
+    raise UsageError(
+        f"{owner.__qualname__}.{name} needs its entity, which is not defined yet",
+        entity=owner,
+        field=name,
+        hint="define the related entity before this runs",
     )
 
 

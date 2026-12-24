@@ -51,9 +51,16 @@ CONSTRAINT_NAMES = [
     ("invariant", "platina.core.model.constraints"),
 ]
 
+# #11: how to find a row.
+REPOSITORY_NAMES = [
+    ("Finder", "platina.core.model.repository"),
+    ("Repository", "platina.core.model.repository"),
+]
+
 
 @pytest.mark.parametrize(
-    ("name", "module"), FIELD_NAMES + DECLARATION_NAMES + RELATION_NAMES + CONSTRAINT_NAMES
+    ("name", "module"),
+    FIELD_NAMES + DECLARATION_NAMES + RELATION_NAMES + CONSTRAINT_NAMES + REPOSITORY_NAMES,
 )
 def test_platina_public_name_is_the_core_object(name, module):
     # given
@@ -71,6 +78,7 @@ def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
         | set(dict(DECLARATION_NAMES))
         | set(dict(RELATION_NAMES))
         | set(dict(CONSTRAINT_NAMES))
+        | set(dict(REPOSITORY_NAMES))
     )
     # when
     public = set(platina.__all__)

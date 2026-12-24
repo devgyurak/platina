@@ -37,6 +37,7 @@ from platina.core.model.entity import Entity
 from platina.core.model.event import event
 from platina.core.model.fields import Col, Column
 from platina.core.model.relations import Owned, OwnedRelation, Rel, Relation, RelColumn
+from platina.core.model.repository import Finder, Repository
 from platina.core.model.specifiers import (
     column,
     embedded,
@@ -62,6 +63,7 @@ __all__ = [
     "ConflictingWrites",
     "DatabaseError",
     "Entity",
+    "Finder",
     "ForeignKeyViolation",
     "Id",
     "Index",
@@ -76,6 +78,7 @@ __all__ = [
     "RelColumn",
     "Relation",
     "RelationNotLoaded",
+    "Repository",
     "RetryExhausted",
     "SealError",
     "SourceLocation",

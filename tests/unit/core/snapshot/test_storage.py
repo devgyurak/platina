@@ -9,7 +9,10 @@ import dataclasses
 
 import pytest
 
-from platina.core.snapshot.storage import UNSET, LoadedRow, NewRow, read
+from platina import UsageError
+from platina.core.snapshot.storage import UNSET, LoadedRow, NewRow, instance_of, read
+from tests.support.entities import Counter, read_field
+from tests.support.snapshots import set_relation
 
 
 def test_unset_is_its_enum_s_only_member():
@@ -44,6 +47,21 @@ def test_read_returns_none_as_stored(row):
     stored = read(state, 1)
     # then
     assert stored is None
+
+
+def test_a_loaded_row_with_relations_is_hashable():
+    # given
+    rows = LoadedRow((1,), {"items": ()}), LoadedRow((1,), {"items": ()})
+    # when / then
+    assert (rows[0] == rows[1], hash(rows[0]) == hash(rows[1])) == (True, True)
+
+
+def test_an_unset_column_of_a_row_that_is_not_a_stub_has_no_value_yet():
+    # given
+    counter = instance_of(Counter, LoadedRow((UNSET, "a")))
+    # when / then
+    with pytest.raises(UsageError, match=r"Counter\.id has no value yet"):
+        read_field(counter, "id")
 
 
 def test_read_returns_unset_raw():
@@ -94,3 +112,22 @@ def test_rows_with_unset_and_none_are_not_equal():
     equal = NewRow((UNSET,)) == NewRow((None,))
     # then
     assert not equal
+
+
+def test_loaded_row_without_relations_has_an_empty_read_only_mapping():
+    # given
+    state = LoadedRow((1,))
+    # when / then
+    with pytest.raises(TypeError, match="does not support item assignment"):
+        set_relation(state, "items", ())
+    assert dict(state.relations) == {}
+
+
+def test_loaded_row_keeps_its_own_copy_of_the_relations():
+    # given
+    relations: dict[str, object] = {"items": ()}
+    state = LoadedRow((1,), relations)
+    # when
+    relations["user"] = None
+    # then
+    assert dict(state.relations) == {"items": ()}

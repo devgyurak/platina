@@ -14,6 +14,7 @@ This module must not use ``from __future__ import annotations``: ``Entity`` reje
 annotations (``tests/support/string_annotations.py`` is the module that has that import).
 """
 
+import copy
 import re
 from collections.abc import Callable
 from datetime import datetime
@@ -507,3 +508,8 @@ def declare_entity_with_own_repr() -> Any:
 def new_shown(shown: Any) -> object:
     """A ``Shown`` built with a source installed."""
     return build(lambda: shown(name="x"), constant_source(ORDER_KEY))
+
+
+def renumbered(order: Order) -> Order:
+    """``copy.replace(order, number=...)``."""
+    return copy.replace(order, number="B-2")
