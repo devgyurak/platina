@@ -97,7 +97,8 @@ def build_stub[E](cls: type[E], given: Mapping[str, object], /) -> E:
         for name, spec in layout.relations.items()
         if name in given and spec.kind != "many_to_one"
     }
-    return instance_of(cls, LoadedRow(row, {**singles, **collections}, filled))
+    token = object() if key is UNSET else None
+    return instance_of(cls, LoadedRow(row, {**singles, **collections}, filled, token))
 
 
 def _reject_unknown(cls: type[object], layout: Layout, given: Mapping[str, object]) -> None:

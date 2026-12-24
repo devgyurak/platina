@@ -22,6 +22,7 @@ from decimal import Decimal
 from typing import assert_type
 
 from platina import (
+    Changes,
     Col,
     Column,
     Entity,
@@ -35,7 +36,7 @@ from platina import (
     value,
     version_column,
 )
-from platina.core.changes.types import Changes, Op
+from platina.core.changes.types import Op
 from platina.core.expr.operand import Expr, is_operand
 from platina.core.expr.pred import Pred
 

@@ -57,10 +57,26 @@ REPOSITORY_NAMES = [
     ("Repository", "platina.core.model.repository"),
 ]
 
+# #13: the write verbs, steps and what they give.
+CHANGE_NAMES = [
+    ("Changes", "platina.core.changes.changes"),
+    ("StepResult", "platina.core.changes.changes"),
+    ("SetOp", "platina.core.changes.types"),
+    ("chain", "platina.core.changes.chain"),
+    ("emit", "platina.core.changes.writes"),
+    ("insert", "platina.core.changes.writes"),
+    ("step", "platina.core.model.steps"),
+]
+
 
 @pytest.mark.parametrize(
     ("name", "module"),
-    FIELD_NAMES + DECLARATION_NAMES + RELATION_NAMES + CONSTRAINT_NAMES + REPOSITORY_NAMES,
+    FIELD_NAMES
+    + DECLARATION_NAMES
+    + RELATION_NAMES
+    + CONSTRAINT_NAMES
+    + REPOSITORY_NAMES
+    + CHANGE_NAMES,
 )
 def test_platina_public_name_is_the_core_object(name, module):
     # given
@@ -79,6 +95,7 @@ def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
         | set(dict(RELATION_NAMES))
         | set(dict(CONSTRAINT_NAMES))
         | set(dict(REPOSITORY_NAMES))
+        | set(dict(CHANGE_NAMES))
     )
     # when
     public = set(platina.__all__)

@@ -22,9 +22,9 @@ What a new entity holds:
   row gives the relations that were loaded and raises ``RelationNotLoaded`` for the others; on a
   new entity reading one is a ``UsageError``.
 
-``ref`` and ``stub`` build a ref and a loaded snapshot (``stubs``). ``where``, ``set`` and
-``delete`` have their final signatures, so a field with one of these names is a type error; until
-their issues deliver them they raise ``NotImplementedError`` naming the issue (design 10.8).
+``ref`` and ``stub`` build a ref and a loaded snapshot (``stubs``), ``set`` and ``delete`` a
+``Changes``. ``where`` has its final signature, so a field with this name is a type error; until its
+issue delivers it, it raises ``NotImplementedError`` naming the issue (design 10.8).
 """
 
 import annotationlib
@@ -32,12 +32,15 @@ import types
 from typing import Any, Never, Self, dataclass_transform
 from uuid import UUID
 
-from platina.core.changes.types import Changes, Op, RelOp, RowSet
+from platina.core.changes.changes import Changes
+from platina.core.changes.types import Op, RelOp, RowSet
+from platina.core.changes.writes import delete_row, set_row
 from platina.core.errors import UsageError
 from platina.core.expr.pred import Pred
+from platina.core.expr.refs import ColumnRef
 from platina.core.model import declare
 from platina.core.model.constraints import checked_invariants, checked_meta
-from platina.core.model.fields import Col, FieldSpec
+from platina.core.model.fields import Col, FieldSpec, column_ref, is_column
 from platina.core.model.instances import column_reader, install_members, relation_reader
 from platina.core.model.kinds import FieldKind
 from platina.core.model.layout import LAYOUT, Layout
@@ -54,10 +57,11 @@ from platina.core.model.specifiers import (
     version_column,
 )
 from platina.core.model.stubs import build_ref, build_stub
+from platina.core.snapshot.shape import SHAPE, RelationShape, RowShape
 from platina.core.snapshot.storage import STATE
 
 RESERVED = ("ref", "where", "stub", "set", "delete")
-PENDING = types.MappingProxyType({"where": "#83", "set": "#13", "delete": "#13"})
+PENDING = types.MappingProxyType({"where": "#83"})
 
 _GENERATED = (
     "__init__",
@@ -128,12 +132,14 @@ class Entity:
         return build_stub(cls, fields)
 
     def set(self, *ops: Op[Self] | RelOp[Self]) -> Changes:
-        """The changes that apply ``ops`` to this row (#13)."""
-        raise _pending(type(self), "set")
+        """The changes that apply ``ops`` to this loaded row; this object does not change. Without
+        operations nothing is written (design 4.4)."""
+        return set_row(self, ops)
 
     def delete(self) -> Changes:
-        """The change that deletes this row and its owned children (ADR-0010, #13)."""
-        raise _pending(type(self), "delete")
+        """The change that deletes this loaded row and, for an aggregate root, every row of its
+        owned relations, loaded or not (ADR-0010)."""
+        return delete_row(self)
 
 
 def _pending(cls: type[object], name: str) -> NotImplementedError:
@@ -289,7 +295,33 @@ def _claim(
     for relation in relations:
         relation.claim(relation_reader(cls))
     setattr(cls, LAYOUT, layout)
+    setattr(cls, SHAPE, _shape(layout))
     setattr(cls, "__signature__", layout.signature)  # noqa: B010 - a dunder the class body must not define
+
+
+def _shape(layout: Layout) -> RowShape:
+    """What writing a row needs from the layout (``changes`` cannot read a declaration)."""
+    kinds = [spec.kind for spec in layout.specs]
+    parent = kinds.index("parent_fk") if "parent_fk" in kinds else None
+    return RowShape(
+        names=layout.names,
+        key=layout.key,
+        parent=parent,
+        parent_class=None if parent is None else layout.specs[parent].target,
+        relations=types.MappingProxyType(
+            {name: _relation_shape(spec) for name, spec in layout.relations.items()}
+        ),
+    )
+
+
+def _relation_shape(spec: RelationSpec) -> RelationShape:
+    def key() -> ColumnRef:
+        column = spec.target()
+        if not is_column(column):
+            raise TypeError("a relation's key is not a column")  # seal reports it (#9)
+        return column_ref(column)
+
+    return RelationShape(spec.kind != "many_to_one", spec.kind == "owns_many", key)
 
 
 def _reject_reserved(cls: type[object]) -> None:

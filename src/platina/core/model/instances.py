@@ -22,9 +22,11 @@ from platina.core.model.fields import FieldSpec, immutable_field
 from platina.core.model.layout import Layout, layout_of
 from platina.core.model.messages import field_label
 from platina.core.schema.types import ENTITY_MARKER
+from platina.core.snapshot.created import note_created
 from platina.core.snapshot.ids import active_source
 from platina.core.snapshot.moves import is_moved
 from platina.core.snapshot.storage import (
+    OUTDATED,
     STATE,
     UNSET,
     LoadedRow,
@@ -108,8 +110,15 @@ def relation_reader(cls: type[object]) -> Callable[[object, str], object]:
                 hint="keep the objects you built: a new row's owned children are the arguments of "
                 "insert(...), and its relations can be read once it is loaded",
             )
-        if name in row.relations:
+        if name in row.relations and row.relations[name] is not OUTDATED:
             return row.relations[name]
+        if name in row.relations:
+            raise UsageError(
+                f"{label} was read after an earlier step of the chain changed which rows it has",
+                entity=cls,
+                field=name,
+                hint="read it before that step, or pass on the objects the step wrote",
+            )
         raise RelationNotLoaded(
             f"{label} is not loaded",
             entity=cls,
@@ -188,6 +197,7 @@ def _init(self: object, /, *args: object, **kwargs: object) -> None:
         for name, spec in zip(layout.names, layout.specs, strict=True)
     )
     object.__setattr__(self, STATE, NewRow(values))
+    note_created(self)
 
 
 def _eq(self: object, other: object, /) -> object:  # bool, or NotImplemented

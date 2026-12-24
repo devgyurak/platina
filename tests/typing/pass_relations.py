@@ -23,6 +23,7 @@ from decimal import Decimal
 from typing import assert_type
 
 from platina import (
+    Changes,
     Col,
     Entity,
     Id,
@@ -39,7 +40,7 @@ from platina import (
     parent_fk,
     pk,
 )
-from platina.core.changes.types import AddOp, Changes, Op, RelOp
+from platina.core.changes.types import AddOp, Op, RelOp
 
 
 class User(Entity, table="users"):

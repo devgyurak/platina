@@ -39,6 +39,16 @@ class Unset(enum.Enum):
 
 UNSET = Unset.UNSET
 
+
+class Outdated(enum.Enum):
+    """Stands for a loaded relation that an earlier step of a ``chain`` may have changed without
+    the chain knowing how: which rows match a key is the database's to say."""
+
+    OUTDATED = enum.auto()
+
+
+OUTDATED = Outdated.OUTDATED
+
 NO_RELATIONS: Final[Mapping[str, object]] = types.MappingProxyType({})
 
 
@@ -54,7 +64,8 @@ class LoadedRow:
     """A row as loaded, or as a stub builds it (ADR-0010: stubs are loaded snapshots).
 
     ``relations`` holds the loaded relations by name - a tuple of entities for a collection, an
-    entity or ``None`` for a single one - and nothing for a relation that was not loaded.
+    entity or ``None`` for a single one, or :data:`OUTDATED` - and nothing for a relation that was
+    not loaded.
     """
 
     values: tuple[object, ...]
@@ -62,6 +73,9 @@ class LoadedRow:
     stub: frozenset[str] | None = field(default=None, compare=False, repr=False)
     """For a stub, the columns it filled in itself because the test did not give them; ``None`` for
     any other row."""
+    token: object = field(default=None, compare=False, repr=False)
+    """What tells a row without a key apart (a new child with an ``identity`` key inside a chain,
+    a stub whose key was not given): the same object in every state of the row."""
 
     def __post_init__(self) -> None:
         if self.relations is NO_RELATIONS:
@@ -84,12 +98,13 @@ class RefRow:
 class Cell:
     """The latest state of one row inside a ``chain`` block (#13), the only mutable object of
     this package: one chain owns it, inside one synchronous call, and ``row`` is always a whole
-    frozen state."""
+    frozen state. ``closed`` is set when the block ends: from then on the view is only read."""
 
-    __slots__ = ("row",)
+    __slots__ = ("closed", "row")
 
     def __init__(self, row: LoadedRow, /) -> None:
         self.row = row
+        self.closed = False
 
 
 @dataclass(frozen=True, slots=True, eq=False)

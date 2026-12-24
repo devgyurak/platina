@@ -256,8 +256,8 @@ def _pending_calls(order: Order) -> dict[str, Callable[[], object]]:
 
 
 def pending_message(name: str) -> str:
-    """The ``NotImplementedError`` text of ``Order.<name>`` (called on a built order)."""
-    call = _pending_calls(new_order())[name]
+    """The ``NotImplementedError`` text of ``Order.<name>`` (called on a loaded order)."""
+    call = _pending_calls(Order.stub())[name]
     try:
         call()
     except NotImplementedError as error:
@@ -269,7 +269,7 @@ def pending_entity_methods() -> dict[str, str]:
     """``{name: "#<issue>"}`` for each of the five ``Entity`` methods that still raises
     ``NotImplementedError`` (ADR-0003, maintainer 2026-11-30)."""
     pending: dict[str, str] = {}
-    for name, call in _pending_calls(new_order()).items():
+    for name, call in _pending_calls(Order.stub()).items():
         try:
             call()
         except NotImplementedError as error:

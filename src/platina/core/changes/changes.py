@@ -1,0 +1,68 @@
+"""``Changes`` and ``StepResult``: what a step returns and what calling it gives (design 4.4, 4.6).
+
+A ``Changes`` is data: building one writes nothing, and one that is not returned has no effect.
+``+`` collects the changes of **one** step, whose reads all saw the same snapshots; two steps are
+connected with ``chain``, so a ``StepResult`` has no ``+``.
+"""
+
+from collections.abc import Sequence
+from typing import Final
+
+from platina.core.changes.join import joined
+from platina.core.changes.record import Record
+
+
+class Changes:
+    """The changes of one step. ``Changes()`` changes nothing: the start of a loop that adds."""
+
+    __slots__ = ("__platina_record__",)
+
+    __platina_record__: Record
+
+    def __init__(self) -> None:
+        object.__setattr__(self, "__platina_record__", Record())
+
+    def __add__(self, other: Changes, /) -> Changes:
+        """Both changes; a ``ConflictingWrites`` when they write one field, or one row in ways
+        that do not combine."""
+        if not isinstance(other, Changes):  # pyright: ignore[reportUnnecessaryIsInstance]
+            return NotImplemented
+        return changes_of(joined(record_of(self), record_of(other)))
+
+    def __setattr__(self, name: str, value: object, /) -> None:
+        raise AttributeError(f"Changes is immutable; {name} was not set")
+
+    def __repr__(self) -> str:
+        record = record_of(self)
+        return f"<Changes: {len(record.writes)} row(s), {len(record.events)} event(s)>"
+
+
+class StepResult:
+    """What a direct call of a use case or step gives: its changes, for a test to look at or for
+    ``c.run``. It has no ``+``: a second step has to see the first one's changes (``chain``)."""
+
+    __slots__ = ("__platina_record__",)
+
+    def __init__(self, changes: Changes, /) -> None:
+        self.__platina_record__: Final = record_of(changes)
+
+    @property
+    def events(self) -> Sequence[object]:
+        """The events, in the order they were emitted: a new list, to compare with one."""
+        return list(self.__platina_record__.events)
+
+    def __repr__(self) -> str:
+        record = self.__platina_record__
+        return f"<StepResult: {len(record.writes)} row(s), {len(record.events)} event(s)>"
+
+
+def changes_of(record: Record, /) -> Changes:
+    """The core's constructor of a ``Changes`` from its record."""
+    changes = Changes()
+    object.__setattr__(changes, "__platina_record__", record)
+    return changes
+
+
+def record_of(changes: Changes | StepResult, /) -> Record:
+    """The writes and events behind ``changes``."""
+    return changes.__platina_record__

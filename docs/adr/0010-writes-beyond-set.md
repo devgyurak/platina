@@ -109,7 +109,8 @@ Sources: #57 [decision](https://github.com/devgyurak/platina/issues/57#issuecomm
    (ADR-0003) and takes `Item.where` from #59 (Alternatives).
 4. **New, loaded and ref are runtime states of one type** (a constructor builds a *new* entity;
    the loader and `stub` a *loaded* one; `ref` and Finders a *ref*). Rows marked "decided" were
-   decided on #57 / #60; the others by this ADR. Each fails at the call:
+   decided on #57 / #60; the others by this ADR. Each fails at the call; a misuse of a child fails at
+   the `.set` or `insert` that takes its operation (`Order.items.add(...)` alone knows no root):
 
    | Misuse | Error |
    |---|---|
@@ -187,14 +188,15 @@ Sources: #57 [decision](https://github.com/devgyurak/platina/issues/57#issuecomm
    rule, otherwise the table; a deferred FK fails at `COMMIT`, where the error can still name the
    entity and field but not the operation. Recorded in
    design 10.12, handed to #18.
-8. **`Write[O] = Op[O] | RelOp[O]`**, a public alias for what `.set` takes. A list that collects
+8. **`SetOp[O] = Op[O] | RelOp[O]`**, a public alias for what `.set` takes. A list that collects
    both kinds must be annotated - under mypy an unannotated one is `list[object]` and `.set(*ops)`
-   fails (A2) - and `list[Write[Order]]` is the short form (use cases 2, 6, 9). It widens no
-   receiver (A2). A name, not a second way to write. `Write` is a working name; #13 fixes it (see Open).
+   fails (A2) - and `list[SetOp[Order]]` is the short form (use cases 2, 6, 9). It widens no
+   receiver (A2). A name, not a second way to write. #13 named it `SetOp[O]`, since `insert` and
+   `.delete()` are writes too and are not in it.
 
 ### The Phase 1a exit use cases
 Spike 0007's `uc06_order_merge.py`, `uc08_transfer_b.py` and `uc09_profile_edit.py` are written in
-this syntax (with `Write` in place of the union); design 4.4 shows the transfer and the merge's
+this syntax (with `SetOp` in place of the union); design 4.4 shows the transfer and the merge's
 delete. Use case 6 deletes `src`'s items without loading their allocations: if one exists, the
 commit fails with `ForeignKeyViolation` naming `Allocation.item_id`, and the use case must load and
 delete or re-point the allocations first, which the planner orders before the delete statement.
@@ -252,11 +254,7 @@ that references `src` (an allocation or a payment committed just before the dele
 Every proposal as written: ownership one level deep; a runtime `UsageError` for direct writes of
 an owned child (the `Part` base stays a rejected alternative); a `SealError` for `identity`-key
 roots with owned relations in Phase 1a; unloaded owned relations deleted without loading; the
-`Write[O]` alias; `ForeignKeyViolation(DatabaseError)` for `23503` / `23001`.
-
-## Open
-- The final name of `Write[O]` (#13). `insert` and `.delete()` are writes too and are not in the
-  alias, so `Write` names more than it covers.
+`SetOp[O]` alias; `ForeignKeyViolation(DatabaseError)` for `23503` / `23001`.
 
 ## History
 - 2026-11-26 - created (Proposed) from spike 0007 and the maintainer's decisions on #57 and #60.
@@ -280,3 +278,5 @@ roots with owned relations in Phase 1a; unloaded owned relations deleted without
   direction: proposal 4's table gains the read of a `parent_fk` key before `add` (a plain
   `UsageError`, the same rule as the `identity` key and every other column of a new entity
   without a value, ADR-0003 Decision 4), and "one new entity inserted twice" names `add`.
+- 2026-12-24 - amended in place with #13's implementation, without changing the direction: the
+  alias of proposal 8 is `SetOp[O]`, and proposal 4 says where a misuse of a child fails.

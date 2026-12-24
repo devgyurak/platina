@@ -487,6 +487,14 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   the keys a relation fixes are filled in (the children of a collection carry their parent's), a
   key given that contradicts its relation is a `UsageError`, and so is reading another column that
   was not given. `copy.replace(entity, field=...)` is the `UsageError` of the other copies.
+- Writes as data (#13): `order.set(...)`, `order.delete()`, `insert(entity, *children)` and
+  `emit(event)` build a `Changes`, `+` collects those of one step, `@step` declares a step and
+  `with chain(order) as (c, order):` runs steps one after the other on the latest state.
+  `SetOp[O]` names what `.set` takes. Every misuse of ADR-0010's table is an error at the call: a
+  write to a new entity, a ref, an owned child outside its root, one field twice
+  (`ConflictingWrites`), a view after its block (`ChainClosed`), a snapshot a chain replaced
+  (`MovedSnapshotAccess`), and an entity built in a step and never inserted. Nothing executes the
+  changes yet (#15, #17).
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

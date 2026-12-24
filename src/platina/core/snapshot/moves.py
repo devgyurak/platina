@@ -48,6 +48,11 @@ def mark_moved(snapshots: Iterable[object], /) -> None:
     _MOVED.set(types.MappingProxyType({**current, **marks}))
 
 
+def moved_now() -> Mapping[int, object]:
+    """The marks of this moment, by ``id()`` of the snapshot; later ones do not change it."""
+    return _MOVED.get() or _NOTHING
+
+
 def is_moved(snapshot: object, /) -> bool:
     """Whether ``snapshot`` (this object) was moved by a ``chain`` of the running step."""
     marks = _MOVED.get()
