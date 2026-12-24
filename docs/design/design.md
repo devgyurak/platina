@@ -1839,7 +1839,9 @@ MySQL support then becomes a matter of adding a few of these strategies and a di
 ChangeSet
   → list of RowOps (Insert / Update / Delete / AggregateDelete / LinkAdd / LinkRemove)
   → dependency graph
-       · FK: parent INSERT → child INSERT,  child DELETE → parent DELETE
+       · FK: parent INSERT → child INSERT,  child DELETE → parent DELETE;
+           INSERT of a row → an UPDATE that points an FK to it;
+           an UPDATE that changes or clears an FK → DELETE of the row it pointed to
        · unique key: operation that frees a value (DELETE, value change) → operation that takes the same value
        · AggregateDelete(root table, root keys) - ADR-0010: one statement deleting every
            owned relation by the root keys and the roots (WITH ... DELETE);
@@ -1856,7 +1858,11 @@ ChangeSet
   → Pipeline command (COPY is a separate command)
 ```
 
-- If a cycle occurs, a `CommitCycle` error reports which rows and constraints caused it and points to `DEFERRABLE INITIALLY DEFERRED` constraints.
+- If a cycle occurs, a `CommitCycle` error reports which rows and constraints caused it and points to `DEFERRABLE INITIALLY DEFERRED` constraints. DELETEs that wait only for each other are not a cycle: they run in one statement. Two tables that point at each other (`users.default_address_id` and `addresses.user_id`) are not one either: the edges are between rows, and a column that did not change orders nothing.
+- The planner knows the rows the changes name, not the owned rows of a deleted root. Where such a row could hold a unique value or an FK target, the edge is there; so a `CommitCycle` through a deleted root can be reported although the data at hand would have allowed an order. The answer depends on the changes, never on rows nobody loaded. When a change names the child, its root stays, so it waits for no delete of a root. The message marks a wait that is only possible. Two new rows that point at each other are a cycle too, although one INSERT could write both: nothing merges inserts for it.
+- A write of an owned child increments its root's `version` with an UPDATE of the root, planned with the others; a new root starts at `version` 1. No statement compares `version`: SERIALIZABLE does that work, and `expected_version` was checked at load.
+- An ID from the fallback space (a stub's, or that of an entity built outside a run) in a key or a written column is a `UsageError`: "a test-only ID reached a commit" ([ADR-0002](../adr/0002-injected-id-source.md)).
+- `LinkAdd` / `LinkRemove` come with `many_to_many`, set changes with #33.
 - `insert(root, *children)` is an Insert of the root and one per child, ordered by the FK edge. `root.delete()` is one `AggregateDelete` per root table, batched over the deleted roots (`WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), c2 AS (DELETE FROM tickets WHERE order_id = ANY($1)) DELETE FROM orders WHERE id = ANY($1)`); a root's FK into its own owned table and FKs between owned tables need no order inside it, because NO ACTION FKs are checked after the whole statement. RowOps on owned children of a deleted root that come from earlier chain steps (an Update, a Delete from `remove`, an Insert from `add`) are dropped: the statement covers them (no operation changes a child's `parent_fk`: `.to()` on that column is a `UsageError` at the call, #9); within one step such a pair is an error, never dropped ([ADR-0010](../adr/0010-writes-beyond-set.md)).
 - The planner is a pure function, so it is the main target of property-based tests (§11.3).
 
@@ -2008,7 +2014,7 @@ def test_planner_never_violates_constraints(schema_and_changes):
     assert violations == []
 ```
 
-With ADR-0010 the generated schemas and change sets also cover deletes of roots whose owned children are not loaded (the reference model holds rows the change set never names), FKs between owned tables of one root, a root's FK into its own owned table, unique keys of a child table with and without the parent key, and rows outside the aggregate that reference owned children; a `CommitCycle` is reported exactly when no valid order exists, and `chain` of a `.set` and a `.delete()` equals the delete.
+With ADR-0010 the generated schemas and change sets also cover deletes of roots whose owned children are not loaded (the reference model holds rows the change set never names), FKs between owned tables of one root, a root's FK into its own owned table, unique columns of roots and of child tables, rows added to roots that are loaded or new, the `version` of every root that was written, and rows outside the aggregate that reference owned children (unique keys over several columns come with the constraint that declares them); a `CommitCycle` is reported exactly when no valid order exists (for the rows the changes name; §10.7 for the rows a deleted root owns), and `chain` of a `.set` and a `.delete()` equals the delete.
 
 The tests follow the repository's test style: Given/When/Then markers and no control flow in test modules. Loops (over condition outcomes, over row operations) live in helpers under `tests/support/`.
 
