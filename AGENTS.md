@@ -4,7 +4,7 @@ Instructions for every coding agent working in this repository (Claude Code, Cod
 Claude Code loads this file through `CLAUDE.md`.
 
 ## Project
-Platina (`platina`) is an ORM for Python 3.14+ and PostgreSQL whose domain code never touches the
+Platina (`platina`) is an ORM for Python 3.14.1+ and PostgreSQL whose domain code never touches the
 database: use cases declare what they load, run as pure functions over immutable snapshots and
 return changes as data; one place (`app.run` / `app.query`) does all I/O, SERIALIZABLE with
 automatic retry by default. Internally a sans-I/O engine yields commands that thin sync/async
@@ -70,7 +70,7 @@ listed by the `docs-sync` rule updated, the GitHub issue closed by the PR.
 ADRs are lightweight: one is needed only for an expensive-to-reverse decision the design document
 does not settle, and it is accepted when the maintainer reads it and is convinced (`write-adr`).
 
-Tracking: every roadmap item is a GitHub issue (#1-#107 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87, #90, #93, #96, #97, #98, #99, #100, #101, #102, #104, #105, #106 and #107 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
+Tracking: every roadmap item is a GitHub issue (#1-#108 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87, #90, #93, #96, #97, #98, #99, #100, #101, #102, #104, #105, #106, #107 and #108 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
 the phases follow design section 9.6, decided in #6), with its design sections,
 scope checklist and dependencies, labelled by type (`feature`, `spike`, `test`, `ci`,
 `documentation`) and area (`area:*`). `needs-decision` marks issues waiting on the maintainer,

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=19f119342b03 translation-sha256=a91c7302f390 -->
+<!-- i18n: source=docs/workflow.md source-sha256=0289b05ba2fe translation-sha256=dfa6e138fdec -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -80,7 +80,7 @@ pyright·mypy에서의 타입 표면, SSI 거짓 충돌, Alembic 왕복, 유스�
 `vX.Y.ZrcN`을 푸시하면 릴리스 후보가 TestPyPI에, `vX.Y.Z`를 푸시하면 릴리스가 PyPI에 게시되고
 `CHANGELOG.md`의 해당 절로 GitHub Release가 만들어진다(`release.yml`, 버전은 태그에서 나오며 그 밖의
 `v*` 태그는 실패한다).
-CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돈다: 3.14·3.15의 `make check`,
+CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돈다: 3.14.1(지원하는 가장 낮은 릴리스, [ADR-0015](adr/0015-python-3-14-1-floor.md))·3.15의 `make check`,
 free-threaded 3.14t의 단위 테스트(`make test-unit-ft`), 통합 테스트. 커밋·PR 제목은 접두어 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
 

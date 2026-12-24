@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=1a7f5eb250d8 translation-sha256=99aeff2a96f0 -->
+<!-- i18n: source=docs/design/design.md source-sha256=fe7f6ead2e6a translation-sha256=4a5d8504724b -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -15,7 +15,7 @@
 | 형태 | **독립 ORM**(쿼리 컴파일러·실행 엔진 직접 구현). DDL·리플렉션·마이그레이션만 SQLAlchemy Core + Alembic, 선택 extra `platina[migrate]` |
 | 이름 | **Platina** (패키지 `platina`, CLI `platina`). PyPI 비어 있음, GitHub에 동명 라이브러리 없음 |
 | 라이선스 | **Apache-2.0** |
-| Python | **3.14 이상** |
+| Python | **3.14.1 이상** |
 | DB | **PostgreSQL 우선**. MySQL·MariaDB는 지원 계획 있음, 시점 미정 (일부 기능 축소 모드) |
 | 드라이버 | **psycopg 3.3 이상** 단일 (sync·async·파이프라인·COPY·t-string) |
 | 로드 선언 | `Annotated[Order, Load(...)]` + `type` 별칭. 의존 로드도 선언(`Load.when` 식 / `Load.after` 함수). 제너레이터 없음 → 왕복 단계 수는 seal에서 확정 |
@@ -938,7 +938,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 ## 6. 지원 대상
 
 ### 런타임
-- **Python 3.14+**: t-string(PEP 750), 지연 평가 어노테이션(PEP 649/749), free-threaded 공식 지원
+- **Python 3.14.1+**([ADR-0015](../adr/0015-python-3-14-1-floor.md)): t-string(PEP 750), 지연 평가 어노테이션(PEP 649/749), free-threaded 공식 지원
 - **PostgreSQL 14+**: 클라이언트 libpq 14 이상이 파이프라인 모드 요건. 서버도 `WITH RECURSIVE … CYCLE` 등을 위해 14+
 
 ### 기존 ORM과의 공존 (독립 ORM 기준)
@@ -1460,7 +1460,8 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
 
 ### 8.6 비동기·런타임
 
-**최소 Python: 3.14**
+**최소 Python: 3.14**(3.14.1, [ADR-0015](../adr/0015-python-3-14-1-floor.md))
+- 3.14.0은 제외한다. 이 릴리스의 `annotationlib`는 아직 정의되지 않은 이름이 든 어노테이션을 덜 평가하기 때문에, `Col[Annotated[Later, ...]]`를 가진 엔티티는 선언이 거부되고 에러는 엉뚱하게 키를 원인으로 지목한다.
 - 근거: psycopg 3.3이 Python 3.14의 t-string을 이용한 안전한 쿼리 작성을 지원한다. 3.14부터 지연 평가 어노테이션이 기본이다. free-threaded 빌드는 PEP 779 승인으로 3.14에서 "실험적" 딱지를 뗐다. 3.15가 2026년 10월 9일 출시됐으므로, 2027년에 나올 신규 라이브러리가 3.14+를 요구하는 것은 무리가 없다.
 
 **드라이버: psycopg 3.3+ 단일**
