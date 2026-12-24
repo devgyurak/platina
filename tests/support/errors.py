@@ -30,6 +30,7 @@ EXCEPTION_NAMES: Final = (
     "IntraUsecaseConflict",
     "CommitCycle",
     "NotFound",
+    "InvariantViolation",
     "ConcurrencyError",
     "RetryExhausted",
     "VersionMismatch",

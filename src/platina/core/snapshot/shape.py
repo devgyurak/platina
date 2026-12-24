@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
+from platina.core.errors import SourceLocation
 from platina.core.expr.refs import ColumnRef
 
 SHAPE: Final = "__platina_shape__"
@@ -27,6 +28,16 @@ class RelationShape:
 
 
 @dataclass(frozen=True, slots=True)
+class InvariantShape:
+    """An ``@invariant`` method: its name, the columns that ``fields=`` names, and where it is."""
+
+    name: str
+    fields: Callable[[], tuple[ColumnRef, ...]]
+    """Resolved on use: a user's lambda."""
+    location: SourceLocation | None
+
+
+@dataclass(frozen=True, slots=True)
 class RowShape:
     """The columns of an entity class by position."""
 
@@ -35,9 +46,12 @@ class RowShape:
     key: int
     parent: int | None = None
     """The ``parent_fk`` column of an owned child."""
+    identity: bool = False
+    """Whether the database makes the key, so that a new row has none."""
     parent_class: Callable[[], object] | None = None
     """The root an owned child belongs to, as the ``parent_fk`` names it (a user's lambda)."""
     relations: Mapping[str, RelationShape] = field(default=types.MappingProxyType({}))
+    invariants: tuple[InvariantShape, ...] = ()
 
     @property
     def key_name(self) -> str:

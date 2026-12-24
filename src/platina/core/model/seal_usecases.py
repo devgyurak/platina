@@ -22,8 +22,8 @@ from typing import Any, NoReturn
 from platina.core.errors import SealError
 from platina.core.model import annotations
 from platina.core.model.functions import registry_name
+from platina.core.model.locations import location_of
 from platina.core.model.registry import Registry
-from platina.core.model.seal import location_of
 from platina.core.model.usecases import Usecase, invoke
 from platina.core.plan.injected import InjectedKind, InjectedType, is_injected
 from platina.core.plan.usecases import ParameterInfo, UsecaseRecord

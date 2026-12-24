@@ -15,6 +15,7 @@ from platina.core.errors import (
     DatabaseError,
     ForeignKeyViolation,
     IntraUsecaseConflict,
+    InvariantViolation,
     ModuleBoundaryError,
     MovedSnapshotAccess,
     NotFound,
@@ -82,6 +83,7 @@ FULL_INSTANCES = [
     IntraUsecaseConflict("m", usecase="pay", entity=Order),
     CommitCycle("m", entity=Order),
     NotFound("m", usecase="pay", entity=Order),
+    InvariantViolation("m", invariant="paid", usecase="pay", entity=Order, hint="h"),
     ConcurrencyError("m", usecase="pay"),
     RetryExhausted("m", usecase="pay", hint="h"),
     VersionMismatch("m", usecase="edit", entity=Order),
@@ -215,6 +217,7 @@ SECTION_4_13_EXAMPLES = [
         (IntraUsecaseConflict, UsageError),
         (CommitCycle, UsageError),
         (NotFound, PlatinaError),
+        (InvariantViolation, PlatinaError),
         (ConcurrencyError, PlatinaError),
         (RetryExhausted, ConcurrencyError),
         (VersionMismatch, ConcurrencyError),
@@ -610,3 +613,13 @@ def test_foreign_key_violation_keeps_the_base_field_it_was_given(field, value):
     exc = with_field(ForeignKeyViolation, field, value, sqlstate="23503")
     # then
     assert getattr(exc, field) is value
+
+
+# --------------------------------------------------------------------------- InvariantViolation
+
+
+def test_an_invariant_violation_names_its_invariant():
+    # when
+    exc = InvariantViolation("Order breaks its invariant paid", invariant="paid", entity=Order)
+    # then
+    assert (exc.invariant, exc.args) == ("paid", ("Order breaks its invariant paid",))

@@ -18,6 +18,7 @@ from platina.core.errors import (
     UsageError,
 )
 from platina.core.model import declare
+from platina.core.model.constraints import SERVER_DEFAULT_RULE
 from platina.core.model.fields import FieldSpec, immutable_field
 from platina.core.model.layout import Layout, layout_of
 from platina.core.model.messages import field_label
@@ -29,6 +30,7 @@ from platina.core.snapshot.storage import (
     OUTDATED,
     STATE,
     UNSET,
+    Hidden,
     LoadedRow,
     NewRow,
     RefRow,
@@ -81,6 +83,8 @@ def column_reader(cls: type[object], index: int, layout: Layout) -> Callable[[ob
     def read_column(instance: object, name: str) -> object:
         row = row_of(instance, f"{cls.__qualname__}.{name} was read", field=name)
         stored = read(row, index)
+        if isinstance(stored, Hidden):
+            raise _hidden(cls, name, stored, _hidden_hint(cls, name, spec))
         if stored is not UNSET:
             return stored
         loaded = isinstance(row, LoadedRow) and row.stub is not None
@@ -110,6 +114,10 @@ def relation_reader(cls: type[object]) -> Callable[[object, str], object]:
                 hint="keep the objects you built: a new row's owned children are the arguments of "
                 "insert(...), and its relations can be read once it is loaded",
             )
+        hidden = row.relations.get(name)
+        if isinstance(hidden, Hidden):
+            hint = "check a rule over several rows in the use case that writes them"
+            raise _hidden(cls, name, hidden, hint)
         if name in row.relations and row.relations[name] is not OUTDATED:
             return row.relations[name]
         if name in row.relations:
@@ -128,6 +136,33 @@ def relation_reader(cls: type[object]) -> Callable[[object, str], object]:
         )
 
     return read_relation
+
+
+def _hidden(cls: type[object], name: str, hidden: Hidden, hint: str) -> UsageError:
+    """A read that would leave a hole: the invariant would not run when ``name`` is written."""
+    return UsageError(
+        f"{cls.__qualname__}.{name} was read in the @invariant {hidden.invariant}, which sees only "
+        "the columns its fields= names",
+        usecase=hidden.usecase,
+        entity=cls,
+        field=name,
+        location=hidden.location,
+        details=(("Step", hidden.step),),
+        hint=hint,
+    )
+
+
+def _hidden_hint(cls: type[object], name: str, spec: FieldSpec) -> str:
+    if spec.kind == "version":
+        return "the engine writes the version: an invariant cannot depend on it"
+    if spec.kind == "pk":
+        return "the database makes the key: a new row has none when the invariant runs"
+    if spec.server_default is not None:
+        return SERVER_DEFAULT_RULE
+    return (
+        f"add {cls.__qualname__}.{name} to `@invariant(fields=lambda: (...))`: the invariant runs "
+        "when a field it names is written"
+    )
 
 
 def _stub_hint(cls: type[object], name: str, spec: FieldSpec) -> str:

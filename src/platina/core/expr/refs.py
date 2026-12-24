@@ -30,3 +30,8 @@ class RelationRef:
 
     owner: type[object]
     name: str
+
+
+def field_path(ref: ColumnRef, /) -> str:
+    """``"total.amount"`` for ``Order.total.path(Money.amount)``, the field's name otherwise."""
+    return ref.name if ref.part is None else f"{ref.name}.{field_path(ref.part)}"

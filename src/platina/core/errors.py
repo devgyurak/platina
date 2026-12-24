@@ -23,6 +23,7 @@ __all__ = [
     "DatabaseError",
     "ForeignKeyViolation",
     "IntraUsecaseConflict",
+    "InvariantViolation",
     "ModuleBoundaryError",
     "MovedSnapshotAccess",
     "NotFound",
@@ -178,6 +179,35 @@ class CommitCycle(UsageError):
 
 class NotFound(PlatinaError):
     """The row of the root ref or of a required dependent load is missing."""
+
+
+class InvariantViolation(PlatinaError):
+    """An ``@invariant`` method returned ``False`` for a row a step wrote. Not retried: the same
+    data gives the same answer (ADR-0016). ``invariant`` is the method's name."""
+
+    def __init__(
+        self,
+        message: str,
+        /,
+        *,
+        invariant: str,
+        usecase: str | None = None,
+        entity: type[object] | None = None,
+        field: str | None = None,
+        location: SourceLocation | None = None,
+        hint: str | None = None,
+        details: tuple[tuple[str, str], ...] = (),
+    ) -> None:
+        super().__init__(
+            message,
+            usecase=usecase,
+            entity=entity,
+            field=field,
+            location=location,
+            hint=hint,
+            details=details,
+        )
+        self.invariant: Final = invariant
 
 
 class ConcurrencyError(PlatinaError):

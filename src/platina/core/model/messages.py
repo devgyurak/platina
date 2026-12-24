@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from typing import NamedTuple
 
 from platina.core.errors import UsageError
-from platina.core.expr.refs import ColumnRef, RelationRef
+from platina.core.expr.refs import ColumnRef, RelationRef, field_path
 from platina.core.model.kinds import (
     DeclaringKind,
     DescriptorKind,
@@ -32,11 +32,6 @@ from platina.core.schema.types import is_value_class
 def field_label(ref: ColumnRef) -> str:
     """``"Order.total.amount"``: the root owner and the dotted field path."""
     return f"{ref.owner.__qualname__}.{field_path(ref)}"
-
-
-def field_path(ref: ColumnRef) -> str:
-    """``"total.amount"`` for ``Order.total.path(Money.amount)``, the field's name otherwise."""
-    return ref.name if ref.part is None else f"{ref.name}.{field_path(ref.part)}"
 
 
 def field_access(ref: ColumnRef) -> str:

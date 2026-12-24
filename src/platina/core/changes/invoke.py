@@ -7,23 +7,34 @@ the fallback sequence (ADR-0002 Decision 3). A source that is active is never re
 
 from collections.abc import Callable
 from contextlib import nullcontext
+from contextvars import ContextVar
+from typing import Final
 
 from platina.core.changes.changes import Changes, StepResult, record_of
+from platina.core.changes.invariants import check_invariants
 from platina.core.changes.record import inserted_objects
 from platina.core.errors import UsageError
 from platina.core.snapshot.created import Created, tracking
 from platina.core.snapshot.ids import active_source, fallback_id, installed
 from platina.core.snapshot.moves import step_scope
 
+_USECASE: Final[ContextVar[str | None]] = ContextVar("platina_usecase", default=None)
+"""The use case whose function is running, for the errors of the steps it runs."""
+
 
 def call_step(
     name: str, body: Callable[[], object], /, *, usecase: str | None = None
 ) -> StepResult:
     """Run ``body``, the call of the step ``name``, and give its changes. ``usecase`` is the
-    registry name when the step is a use case."""
+    registry name when the step is a use case; a plain step belongs to the one that runs it."""
     source = nullcontext() if active_source() is not None else installed(fallback_id)
-    with source, step_scope(), tracking() as created:
-        returned = body()
+    usecase = usecase or _USECASE.get()
+    token = _USECASE.set(usecase)
+    try:
+        with source, step_scope(), tracking() as created:
+            returned = body()
+    finally:
+        _USECASE.reset(token)
     if not isinstance(returned, Changes):
         raise UsageError(
             f"{name}(...) returned {type(returned).__qualname__}, not Changes",
@@ -31,6 +42,7 @@ def call_step(
             hint=_returned_hint(returned),
         )
     _reject_forgotten(name, usecase, returned, created)
+    check_invariants(name, usecase, record_of(returned))
     return StepResult(returned)
 
 

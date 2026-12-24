@@ -4,7 +4,7 @@ Each declares fields as ``Col[...]`` and rejects, when the class is created or d
 Phase 1a does not define (maintainer, 2026-11-30): string annotations, a quoted type inside
 ``Col``, an annotation that is not ``Col[...]``, a ``Col`` without an annotation, a plain or an
 unhashable default, members the declaration generates, and ``__post_init__`` (own or inherited;
-whether there is a validation hook is #91). An entity also declares relations, ``Rel[...]`` and
+a value or an event has no validation hook, ADR-0016). An entity also declares relations, ``Rel[...]`` and
 ``Owned[list[...]]``, each with its relation specifier; a value or an event has none. Values and events store their fields in the instance
 ``__dict__``; entities keep a snapshot state (``core/snapshot``).
 """

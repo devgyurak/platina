@@ -4,6 +4,7 @@ from platina import (
     CheckViolation,
     DatabaseError,
     ForeignKeyViolation,
+    InvariantViolation,
     PlatinaError,
     RelationNotLoaded,
     SourceLocation,
@@ -32,6 +33,7 @@ DatabaseError("connection lost")  # expect-error[reportCallIssue, call-arg]: sql
 UniqueViolation("x", sqlstate="23505")  # expect-error[reportCallIssue, call-arg]: the subclass fixes its SQLSTATE
 CheckViolation("x", sqlstate="23514")  # expect-error[reportCallIssue, call-arg]: the subclass fixes its SQLSTATE
 ForeignKeyViolation("x", sqlstate="23505")  # expect-error[reportArgumentType, arg-type]: only 23503 or 23001
+InvariantViolation("x")  # expect-error[reportCallIssue, call-arg]: invariant is required
 ForeignKeyViolation("x")  # expect-error[reportCallIssue, call-arg]: sqlstate is required
 UniqueViolation(message="m")  # expect-error[reportCallIssue, call-arg]: the message is positional-only
 DatabaseError("duplicate key value", "23505")  # expect-error[reportCallIssue, call-arg]: sqlstate is keyword-only

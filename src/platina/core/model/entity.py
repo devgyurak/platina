@@ -29,7 +29,8 @@ issue delivers it, it raises ``NotImplementedError`` naming the issue (design 10
 
 import annotationlib
 import types
-from typing import Any, Never, Self, dataclass_transform
+from collections.abc import Callable
+from typing import Any, Never, Self, cast, dataclass_transform
 from uuid import UUID
 
 from platina.core.changes.changes import Changes
@@ -39,11 +40,12 @@ from platina.core.errors import UsageError
 from platina.core.expr.pred import Pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model import declare
-from platina.core.model.constraints import checked_invariants, checked_meta
+from platina.core.model.constraints import checked_invariants, checked_meta, unprotected
 from platina.core.model.fields import Col, FieldSpec, column_ref, is_column
 from platina.core.model.instances import column_reader, install_members, relation_reader
 from platina.core.model.kinds import FieldKind
 from platina.core.model.layout import LAYOUT, Layout
+from platina.core.model.locations import location_of
 from platina.core.model.relations import Owned, Rel, RelationSpec, is_relation_field
 from platina.core.model.specifiers import (
     column,
@@ -57,7 +59,7 @@ from platina.core.model.specifiers import (
     version_column,
 )
 from platina.core.model.stubs import build_ref, build_stub
-from platina.core.snapshot.shape import SHAPE, RelationShape, RowShape
+from platina.core.snapshot.shape import SHAPE, InvariantShape, RelationShape, RowShape
 from platina.core.snapshot.storage import STATE
 
 RESERVED = ("ref", "where", "stub", "set", "delete")
@@ -295,11 +297,11 @@ def _claim(
     for relation in relations:
         relation.claim(relation_reader(cls))
     setattr(cls, LAYOUT, layout)
-    setattr(cls, SHAPE, _shape(layout))
+    setattr(cls, SHAPE, _shape(cls, layout))
     setattr(cls, "__signature__", layout.signature)  # noqa: B010 - a dunder the class body must not define
 
 
-def _shape(layout: Layout) -> RowShape:
+def _shape(cls: type[object], layout: Layout) -> RowShape:
     """What writing a row needs from the layout (``changes`` cannot read a declaration)."""
     kinds = [spec.kind for spec in layout.specs]
     parent = kinds.index("parent_fk") if "parent_fk" in kinds else None
@@ -307,11 +309,44 @@ def _shape(layout: Layout) -> RowShape:
         names=layout.names,
         key=layout.key,
         parent=parent,
+        identity=layout.specs[layout.key].generated == "identity",
         parent_class=None if parent is None else layout.specs[parent].target,
         relations=types.MappingProxyType(
             {name: _relation_shape(spec) for name, spec in layout.relations.items()}
         ),
+        invariants=tuple(
+            _invariant_shape(cls, layout, name, fields) for name, fields in layout.invariants
+        ),
     )
+
+
+def _invariant_shape(
+    cls: type[object], layout: Layout, name: str, fields: Callable[[], object]
+) -> InvariantShape:
+    specs = dict(zip(layout.names, layout.specs, strict=True))
+    location = location_of(vars(cls)[name])
+
+    def protected() -> tuple[ColumnRef, ...]:
+        named = fields()
+        columns = cast(tuple[object, ...], named) if isinstance(named, tuple) else ()
+        refs = tuple(column_ref(column) for column in columns if is_column(column))
+        if (  # seal says what is wrong with each (#9); a test may run without seal
+            not refs
+            or len(refs) != len(columns)
+            or any(ref.owner is not cls or unprotected(specs[ref.name]) for ref in refs)
+        ):
+            raise UsageError(
+                f"{cls.__qualname__}.{name}: @invariant(fields=...) is not a tuple of columns of "
+                f"{cls.__qualname__} that a write can change",
+                entity=cls,
+                field=name,
+                location=location,
+                hint="name them by class access: `fields=lambda: (Order.status,)`. No key, version "
+                "or server default: a rule over one is a `Check(...)`",
+            )
+        return refs
+
+    return InvariantShape(name, protected, location)
 
 
 def _relation_shape(spec: RelationSpec) -> RelationShape:

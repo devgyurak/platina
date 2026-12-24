@@ -14,8 +14,8 @@ import typing
 from typing import Any
 
 from platina.core.errors import UsageError
-from platina.core.expr.refs import ColumnRef
-from platina.core.model.messages import field_label, field_path, type_name, usage
+from platina.core.expr.refs import ColumnRef, field_path
+from platina.core.model.messages import field_label, type_name, usage
 from platina.core.schema import mapping
 from platina.core.schema.mapping import (
     accepts,

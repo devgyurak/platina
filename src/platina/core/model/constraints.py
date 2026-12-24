@@ -6,8 +6,8 @@
 as a Python-only invariant over those fields (design 8.2 "Marking Python-only invariants"). The
 lambdas are stored unevaluated: they name columns of classes that may be defined later, and the
 owner of each column is not checked by types (design 8.2 "Where the owner is checked"), so seal
-evaluates and checks them (#9 part E3, maintainer 2026-12-01). When an invariant runs is #91's;
-whether a set change may touch its fields is seal stage ④ (#83 / #33). An index's name,
+evaluates and checks them (#9 part E3, maintainer 2026-12-01). An invariant runs at the end of a
+step that writes one of its fields (ADR-0016, ``changes.invariants``); whether a set change may touch its fields is seal stage ④ (#83 / #33). An index's name,
 ``unique=`` and a partial index are #25 / #70's.
 """
 
@@ -21,7 +21,7 @@ from typing import Any, Final, TypeIs, final
 from platina.core.errors import UsageError
 from platina.core.expr.ordering import Ordering
 from platina.core.expr.pred import Pred
-from platina.core.model.fields import Column
+from platina.core.model.fields import Column, FieldSpec
 
 INVARIANT: Final = "__platina_invariant__"
 """The attribute ``@invariant`` sets on the function it marks: its ``fields`` lambda."""
@@ -64,7 +64,7 @@ def invariant[F: Callable[[Any], bool]](
     *, fields: Callable[[], InvariantFields]
 ) -> Callable[[F], F]:
     """Mark a method of an entity as a Python-only invariant over ``fields``; the method keeps its
-    type, ``(self) -> bool`` (#91 runs it and reads its truth). At decoration a ``UsageError``
+    type, ``(self) -> bool``. At decoration a ``UsageError``
     (maintainer, 2026-12-01): ``fields`` that is not callable; a ``staticmethod``,
     ``classmethod``, ``property`` or ``cached_property`` object, or anything else that is not a
     plain function; a coroutine or generator function, whose result is always true; a function
@@ -106,6 +106,32 @@ def invariant[F: Callable[[Any], bool]](
         return method
 
     return mark
+
+
+SERVER_DEFAULT_RULE: Final = (
+    "declare the rule as a `Check(...)`, which the database runs on the finished row, or drop the "
+    "server default and pass the value"
+)
+"""What to do instead of an ``@invariant`` over a server default."""
+
+_NOT_WRITTEN: Final[dict[str, str]] = {
+    "parent_fk": "the parent key",
+    "pk": "the primary key",
+    "version": "the version column",
+}
+
+
+def unprotected(spec: FieldSpec, /) -> tuple[str, str] | None:
+    """Why an ``@invariant`` cannot name a field in ``fields=``, and what to do; ``None`` when it
+    can: a write has to be able to change it, and a new row has to have it (ADR-0016)."""
+    kind = _NOT_WRITTEN.get(spec.kind)
+    if kind is not None:
+        reason = f"{kind}, which .to() refuses, so there is nothing to protect"
+        return reason, "name the fields a write can change"
+    if spec.server_default is not None:
+        reason = "a server default, which a new row does not have yet when its invariants run"
+        return reason, SERVER_DEFAULT_RULE
+    return None
 
 
 def invariant_fields(member: object, /) -> Callable[[], object] | None:
