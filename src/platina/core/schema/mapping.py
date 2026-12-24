@@ -140,6 +140,16 @@ def column_type(
     return ColumnType(_SCALARS[cls])
 
 
+_CLASSES: typing.Mapping[ColumnKind, type] = types.MappingProxyType(
+    {**{kind: cls for cls, kind in _SCALARS.items()}, "varchar": str}
+)
+
+
+def class_of(column: ColumnType, /) -> type:
+    """The class whose instances ``column`` holds: what :func:`accepts` checks a value against."""
+    return column.enum if column.enum is not None else _CLASSES[column.kind]
+
+
 def accepts(cls: type, value: object, /) -> bool:
     """Whether ``value`` is a value of a column whose value class is ``cls``: a ``bool`` is not a
     number, an ``int`` is a ``float``, a ``date`` column takes exactly a ``date``, and a

@@ -70,13 +70,13 @@ imports count: there is no `exclude_type_checking_imports`.
 | `expr` | the expression AST (base `Node`), the operand marker `Expr[O]` (not exported) that `Column` and `Pred` derive from, `Pred`, `ColumnRef`, `RelationRef`, `UseIsNull` |
 | `errors` | the exception hierarchy (imports nothing from `platina`) |
 
-Two things are not placed yet:
-- **Queries** (`select` / `join` / `@query`) are placed with #52.
-- **The dialect port** (`Dialect`, `CompiledSQL`, `DialectCapabilities`), which `sql`
-  implements, must sit in `changes` or lower, because `plan` and `planner` both use it and
-  neither may import the other. Design 10.6 does not fix `Dialect`'s signature: if compiling
-  takes `schema` types as arguments, `expr` is too low. #16 fixes the package when it sets the
-  signature.
+**Queries** (`select` / `join` / `@query`) are not placed yet; #52 places them.
+
+**The dialect port** (`Dialect`, `CompiledSQL`, `DialectCapabilities`), which `sql` implements,
+sits in `engine` (#16). The engine is its only caller: `plan` gives AST nodes and `planner` gives
+statements as data, and neither names a dialect. The port's signatures use both, so it could not
+sit below them. (Until #16 this ADR assumed that `plan` and `planner` would call it, and
+constrained it to `changes` or lower.)
 
 1. **(a) Declarations and the engine are independent siblings.**
    - **What differs from the linear order.** Both orders forbid `engine -> model`, since a lower
@@ -146,7 +146,7 @@ one, 2026-11-30):
   - `schema` -> `snapshot`;
   - `expr` -> `schema`.
 - In the repository both contracts hold on the empty packages, `model` included.
-- The dialect port is not in the evidence: its package waits for #16.
+- The dialect port is not in the evidence: #16 placed it later.
 
 ## Consequences
 - **Enforcement.** Import cycles between core subpackages fail import-linter from now on. Cycles
@@ -216,3 +216,5 @@ one, 2026-11-30):
 - 2026-12-24 - amended in place (#14): `Load`, `Profile` and `LoadAfter` are in `model`: `Load.after`
   is typed over `Entity`, which `plan` cannot import. `plan` keeps `LoadPath` and the sealed plan.
   Same direction.
+- 2026-12-24 - amended in place (#16, not yet read by the maintainer): the dialect port is placed in
+  `engine`, because the plan and the planner give data and the engine is the only caller.

@@ -26,6 +26,7 @@ from tests.support.commits import (
     shown,
     with_a_test_id,
 )
+from tests.support.usecases import untyped
 
 # --------------------------------------------------------------------------- statements
 
@@ -454,6 +455,60 @@ def test_a_test_id_does_not_reach_a_commit(write):
     # when / then
     with pytest.raises(UsageError, match=r"a test-only ID reached a commit: Node\.id"):
         plan(write())
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("note", 1.9, "Node.note takes a value of type int, not float"),
+        ("note", "12", "Node.note takes a value of type int, not str"),
+        ("note", True, "Node.note takes a value of type int, not bool"),
+        ("parent_id", "x", "Node.parent_id takes a value of type UUID, not str"),
+        ("parent_id", Node.stub().id, "a test-only ID reached a commit: Node.parent_id"),
+    ],
+)
+def test_a_value_of_another_type_does_not_reach_a_commit(field, value, message):
+    # given: the constructor takes any value at run time
+    made = new(lambda: untyped(Node)(**{field: value}), 1)
+    # when
+    with pytest.raises(UsageError) as raised:
+        plan(insert(made))
+    # then
+    assert message in str(raised.value)
+    assert (raised.value.entity, raised.value.field) == (Node, field)
+
+
+@pytest.mark.parametrize("write", ["insert", "set"])
+def test_a_wrong_part_of_a_value_is_named_by_its_path(write):
+    # given
+    wrong = Place(x=1, y=untyped("2"))
+    changes = {
+        "insert": lambda: insert(new(lambda: Club(place=wrong), 1)),
+        "set": lambda: row(Club, 1).set(Club.place.to(wrong)),
+    }[write]
+    # when
+    with pytest.raises(UsageError, match=r"Club\.place\.y takes a value of type int") as raised:
+        plan(changes())
+    # then
+    assert raised.value.field == "place.y"
+
+
+@pytest.mark.parametrize("wrong", [5, None, Node.stub()])
+def test_something_else_than_the_embedded_value_is_refused(wrong):
+    # given
+    made = new(lambda: Club(place=untyped(wrong)), 1)
+    # when
+    with pytest.raises(UsageError, match=r"Club\.place takes a value of type Place, not") as raised:
+        plan(insert(made))
+    # then
+    assert raised.value.field == "place"
+
+
+def test_a_missing_value_is_left_to_the_database():
+    # given
+    made = new(lambda: Node(note=untyped(None)), 1)
+    # when / then
+    assert shown(plan(insert(made))) == ["insert nodes(id,parent_id,slot,note) (#1,None,None,None)"]
 
 
 def test_a_test_id_in_a_foreign_key_does_not_reach_a_commit():

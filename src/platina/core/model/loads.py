@@ -203,7 +203,8 @@ class Load(_Paths):
     ) -> LoadRecursive:
         """The rows of ``start`` and every row reached from them through ``via``, each once, at
         most ``max_depth`` steps away: ``Load.recursive(start=User.roles, via=Role.parent,
-        max_depth=10)``. Rows further away are an error, never left out silently."""
+        max_depth=10)``. The rows of ``start`` are 0 steps away. Rows further away are an error,
+        never left out silently."""
         (first, step) = path_specs((start, via), "Load.recursive(...)")
         for spec in (first, step):
             if spec.children or spec.where is not None or spec.amount != "rows":

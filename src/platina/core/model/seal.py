@@ -178,6 +178,7 @@ class _Seal:
                     type=column_type,
                     nullable=part_nullable,
                     role="column",
+                    embedded=value_cls,
                 )
                 for part, column_type, part_nullable in self.record_columns(value_cls)
             )
