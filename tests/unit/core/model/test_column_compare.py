@@ -29,7 +29,7 @@ from decimal import Decimal
 
 import pytest
 
-from platina import UsageError
+from platina import UsageError, server_now
 from platina.core.expr.nodes import Compare, Param
 from platina.core.expr.pred import Pred, build_pred
 from platina.core.expr.refs import ColumnRef
@@ -44,6 +44,7 @@ from tests.support.comparisons import (
     Tone,
     compare,
 )
+from tests.support.entities import Order
 from tests.support.fields import Money
 from tests.support.mapping import GENERIC_HINT, NON_TEXT_ENUM_HINT
 from tests.support.operations import declare_holder_of_undefined_part
@@ -613,3 +614,11 @@ def test_nullable_column_without_a_column_type_compared_with_none_gives_the_mapp
     with pytest.raises(UsageError) as raised:
         compare(op, column, None)
     assert raised.value.hint == hint
+
+
+def test_comparing_with_server_now_raises_usage_error():
+    # given: the database's clock is a server default, never an operand (#10)
+    clock = server_now()
+    # when / then
+    with pytest.raises(UsageError, match="takes a value of type datetime, not ServerNow"):
+        compare("ge", Order.created_at, clock)

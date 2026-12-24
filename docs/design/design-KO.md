@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=fe7f6ead2e6a translation-sha256=4a5d8504724b -->
+<!-- i18n: source=docs/design/design.md source-sha256=012f7a18ef9c translation-sha256=e3917b00f9bc -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1066,7 +1066,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
     - 이유: 값이 `None`일 때만 `IS NULL`로 바뀌는 `==`는 값에 따라 의미가 바뀐다.
     - 타입: `is_null()`은 null을 허용하는 컬럼에만 있다: self 타입 `Column[O, U | None]` 때문에 null을 허용하지 않는 컬럼에서는 두 체커 모두에서 타입 에러다(pyright `reportAttributeAccessIssue`, mypy `misc`). 타입이 `None`인 피연산자와의 `==` / `!=`는 술어가 아닌 타입(`UseIsNull`. 체커 메시지에 나타나므로 고치는 방법을 따라 이름을 붙였고, `platina`에서 export하지 않는다)을 내므로, 술어가 필요한 모든 곳이 두 체커 모두에서 이를 거부한다. 비교 자체를 두 체커 모두에서 에러로 만드는 형태는 없다 - 맞는 오버로드가 없으면 둘 다 `bool`로 떨어지고, `@deprecated` 오버로드는 mypy에서 따로 켜야 하는 `deprecated` 코드가 필요하다.
     - 런타임: 런타임에는 연산자가 `UsageError`를 낸다: null을 허용하는 컬럼에서는 `is_null()` / `is_not_null()`을 알려 주고, `is_null()`이 없는 null을 허용하지 않는 컬럼에서는 그 컬럼이 결코 NULL이 아니라고 말한다(메인테이너, 2026-12-01). `None == col`(Python이 컬럼의 반사된 `__eq__`를 호출한다), 옵셔널 변수를 거쳐 들어온 `None`, `None`을 받은 `in_`도 마찬가지다.
-    - 나중에: null 검사를 `IS NULL` / `IS NOT NULL`로 컴파일하는 일은 #10과 #16에서 한다.
+    - 나중에: null 검사를 `IS NULL` / `IS NOT NULL`로 컴파일하는 일은 #16에서 한다.
   - **`None`과의 순서 비교**(`Order.guest_id >= None`, SQL에서 결코 참이 될 수 없다)는 연산자에서 `UsageError`다. null을 허용하지 않는 컬럼에서는 이미 두 체커 모두에서 연산자 에러이고, null을 허용하는 컬럼에서는 둘 다 `Pred`로 타입을 붙인다. 이를 타입으로 거부하려면 null을 허용하는 컬럼에 두 번째 클래스 접근 타입이 필요하고, 시험해 본 다른 형태들은 옵셔널 타입의 피연산자에서 체커들의 판단을 갈라 놓았다(스파이크 0008).
   - **enum 컬럼에는 순서 비교가 없다**(Phase 1a. `IntEnum`과 `StrEnum` 포함, `Order.paid_with >= PaymentMethod.POINT`는 `UsageError`): SQL의 순서는 `enum_as`에 따라 달라지고 - `StrEnum`은 값 순서로, PostgreSQL 네이티브 enum은 선언 순서로 정렬한다 - Python의 평범한 `Enum`에는 순서가 없다. `==`, `!=`, `in_`은 남는다. 나중에 허용해도 하위 호환이 깨지지 않는다.
   - **임베디드 값 컬럼에는 비교가 없다**: `Order.total >= Money(...)`, `Order.total == Money(...)`, `Wallet.balance < Order.total`은 `UsageError`이고, 값의 일부는 그 경로로 비교한다(`Order.total.path(Money.amount) >= Decimal(0)`). 그 컬럼은 SQL 컬럼 여러 개에 걸치고, 행 비교는 값 클래스의 필드 순서로 정렬하게 된다. 로드한 두 값을 Python에서 비교하는 것(`wallet.balance < order.total`, §4.5)은 평범한 `bool`로 남는다.
@@ -1095,7 +1095,7 @@ async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResu
     - 이유: `CHECK`를 단 text로서의 `Literal`과 `text[]`나 `jsonb`로서의 `list[str]`은 데이터베이스에서 동작하지만(스파이크 0012), 각각 고유한 규칙이 필요하다(멤버십에서의 `True == 1`, `Jsonb` 래핑). Phase 1a에는 어느 것도 필요하지 않다.
 
   - **검사 순서**(메인테이너, 2026-12-01): 컬럼의 종류(`@value`나 `@event`의 필드, 임베디드 값 전체, enum 순서 비교. 컬럼과 컬럼의 비교라면 양쪽 모두), 그다음 `None`, 그다음 컬럼이 아닌 피연산자, 그다음 값 타입. `Order.total == None`은 null 검사가 아니라 임베디드 값을 알려 준다.
-  - **`in_(value, *values)`**(메인테이너, 2026-12-01): 타입상 값을 하나 이상 받으므로(`in_()`은 두 체커 모두에서 타입 에러다, pyright `reportCallIssue`, mypy `call-arg`) 리스트는 별표로 풀어 넘기고 - `in_(*skus)`는 두 체커 모두에서 타입 검사를 통과한다 - 문자열은 값 하나다. `Iterable[T]`는 채택하지 않았다: 두 체커 모두 `in_("abc")`를 받아들이는데, 그러면 문자열이 글자들로 쪼개진다. 런타임에 비어 있는 언팩은 항상 거짓인 술어다(컴파일은 #10에서 한다). 값마다 값 검사를 거치고, 그 가운데 `None`이나 피연산자가 있으면 `UsageError`다.
+  - **`in_(value, *values)`**(메인테이너, 2026-12-01): 타입상 값을 하나 이상 받으므로(`in_()`은 두 체커 모두에서 타입 에러다, pyright `reportCallIssue`, mypy `call-arg`) 리스트는 별표로 풀어 넘기고 - `in_(*skus)`는 두 체커 모두에서 타입 검사를 통과한다 - 문자열은 값 하나다. `Iterable[T]`는 채택하지 않았다: 두 체커 모두 `in_("abc")`를 받아들이는데, 그러면 문자열이 글자들로 쪼개진다. 런타임에 비어 있는 언팩은 항상 거짓인 술어다(빈 배열을 바인딩한다, §10.6. 컴파일은 #16에서 한다). 값마다 값 검사를 거치고, 그 가운데 `None`이나 피연산자가 있으면 `UsageError`다.
   - **런타임의 컬럼 대 컬럼**: 두 선언 타입의 런타임 클래스가 `None`을 뺀 뒤 같은 클래스여야 한다 - 컬럼 사이에는 승격이 없다. 서로 다른 엔티티의 두 `Id[...]` 컬럼은 거기서 둘 다 `UUID`다: 타입은 그 비교를 거부하고 런타임은 받아들인다(받아들인 남은 빈틈, 메인테이너, 2026-12-01. 저장된 키에는 엔티티 검사가 없다, D3).
   - 타입이 틀린 값과의 `==`, `!=`는 두 체커 모두에게 `bool`이다. 체커는 값의 반사된(reflected) `__eq__`(typeshed: `(object) -> bool`)로 떨어진다. 이 실수는 술어가 필요한 곳(`Order.where`, `Check`, `Load.when`, `select(...).where`)에서만 보고된다. 런타임에는 `Column.__eq__`가 먼저 호출되며, `T`가 아닌 값에는 `UsageError`를 내고 `NotImplemented`를 돌려주는 일은 없다.
   - **Phase 1a에는 null을 허용하는 임베디드 값이 없다**: `total: Col[Money | None] = embedded(...)`는 `SealError`다(메인테이너, 2026-11-30). 그래서 임베디드 값의 `is_null()`과 null을 허용하는 임베디드 값을 거치는 경로(null을 허용하지 않는 타입이 붙는다, 스파이크 0008)는 생기지 않는다.
@@ -1787,6 +1787,10 @@ async def drive_async(gen, session, deadline):
 
 - **컴파일된 문장은 `%s` 플레이스홀더로 바인딩하고**, 리터럴 `%`는 항상 `%%`로 쓴다. 드라이버가 빈 시퀀스라도 언제나 파라미터를 넘기므로 이스케이프 규칙이 하나로 유지된다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - **AST 노드는 `frozen=True, slots=True` dataclass.** 구조적 동등성과 해시가 기본이라, 바인드 값을 뺀 AST 자체가 컴파일 캐시 키가 된다. 사용자 정의 표현식도 노드 규칙만 지키면 자동으로 캐시에 참여한다.
+  - **노드 규칙**(#10): 노드의 필드에는 노드, 노드의 튜플, 그리고 문장 텍스트에 속하는 상수(문자열과 bytes, 컬럼·관계 참조, `int`, `bool`, enum 멤버, 클래스, `None`. `float`을 비롯해 그 밖의 것은 안 된다)만 둔다. 바인딩할 값은 모두 `Param`이다. `cache_key.split(node)`은 키와 바인드 값을 나눠 주고, 규칙을 어긴 필드가 있으면 에러를 낸다. 그런 값이 키에 남으면 한 번도 적중하지 않는 캐시가 되기 때문이다. 모든 필드가 노드 자신의 클래스와 함께 키에 들어가므로, 서브클래스가 베이스와 같은 키를 갖는 일은 없다. `IN`에는 `Param` 자체만 두고 그 서브클래스는 두지 않는다.
+  - **컴파일러가 지킬 것**(#16): 텍스트는 키에만 의존한다. 즉 바인딩할 값의 어떤 것에도 의존하지 않는다. 타입에도(키가 같은 두 노드가 `int`와 `float`을 바인딩할 수 있다), 크기에도 마찬가지다. 캐스트는 컬럼 타입에서 얻으므로, 곁에 컬럼이 없는 값에는 따로 캐스트가 필요하다. 값은 언제나 지금 손에 있는 노드에서, 필드 순서대로 깊이 우선으로 가져온다. 컴파일 결과는 플레이스홀더마다 그 값의 인덱스를 갖고 있으므로, 텍스트가 값을 다른 순서로 쓰거나 두 번 써도 된다.
+  - **`in_`은 배열 하나를 바인딩한다**(리스트로 넘긴다. psycopg는 튜플을 복합 타입으로 바인딩한다). 값의 개수는 0개일 때도 키에 들어가지 않는다. 빈 배열은 어떤 행과도 일치하지 않는다.
+  - **불리언 논리**: `where(a, b)`와 `.where(a, b)`는 AND로 묶인다(`And`). `Or`와 `Not` 노드는 있지만 이를 만드는 공개 문법은 아직 없고, 쿼리 문법(#52)과 함께 정한다. `server_now()`는 서버 기본값 전용이며 피연산자가 될 수 없다. 조건식은 시각을 테스트에서 고정할 수 있는 `Now` 파라미터에서 읽는다.
 - **컴파일은 방언별 `match` 디스패치.** `PostgresCompiler`가 공통 `Compiler`를 상속하고, 다른 노드만 재정의한다.
 - **방언 차이는 if문이 아니라 전략으로.**
 
