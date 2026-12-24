@@ -14,71 +14,82 @@ from dataclasses import dataclass
 from typing import Literal
 
 from platina.core.errors import UsageError
-from platina.core.schema.types import (
-    ENTITY_MARKER,
-    is_entity_class,
-    is_event_class,
-    is_value_class,
-)
+from platina.core.model.annotations import is_entity
+from platina.core.model.usecases import Usecase
+from platina.core.schema.types import is_event_class, is_value_class
 
-type _Kind = Literal["entity", "value", "event"]
+type _Kind = Literal["entity", "value", "event", "use case"]
 
-_ARTICLE: dict[_Kind, str] = {"entity": "an entity", "value": "a @value", "event": "an @event"}
+_ARTICLE: dict[_Kind, str] = {
+    "entity": "an entity class",
+    "value": "a @value class",
+    "event": "an @event class",
+    "use case": "a @usecase",
+}
+_PLURAL: dict[_Kind, str] = {
+    "entity": "entity classes",
+    "value": "value classes",
+    "event": "event classes",
+    "use case": "use cases",
+}
 
 
 @dataclass(frozen=True, slots=True)
 class Registry:
-    """Entities, ``@value`` and ``@event`` classes, each in collection order, no duplicates. Use
-    cases and Repositories join when their issues add them (#94)."""
+    """Entities, ``@value`` and ``@event`` classes and use cases, each in collection order, no
+    duplicates. Repositories join when a seal check first reads one (ADR-0014)."""
 
     entities: tuple[type, ...] = ()
     values: tuple[type, ...] = ()
     events: tuple[type, ...] = ()
+    usecases: tuple[Usecase[...], ...] = ()
 
     def __post_init__(self) -> None:
-        slots: tuple[tuple[_Kind, tuple[type, ...]], ...] = (
+        slots: tuple[tuple[_Kind, tuple[object, ...]], ...] = (
             ("entity", self.entities),
             ("value", self.values),
             ("event", self.events),
+            ("use case", self.usecases),
         )
         for kind, items in slots:
             for item in items:
                 if _kind(item) != kind:
                     raise UsageError(
-                        f"{_label(item)} is not {_ARTICLE[kind]} class, so it is not one of the "
-                        f"registry's {kind} classes",
+                        f"{_label(item)} is not {_ARTICLE[kind]}, so it is not one of the "
+                        f"registry's {_PLURAL[kind]}",
                         hint="build a registry with Registry.of(...) or collect(modules)",
                     )
             if len(set(items)) != len(items):
                 raise UsageError(
-                    f"a registry lists one of its {kind} classes twice",
+                    f"a registry lists one of its {_PLURAL[kind]} twice",
                     hint="build a registry with Registry.of(...) or collect(modules)",
                 )
 
     @classmethod
-    def of(cls, *classes: type) -> Registry:
-        """A registry of ``classes``; one given twice is kept once. A nested or function-local
-        class is accepted here, though :func:`collect` never finds one (ADR-0014)."""
-        for item in classes:
+    def of(cls, *declarations: type | Usecase[...]) -> Registry:
+        """A registry of ``declarations``; one given twice is kept once. A nested or
+        function-local one is accepted here, though :func:`collect` never finds one (ADR-0014)."""
+        for item in declarations:
             if _kind(item) is None:
                 raise UsageError(
                     f"{_label(item)} is not a declaration: a registry holds Entity subclasses, "
-                    "@value and @event classes",
-                    hint="pass the entity, value and event classes of the app",
+                    "@value and @event classes and use cases",
+                    hint="pass the entity, value and event classes and the use cases of the app",
                 )
-        return _registry(dict.fromkeys(classes))
+        return _registry(dict.fromkeys(declarations))
 
 
 def collect(modules: Iterable[types.ModuleType], /) -> Registry:
-    """The declarations each module defines, in module order then definition order: a class in
-    the module's namespace whose ``__module__`` is the module and whose ``__qualname__`` has no
-    ``.`` (not nested, not built in a function). Re-exported classes, lazy-import objects and
-    other values are skipped; a class bound twice, or a module given twice, is collected once."""
-    found: dict[type, None] = {}
+    """The declarations each module defines, in module order then definition order: a class or
+    use case in the module's namespace whose ``__module__`` is the module and whose
+    ``__qualname__`` has no ``.`` (not nested, not built in a function). Re-exported ones,
+    lazy-import objects and other values are skipped; one bound twice, or a module given twice, is
+    collected once."""
+    found: dict[type | Usecase[...], None] = {}
     for module in modules:
         for item in vars(module).values():
             if (
-                isinstance(item, type)
+                isinstance(item, (type, Usecase))
                 and _kind(item) is not None
                 and item.__module__ == module.__name__
                 and "." not in item.__qualname__
@@ -87,19 +98,23 @@ def collect(modules: Iterable[types.ModuleType], /) -> Registry:
     return _registry(found)
 
 
-def _registry(classes: dict[type, None]) -> Registry:
+def _registry(found: Iterable[type | Usecase[...]]) -> Registry:
+    classes = [item for item in found if isinstance(item, type)]
     return Registry(
         entities=tuple(item for item in classes if _kind(item) == "entity"),
         values=tuple(item for item in classes if _kind(item) == "value"),
         events=tuple(item for item in classes if _kind(item) == "event"),
+        usecases=tuple(item for item in found if isinstance(item, Usecase)),
     )
 
 
 def _kind(item: object) -> _Kind | None:
+    if isinstance(item, Usecase):
+        return "use case"
     if not isinstance(item, type):
         return None
     cls: type[object] = item
-    if is_entity_class(cls) and ENTITY_MARKER not in cls.__dict__:
+    if is_entity(cls):
         return "entity"
     if is_value_class(cls):
         return "value"

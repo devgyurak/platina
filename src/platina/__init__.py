@@ -5,11 +5,12 @@ Public so far: the exception hierarchy (design section 10.12, ADR-0006) and the 
 specifiers, the relations ``Rel`` / ``Owned`` with their class access and specifiers, and the
 constraints ``Check``, ``Index`` and ``@invariant`` (design section 4.2, ADR-0003, ADR-0004,
 ADR-0010) - and #13's changes: ``insert``, ``emit``, ``Changes``, ``@step`` and ``chain`` (design
-sections 4.4 and 4.6). The rest of the surface (``App``, ``usecase``,
-``Load``, ...) is sketched in docs/design/design.md section 4 and lands item by item
+sections 4.4 and 4.6) - and #94's use cases: ``@usecase`` with its options, ``bind``, ``Now`` and
+``INJECTED`` (design section 4.5). The rest of the surface (``App``, ``Load``, ...) is sketched in docs/design/design.md section 4 and lands item by item
 through the feature loop.
 """
 
+from platina.core.changes.bound import Bound
 from platina.core.changes.chain import chain
 from platina.core.changes.changes import Changes, StepResult
 from platina.core.changes.types import SetOp
@@ -55,10 +56,17 @@ from platina.core.model.specifiers import (
     version_column,
 )
 from platina.core.model.steps import step
+from platina.core.model.usecases import Usecase, usecase
 from platina.core.model.value import value
+from platina.core.plan.injected import INJECTED, Now
+from platina.core.plan.options import REPEATABLE_READ, SERIALIZABLE, Isolation, Retry
 from platina.core.schema.types import Id
 
 __all__ = [
+    "INJECTED",
+    "REPEATABLE_READ",
+    "SERIALIZABLE",
+    "Bound",
     "ChainClosed",
     "Changes",
     "Check",
@@ -75,9 +83,11 @@ __all__ = [
     "Id",
     "Index",
     "IntraUsecaseConflict",
+    "Isolation",
     "ModuleBoundaryError",
     "MovedSnapshotAccess",
     "NotFound",
+    "Now",
     "Owned",
     "OwnedRelation",
     "PlatinaError",
@@ -86,6 +96,7 @@ __all__ = [
     "Relation",
     "RelationNotLoaded",
     "Repository",
+    "Retry",
     "RetryExhausted",
     "SealError",
     "SetOp",
@@ -94,6 +105,7 @@ __all__ = [
     "UniqueViolation",
     "UnloadedReference",
     "UsageError",
+    "Usecase",
     "VersionMismatch",
     "chain",
     "column",
@@ -110,6 +122,7 @@ __all__ = [
     "pk",
     "server_now",
     "step",
+    "usecase",
     "value",
     "version_column",
 ]

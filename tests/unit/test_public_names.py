@@ -68,6 +68,19 @@ CHANGE_NAMES = [
     ("step", "platina.core.model.steps"),
 ]
 
+# #94: use cases, their options and what the runner fills.
+USECASE_NAMES = [
+    ("INJECTED", "platina.core.plan.injected"),
+    ("REPEATABLE_READ", "platina.core.plan.options"),
+    ("SERIALIZABLE", "platina.core.plan.options"),
+    ("Bound", "platina.core.changes.bound"),
+    ("Isolation", "platina.core.plan.options"),
+    ("Now", "platina.core.plan.injected"),
+    ("Retry", "platina.core.plan.options"),
+    ("Usecase", "platina.core.model.usecases"),
+    ("usecase", "platina.core.model.usecases"),
+]
+
 
 @pytest.mark.parametrize(
     ("name", "module"),
@@ -76,7 +89,8 @@ CHANGE_NAMES = [
     + RELATION_NAMES
     + CONSTRAINT_NAMES
     + REPOSITORY_NAMES
-    + CHANGE_NAMES,
+    + CHANGE_NAMES
+    + USECASE_NAMES,
 )
 def test_platina_public_name_is_the_core_object(name, module):
     # given
@@ -96,6 +110,7 @@ def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
         | set(dict(CONSTRAINT_NAMES))
         | set(dict(REPOSITORY_NAMES))
         | set(dict(CHANGE_NAMES))
+        | set(dict(USECASE_NAMES))
     )
     # when
     public = set(platina.__all__)

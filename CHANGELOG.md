@@ -495,6 +495,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   (`ConflictingWrites`), a view after its block (`ChainClosed`), a snapshot a chain replaced
   (`MovedSnapshotAccess`), and an entity built in a step and never inserted. Nothing executes the
   changes yet (#15, #17).
+- Use cases (#94, #12): `@usecase` and `@usecase(isolation=..., retry=Retry(...), timeout="2s")`;
+  `pay.bind(...)` describes a run (`Bound`) and `pay(...)` calls the function directly, both with
+  the function's own signature. A parameter the runner fills is declared `now: Now = INJECTED`;
+  `bind` refuses it and a direct call needs it. `bind` takes refs, not loaded snapshots. Seal checks
+  the parameters and builds the record the engine will run. A nested direct call draws new IDs from
+  the source of the outer call. Nothing runs a `Bound` yet (#17, #21).
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is
