@@ -21,6 +21,7 @@ from tests.support.entities import (
     OTHER_USER_KEY,
     Counter,
     Item,
+    Label,
     Order,
     Review,
     Tag,
@@ -34,6 +35,7 @@ from tests.support.entities import (
     raised_usage_error,
     read_field,
     reinit,
+    renumbered,
 )
 from tests.support.fields import read_stored
 
@@ -208,6 +210,15 @@ def test_entity_hash_follows_type_and_key_not_other_columns():
     assert hash(left) == hash(right)
 
 
+def test_entity_hash_tells_two_entities_with_one_key_apart():
+    # given
+    key = OTHER_ORDER_KEY
+    # when
+    tag, label = Tag.stub(id=key), Label.stub(id=key)
+    # then
+    assert (hash(tag) == hash(label), hash(tag) == hash(Tag.stub(id=key))) == (False, True)
+
+
 def test_entity_hash_uses_the_key_declared_after_other_columns():
     # when
     left, right = new_slug(label="a"), new_slug(label="b")
@@ -327,8 +338,8 @@ def test_entity_init_called_again_leaves_the_values_unchanged():
 
 @pytest.mark.parametrize(
     "duplicate",
-    [copy.copy, copy.deepcopy, pickle.dumps, copy.replace],
-    ids=["copy", "deepcopy", "pickle", "replace"],
+    [copy.copy, copy.deepcopy, pickle.dumps, copy.replace, renumbered],
+    ids=["copy", "deepcopy", "pickle", "replace", "replace-field"],
 )
 def test_entity_copy_raises_usage_error(duplicate):
     # given
@@ -341,8 +352,8 @@ def test_entity_copy_raises_usage_error(duplicate):
 
 @pytest.mark.parametrize(
     "duplicate",
-    [copy.copy, copy.deepcopy, pickle.dumps, copy.replace],
-    ids=["copy", "deepcopy", "pickle", "replace"],
+    [copy.copy, copy.deepcopy, pickle.dumps, copy.replace, renumbered],
+    ids=["copy", "deepcopy", "pickle", "replace", "replace-field"],
 )
 def test_entity_copy_message_says_entities_are_identified_by_identity(duplicate):
     # given
@@ -355,8 +366,8 @@ def test_entity_copy_message_says_entities_are_identified_by_identity(duplicate)
 
 @pytest.mark.parametrize(
     "duplicate",
-    [copy.copy, copy.deepcopy, pickle.dumps, copy.replace],
-    ids=["copy", "deepcopy", "pickle", "replace"],
+    [copy.copy, copy.deepcopy, pickle.dumps, copy.replace, renumbered],
+    ids=["copy", "deepcopy", "pickle", "replace", "replace-field"],
 )
 def test_entity_copy_error_has_a_hint(duplicate):
     # given

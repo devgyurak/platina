@@ -47,9 +47,9 @@ from platina.core.expr.ordering import Ordering
 from platina.core.expr.pred import Pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model import declare
-from platina.core.model.entity import Layout, layout_of
 from platina.core.model.event import AGGREGATE
 from platina.core.model.fields import Col, FieldSpec, is_field
+from platina.core.model.layout import Layout, layout_of
 from platina.core.model.messages import FIELD_KIND_NAMES, RELATION_SHAPES, type_name
 from platina.core.model.registry import Registry
 from platina.core.model.relations import Owned, Rel, is_relation_field

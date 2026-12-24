@@ -480,6 +480,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   A user-defined node that follows the node rules takes part without registering, and a field that
   breaks them is a `TypeError`. No public
   syntax for OR / NOT yet (#52).
+- `Entity.ref(id, expected_version=...)`, `Entity.stub(...)`, `Repository[E]` with `Finder`, and
+  reading a relation on an instance (#11). A ref raises `UnloadedReference` on every read, `==` and
+  `hash()`; a relation that was not loaded raises `RelationNotLoaded`, and one read on a new entity
+  is a `UsageError`, not an empty list. A stub invents no values: only IDs, declared defaults and
+  the keys a relation fixes are filled in (the children of a collection carry their parent's), a
+  key given that contradicts its relation is a `UsageError`, and so is reading another column that
+  was not given. `copy.replace(entity, field=...)` is the `UsageError` of the other copies.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

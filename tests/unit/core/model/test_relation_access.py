@@ -157,15 +157,14 @@ def test_entity_repr_names_the_columns_of_an_entity_with_relations():
         "int-fk",
     ],
 )
-def test_entity_relation_read_raises_not_implemented_error_naming_issue_11(kind, entity, name):
+def test_new_entity_relation_read_raises_usage_error(kind, entity, name):
     # given
     instance = new_entity(kind)
     # when / then
-    with pytest.raises(NotImplementedError) as raised:
+    with pytest.raises(UsageError, match="which has no loaded relations") as raised:
         read_field(instance, name)
-    assert str(raised.value) == (
-        f"{entity}.{name} is not implemented yet; reading a relation arrives with #11"
-    )
+    assert str(raised.value).startswith(f"{entity}.{name} was read on a new {entity}")
+    assert (type(raised.value), raised.value.field) == (UsageError, name)
 
 
 @pytest.mark.parametrize("name", ["items", "user"])

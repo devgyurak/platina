@@ -18,7 +18,6 @@ annotations.
 """
 
 import dataclasses
-import re
 import types
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -125,6 +124,44 @@ class Hit(Entity, table="hits"):
     counter: Rel[Counter] = many_to_one(via=lambda: Hit.counter_id)
 
 
+class Shelf(Entity, table="shelves"):
+    """A collection of rows that have no key before commit."""
+
+    id: Col[Id[Shelf]] = pk()
+    tallies: Rel[list[Tally]] = one_to_many(lambda: Tally.shelf_id)
+
+
+class Tally(Entity, table="tallies"):
+    """An ``identity`` key with a collection: without a key given, its marks have no parent key."""
+
+    id: Col[int] = pk(generated="identity")
+    shelf_id: Col[Id[Shelf] | None] = fk(lambda: Shelf, default=None)
+    marks: Rel[list[Mark]] = one_to_many(lambda: Mark.tally_id)
+
+
+class Mark(Entity, table="marks"):
+    """``author_id`` may be NULL and has no default."""
+
+    id: Col[Id[Mark]] = pk()
+    tally_id: Col[int] = fk(lambda: Tally)
+    author_id: Col[Id[User] | None] = fk(lambda: User)
+
+
+def _later() -> Any:
+    """What a lambda does whose class is not defined yet."""
+    raise NameError("name 'Later' is not defined")
+
+
+class Misnamed(Entity, table="misnamed"):
+    """Relations whose lambdas name no key column of their own: class creation cannot see it."""
+
+    id: Col[Id[Misnamed]] = pk()
+    foreign: Rel[User] = many_to_one(via=lambda: Order.user_id)
+    missing: Rel[User] = many_to_one(via=lambda: cast(Any, Order).usr_id)
+    text: Rel[User] = many_to_one(via=lambda: cast(Any, "user_id"))
+    undefined: Rel[User] = many_to_one(via=lambda: _later())
+
+
 class Unclaimed:
     """Neither ``Entity`` nor a value: nothing claims its relation."""
 
@@ -203,22 +240,6 @@ def call_relation_op(name: str, *args: object) -> object:
     """``Order.items.<name>(*args)`` with the types erased: the run-time checks of ``add``,
     ``remove`` and ``update`` also guard untyped code."""
     return getattr(cast(Any, Order.items), name)(*args)
-
-
-# --------------------------------------------------------------------------- pending reads
-
-_ISSUE = re.compile(r"#\d+")
-
-
-def pending_relation_reads() -> dict[str, str]:
-    """``{"relation read": "#<issue>"}`` while reading a relation on an instance still raises
-    ``NotImplementedError`` naming the issue that delivers it; empty once it reads."""
-    try:
-        _ = new_order().items
-    except NotImplementedError as error:
-        found = _ISSUE.search(str(error))
-        return {"relation read": "?" if found is None else found.group()}
-    return {}
 
 
 # --------------------------------------------------------------------------- references
