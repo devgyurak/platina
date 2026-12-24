@@ -35,6 +35,7 @@ from platina.core.expr.selects import (
     SelectRows,
     SelectTree,
 )
+from platina.core.plan.options import Isolation
 from platina.core.planner.commit import DeleteRows, InsertRows, Statement, UpdateRows
 from platina.core.schema.entities import ColumnInfo, EntityInfo, EntityMap
 from platina.core.schema.mapping import ColumnType
@@ -125,6 +126,29 @@ class Compiler(ABC):
     @abstractmethod
     def is_one_of(self, column: str, slot: str, of: ColumnType, /) -> str:
         """``column`` is one of the values of the array ``slot``; false for an empty one."""
+
+    # ------------------------------------------------------------------- the transaction
+
+    @abstractmethod
+    def begin(self, isolation: Isolation, /) -> CompiledSQL: ...
+
+    @abstractmethod
+    def budget(self) -> CompiledSQL: ...
+
+    @abstractmethod
+    def claim(self, run_id: str, /) -> CompiledSQL: ...
+
+    @abstractmethod
+    def transaction_id(self) -> CompiledSQL: ...
+
+    @abstractmethod
+    def position(self) -> CompiledSQL: ...
+
+    def commit(self) -> CompiledSQL:
+        return CompiledSQL("COMMIT")
+
+    def rollback(self) -> CompiledSQL:
+        return CompiledSQL("ROLLBACK")
 
     # ------------------------------------------------------------------- reading rows
 

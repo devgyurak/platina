@@ -1,6 +1,7 @@
 """Exception fields and constructors infer as ADR-0006 says, under pyright and mypy."""
 
-from typing import Final, assert_type
+from datetime import timedelta
+from typing import Final, Literal, assert_type
 
 from platina import (
     CheckViolation,
@@ -8,9 +9,11 @@ from platina import (
     ForeignKeyViolation,
     InvariantViolation,
     ModuleBoundaryError,
+    OutcomeUnknown,
     PlatinaError,
     RelationNotLoaded,
     RetryExhausted,
+    RunTimeout,
     SealError,
     SourceLocation,
     UniqueViolation,
@@ -58,6 +61,11 @@ assert_type(unique, UniqueViolation)
 assert_type(unique.sqlstate, str | None)
 broken: PlatinaError = InvariantViolation("m", invariant="paid", entity=Order)
 assert_type(InvariantViolation("m", invariant="paid").invariant, str)
+late = RunTimeout("m", budget=timedelta(seconds=2), stage="commit", sqlstate="57014")
+assert_type(late.budget, timedelta)
+assert_type(late.stage, Literal["load", "backoff", "commit"])
+assert_type(late.sqlstate, str | None)
+assert_type(OutcomeUnknown("m", run_id="run-1").run_id, str)
 check: DatabaseError = CheckViolation("check constraint", entity=Order)
 # On the constructed instance, not on `check`: pyright narrows `check` to CheckViolation and mypy
 # keeps the declared DatabaseError, so an assert on `check` would test a different class each.

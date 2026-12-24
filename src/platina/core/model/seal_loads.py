@@ -398,7 +398,14 @@ class _PlanSeal:
             load.paths, rows.entity, lambda inner: f"{label}.load({inner})"
         )
         return AfterLoad(
-            one.name, rows.entity, rows.many, function, arguments, load.missing_ok, paths
+            one.name,
+            rows.entity,
+            rows.many,
+            function,
+            arguments,
+            result.optional,
+            load.missing_ok,
+            paths,
         )
 
     def _argument(

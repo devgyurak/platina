@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=27cd17d63335 translation-sha256=5388330efad7 -->
+<!-- i18n: source=docs/design/design.md source-sha256=ba165bbf5be6 translation-sha256=7bf279f0a72c -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -586,7 +586,9 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | `expected_version` 불일치 | `VersionMismatch`, 재시도 없음 (사용자에게 충돌을 알려야 함) |
 | 호출자 키를 다른 인자로 재사용 (재생 경로에서 핑거프린트 불일치) | `IdempotencyKeyReuse`, 재시도 없음 (#58) |
 | 호출자 키와 함께 정규 직렬화가 없는 인자 | 아무것도 실행하기 전에 `app.run`이 `UsageError` (#58) |
-| COMMIT 중 연결 끊김 | 같은 실행 ID로 재실행 (위 참조) |
+| COMMIT 중 연결 끊김 | 같은 실행 ID를 다시 선점해 보고 커밋 여부를 안다 (위 참조). 8번 시도해도 답이 없으면 실행 ID를 담은 `OutcomeUnknown` (#17) |
+| 커밋 배치 전에 연결 끊김 | `DatabaseError`, 재시도 없음. 아무것도 쓰이지 않았다 |
+| 이벤트를 아직 저장하지 않는 버전에서 이벤트를 발행 (#23) | 롤백, `UsageError` |
 | 실행기가 채우는 파라미터, 로드된 스냅샷, 새 엔티티를 `bind`에 넘김; 실행기가 채우는 파라미터를 빠뜨린 직접 호출; `@usecase`에 맞지 않는 옵션 값(#94) | `UsageError` |
 | ref의 필드 읽기 / ref에 `.set`이나 `.delete()` / ref에 `==`나 `hash()` (ref의 `insert`, `add`, `update`, `remove`) | `UnloadedReference` |
 | 이동된 원본(별칭)으로 필드 읽기 (`==`, `hash()` 포함) | `MovedSnapshotAccess` |
@@ -868,9 +870,8 @@ async def test_pay_roundtrips(app_with_db):
 ```
 RelationNotLoaded: Order.items는 로드되지 않았습니다.
   위치: shop/billing/usecases.py:12  (pay)
-  실제 로드 선언: Load()
-  필요한 선언 예: orders.payable = Profile(Order.items, Order.user)
-  해결: Annotated[Order, orders.payable] 사용 또는 Load(Order.items) 추가
+  실제 로드 선언: order: Order
+  해결: 파라미터의 로드 선언(`Load(Order.items)` 또는 Profile)에 Order.items를 추가. 테스트에서는 Order.stub(items=...)로 전달
 
 MovedSnapshotAccess: alias는 chain으로 이동된 order의 별칭입니다. Order.total을 읽었습니다.
   위치: shop/billing/usecases.py:31  (checkout)
@@ -909,7 +910,7 @@ ModuleBoundaryError: shop.catalog.usecases.restock 이 billing 모듈의 엔티�
   해결: billing 이 공개한 조회(orders.summaries)를 사용하거나 이벤트로 통신
 ```
 
-모든 메시지는 같은 형식을 따른다([ADR-0006](../adr/0006-exception-fields-and-rendering.md)). 헤드라인 다음에 있는 항목마다 두 칸 들여쓴 줄이 하나씩 붙는다. 순서는 `Location: <file>:<line>  (<function>)`, `details`의 줄들(순서대로), 마지막으로 `Fix: <hint>`다. 위 예시의 줄 라벨은 번역했지만 실제 메시지의 라벨은 영어다. 위에 보이는 `ClassName:` 접두는 트레이스백이 붙이는 것이며(트레이스백에서는 `platina.core.errors.RelationNotLoaded:`처럼 모듈 경로가 붙는다) `str(exc)`에는 포함되지 않는다. `RelationNotLoaded`는 #11부터 헤드라인과, 추가할 선언을 알려 주는 `Fix:`를 갖는다. 위치는 #14부터 있다. 실제 로드 선언과 예시는 행을 로드하는 엔진과 함께 들어온다(#17).
+모든 메시지는 같은 형식을 따른다([ADR-0006](../adr/0006-exception-fields-and-rendering.md)). 헤드라인 다음에 있는 항목마다 두 칸 들여쓴 줄이 하나씩 붙는다. 순서는 `Location: <file>:<line>  (<function>)`, `details`의 줄들(순서대로), 마지막으로 `Fix: <hint>`다. 위 예시의 줄 라벨은 번역했지만 실제 메시지의 라벨은 영어다. 위에 보이는 `ClassName:` 접두는 트레이스백이 붙이는 것이며(트레이스백에서는 `platina.core.errors.RelationNotLoaded:`처럼 모듈 경로가 붙는다) `str(exc)`에는 포함되지 않는다. `RelationNotLoaded`는 #11부터 헤드라인과, 추가할 선언을 알려 주는 `Fix:`를 갖는다. 위치는 #14부터 있다. #17부터 실행은 그 엔티티를 로드하는 파라미터마다 `Actual load declaration` 줄을 하나씩 더한다. `Load.after` 함수가 관계를 읽은 경우에도 그렇다.
 
 ---
 
@@ -1699,77 +1700,55 @@ forbidden_modules = ["platina.core.planner"]
 ```python
 # core/engine/commands.py   (`bounded`: 명령 전에 실행의 마감을 적용하는지 여부. ADR-0008)
 @dataclass(frozen=True, slots=True)
-class Begin:    isolation: Isolation                     # 예산이 있으면 뒤에 set_config('statement_timeout', $1::text, true)가 붙고, 실행기가 남은 ms를 바인딩
-class Pipeline: statements: tuple[CompiledSQL, ...]; bounded = True     # 한 왕복으로 보낼 문장들
-class Copy:     statement: CompiledSQL; rows: Sequence[tuple]; bounded = True  # COPY ... FROM STDIN, 어떤 파이프라인에도 넣지 않음 (ADR-0013)
-class CommitBatch: statements: tuple[CompiledSQL, ...]; bounded = True  # 쓰기·프로젝션·outbox·결과 기록·COMMIT·LSN 조회 (한 왕복)
-class StoredResult: run_id: RunId; bounded = False       # 별도 READ COMMITTED 트랜잭션에서 run_result(결과 + 핑거프린트) 조회
-class FreshLsn: bounded = False                          # pg_current_wal_insert_lsn() 조회
-class Rollback: bounded = False
-class ResolveClaim: run_id: RunId; bounded = False       # CommitUnknown 뒤: BEGIN + claim만. 시도가 아님 (ADR-0008 Decision 6)
-class Sleep:    seconds: float; bounded = True           # 재시도 백오프. 끝나는 시점(now + seconds)으로 마감을 적용
+class Pipeline:     statements: tuple[CompiledSQL, ...]; bounded = True   # 로드 단계 하나. 첫 번째는 트랜잭션을 시작하고 예산을 걸고 실행 ID를 선점한다
+class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # 예산·쓰기·xid·COMMIT·LSN (한 왕복. 프로젝션·outbox·결과 기록은 #23 / #22에서)
+class Rollback:     statements: tuple[CompiledSQL, ...]; bounded = False  # 응답을 읽지 않는다. 롤백이 실패한 세션은 닫는다
+class ResolveClaim: statements: tuple[CompiledSQL, ...]; bounded = False  # 커밋 도중 끊긴 뒤: BEGIN + claim만. 시도가 아님 (ADR-0008 Decision 6)
+class FreshLsn:     statements: tuple[CompiledSQL, ...]; bounded = False  # 트랜잭션 밖에서 xid와 LSN 조회
+class Sleep:        seconds: float; bounded: bool = True                  # 백오프. 끝나는 시점(now + seconds)으로 마감을 적용. ResolveClaim 사이의 대기에는 적용하지 않는다
+# 나중에: Copy (insert_all, 어떤 파이프라인에도 넣지 않음, ADR-0013), StoredResult (호출자 키, #22)
 
-# core/engine/run.py  (IO 없음). uc: core/plan의 seal된 유스케이스 기록(ADR-0012)
-def run_usecase(uc: Usecase, args: Bound, policy: RetryPolicy, d: Dialect
+# 실행기의 응답: 사실만
+class Ran:             results: tuple[Result, ...]                        # Result(status, rows). 읽지 못한 행은 DatabaseError
+class StatementFailed: results; error: DatabaseError; deadline_passed: bool   # 실패한 문장은 len(results)번째
+class ConnectionLost:  results; error: DatabaseError                     # 결과가 있으면 그 문장은 실행된 것
+class DeadlineReached: ...                                                # 명령을 시작하지 않았다
+
+# core/engine/run.py  (IO 없음). record: core/plan의 seal된 유스케이스 (ADR-0012)
+def run_usecase(record, arguments, run_id, settings, sources, entities, dialect
                ) -> Generator[Command, Reply, RunResult]:
-    pending: RunResult | None = None                        # 커밋 전에 계산해 둔 결과 (시도를 넘어 유지)
-    fp = fingerprint(uc, args) if run_id.kind == "caller" else None   # 아무것도 실행하기 전에 한 번 (직렬화할 수 없으면 UsageError, #58)
-    for attempt in policy.attempts():
-        stage_kind = "load"                                 # RunTimeout의 stage: "load", "commit" (또는 아래의 "backoff")
+    for attempt in count(1):
         try:
-            snapshots = {}
-            for i, stage in enumerate(uc.plan.stages):        # 단계 수는 seal에서 확정
-                head = (begin(uc.isolation), budget(), claim(run_id)) if i == 0 else (budget(),)
-                rows = yield Pipeline(head + reads(d, stage, args, snapshots))   # 왕복 1: BEGIN + 예산 + 실행 ID 선점 + 로드
-                snapshots |= stage.materialize(rows)          # Load.after 함수도 여기서 실행(순수)
-            changes = uc.invoke(snapshots)                    # 사용자 유스케이스(순수). 여기서 지난 마감은 커밋 배치에서 보고됨
-            pending = RunResult.from_changes(changes)
-            stage_kind = "commit"
-            reply = yield CommitBatch(writes(d, plan_commit(changes), run_id, fp))   # 왕복 2: 예산, 쓰기 … COMMIT, LSN
-            return pending.committed(reply)                   # COMMIT의 태그는 COMMIT. 그 뒤에 난 오류도 커밋된 것
-        except StatementFailed as f:                        # 실행기가 준 사실: 어느 문장이 실패했는지, 그 SQLSTATE
-            fault = classify(f, stage_kind)                   # (드라이버가 타입으로), 마감이 지났는지. 엔진이 정한다:
-        except DeadlineReached as e:                        # 선점됨 / 재시도 / 마감 / 결과 불명 / 커밋됨 / 치명적 오류
-            fault = Deadline(e)
-        # 아래의 yield는 모두 except 절 밖에 있으므로, 실행기가 그중 하나에서 보고한 DeadlineReached
-        # (마감이 적용되는 것은 Sleep뿐)는 제너레이터를 빠져나가지 않고 이 코드에 닿는다.
-        match fault:
-            case Committed():                               # COMMIT 뒤의 문장에서 난 오류 (ADR-0008 Decision 5)
-                return pending.committed_with((yield FreshLsn()))
-            case AlreadyClaimed():                          # run_claim 23505: 같은 실행 ID가 이미 커밋됨
-                yield Rollback()
-                return (yield from replay(run_id, fp, pending))
-            case Deadline():                                # 실행기의 마감, 또는 COMMIT 전에 예산 때문에 난 57014
-                yield Rollback()
-                raise RunTimeout(stage=stage_kind, ...) from fault.cause   # 재시도하지 않음
-            case Retryable():                               # 40001 / 40P01
-                yield Rollback()
-                try:
-                    yield Sleep(policy.backoff(attempt, fault))
-                except DeadlineReached:                     # 백오프가 마감을 넘겨서 끝남
-                    raise RunTimeout(stage="backoff", ...) from fault.error   # 원인은 마지막 40001
-            case CommitUnknown():                           # 커밋 배치 도중 연결 끊김
-                if not (yield ResolveClaim(run_id)):        # 23505: 앞선 시도가 커밋됨
-                    yield Rollback()
-                    return (yield from replay(run_id, fp, pending))
-                yield Rollback()                            # 선점함: 커밋되지 않음 (claim은 앞선 시도가 끝나기를 기다렸다).
-                                                            # 해제하고 BEGIN과 claim부터 정상 시도를 시작
-            case Fatal():                                   # 재시도 불가: 23503, 사용자 테이블의 23505 (on_unique 없음), 22xxx, ...
-                yield Rollback()
-                raise fault.error                           # 드라이버가 타입을 붙인 DatabaseError, SQLSTATE 보존
-    raise RetryExhausted(...)                               # 이 시점에는 모든 시도의 결과가 알려져 있음
+            return (yield from attempt_once())              # 아래. 시도가 어떻게 끝났는지를 예외로 알린다
+        except Ended as end:                                # 선점됨 / 충돌 / 마감 / 결과 불명
+            ended = end
+        except Exception:                                   # 사용자 예외, NotFound, 23503 등은 그대로 나간다
+            yield from rollback()
+            raise
+        yield from rollback()                               # 트랜잭션이 열려 있을 수 있을 때만
+        match ended:
+            case Claimed():                                 # claim의 23505: 이 ID의 실행이 이미 커밋됨
+                return ...                                  # 작업: already_done. 호출자 키: 저장된 결과(#22). 자동 ID: 에러
+            case Deadline():                                # DeadlineReached, 또는 COMMIT 전 예산 때문에 난 57014
+                raise RunTimeout(stage=...)                 # 재시도하지 않음
+            case Conflict():                                # 40001 / 40P01, on_unique일 때의 23505
+                require_attempts(attempt)                   # RetryExhausted
+                if (yield Sleep(backoff(attempt))) is DeadlineReached: raise RunTimeout(stage="backoff")   # 원인은 마지막 충돌
+            case Unknown():                                 # COMMIT의 응답 전에 연결이 끊김
+                if (yield from committed_after_all()):      # ResolveClaim. 23505면 커밋된 것
+                    return ...                              # 메모리의 결과 + 새 LSN
+                require_attempts(attempt)                   # 커밋되지 않음: BEGIN과 claim부터 정상 시도
 
-def replay(run_id, fp, pending):                            # 재생 경로. 마감으로 멈추지 않음
-    match run_id.kind:
-        case "caller":                                      # 호출자 키: 저장된 결과
-            stored = yield StoredResult(run_id)             # 실행기는 행을 돌려주고, 비교는 엔진이 한다
-            if stored.fingerprint != fp:
-                raise IdempotencyKeyReuse(...)
-            return stored.result
-        case "auto":                                        # 자동 ID: 이 실행기의 직전 시도가 커밋된 것
-            return pending.committed_with((yield FreshLsn()))   # 메모리의 결과 + 새 LSN
-        case "job":                                         # 작업 ID: 다른 워커가 이미 완료
-            return RunResult.already_done(run_id)
+def attempt_once():
+    values = {**arguments, **now}                           # Now는 시도마다 새 값
+    for number, stage in enumerate(record.loads.stages):    # 단계 수는 seal에서 확정
+        refs = named_rows(stage, values)                    # Load.after 함수가 여기서 실행된다(순수)
+        reply = yield Pipeline(head(number) + reads(stage, refs))   # head: BEGIN, 예산, claim / 예산
+        values |= stage_values(stage, refs, reply)          # 행 -> 스냅샷. NotFound, VersionMismatch
+    with installed(sources.ids):
+        changes = record.invoke(values)                     # 사용자 유스케이스(순수)
+    reply = yield CommitBatch(budget, *writes(plan_commit(changes)), xid, COMMIT, lsn)
+    return RunResult(...)                                   # COMMIT의 태그는 COMMIT. 그 뒤에 난 오류도 커밋된 것
 ```
 
 ```python
@@ -1778,7 +1757,7 @@ async def drive_async(gen, session, deadline):
     reply = None
     while True:
         try:
-            cmd = gen.send(reply) if not isinstance(reply, BaseException) else gen.throw(reply)
+            cmd = gen.send(reply)
         except StopIteration as stop:
             return stop.value
         if cmd.bounded and deadline.reached(by=cmd_end(cmd)):  # 적용 여부는 Command가 정한다. Sleep은 now + seconds에 끝난다
@@ -1792,12 +1771,15 @@ async def drive_async(gen, session, deadline):
         else:
             reply = await execute(session, cmd, deadline.remaining_ms())
         # execute()는 드라이버의 응답(Completed / Failed / Lost, ADR-0013)을 받아 사실만 넘기고,
-        # 분류는 엔진이 한다: Failed는 StatementFailed(index=reply.at,
+        # 분류는 엔진이 한다: Failed는 StatementFailed(results=...,
         # error=database_error(reply.fault, usecase=...), deadline_passed=deadline.passed())가 된다
 ```
 
-실행기 스케치에서 `execute`는 드라이버의 응답(ADR-0013)을 엔진의 사실로 옮기는 부분을 나타낸다. 드라이버는 문장 에러에 예외를 던지지 않으므로 실행기에는 `except psycopg.Error`가 없다. 엔진의 응답 타입(위의 `StatementFailed`)은 #17이 정하고, 두 루프도 #17이 작성한다.
+실행기 스케치에서 `execute`는 드라이버의 응답(ADR-0013)을 엔진의 사실로 옮기는 부분을 나타낸다. 드라이버는 문장 에러에 예외를 던지지 않으므로 실행기에는 `except psycopg.Error`가 없다. 위의 응답 타입은 #17이 정했고, 두 루프는 #19가 작성한다.
 
+- **스케치에 없는 엔진의 결정**(#17). 유스케이스가 낸 `RelationNotLoaded`에는 유스케이스 이름과, 각 파라미터가 그 엔티티에 대해 선언한 로드를 덧붙인다(§4.13). 취소된 실행은 제너레이터를 닫고, 엔진은 더 요청하지 않는다. 세션을 반납할 때 롤백된다. `Now`, 새 ID, 지터는 실행기가 넘기는 함수 세 개(`Sources`)에서 온다. 발행된 이벤트는 #23이 저장하기 전까지 `UsageError`로 거부한다.
+- **결과 자체를 알아낼 수 없을 때**(#17; ADR-0008 Decision 6): `ResolveClaim`을 최대 8번 시도한다. 사이의 대기는 100ms에서 시작해 두 배씩, 5초까지 늘고 full jitter를 쓰며 마감을 적용하지 않는다. 한 번도 답을 얻지 못하면 실행 ID를 담은 `OutcomeUnknown`으로 끝난다. 그 실행은 한 번 반영됐거나 전혀 반영되지 않았고, 새 ID로 다시 실행하면 중복될 수 있다. `FreshLsn`의 실패는 에러가 아니다. 실행은 이미 커밋됐기 때문이다. 토큰의 위치가 `None`이 되고, 그런 토큰을 받은 조회는 primary에서 읽는다.
+- **작업 ID의 커밋이 끊겼을 때**도 claim이 선점돼 있으면 `already_done`이다. 다른 워커가 그 claim을 기다리고 있었을 수 있으므로, 이 실행의 이벤트가 커밋됐다고 하지 않는다.
 - **sync/async 의미가 100% 같다.** 둘 다 같은 엔진 제너레이터를 돌린다. 다른 건 루프의 `await`와 shield뿐이다.
 - **실행기는 드라이버 예외를 잡지 않는다.** 드라이버(`platina.drivers`)는 왕복 한 번에 응답 하나를 돌려준다. 모든 문장이 실행됐거나, 문장 *i*가 실패했거나(그 앞의 문장은 실행됐고 뒤의 문장은 실행되지 않았다), 연결이 끊겼거나 깨끗하지 않은 상태로 남아 닫혔다(결과가 있으면 그 문장이 실행됐다는 증거이고, 없으면 아무것도 증명하지 않는다). 엔진은 이 응답에서 커밋 결과를 읽으며, `COMMIT` 결과의 태그를 확인한다(중단된 트랜잭션에서 `COMMIT`은 `ROLLBACK`으로 답한다). 에러는 `platina.drivers.errors.database_error`가 매핑하고, 실행기가 여기에 유스케이스를 넘긴다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - **취소 지점이 명시적이다.** 엔진이 yield하는 곳만이 취소될 수 있는 곳이다.
@@ -1922,6 +1904,7 @@ PlatinaError
 ├── IdempotencyKeyReuse       # 호출자 키를 다른 인자로 재사용 (#58. 재시도 없음, 클라이언트의 실수)
 ├── RunTimeout                # 실행의 timeout= 예산 소진: 마감 또는 COMMIT 전 57014 (ADR-0008. 재시도 없음.
 │                             #   필드 budget, stage "load" / "backoff" / "commit", sqlstate)
+├── OutcomeUnknown            # 커밋 도중 연결이 끊겼고, 커밋됐는지 알아낼 수 없음 (#17. 필드 run_id)
 ├── ConcurrencyError
 │   ├── RetryExhausted        # 40001/40P01 재시도 한도 초과
 │   └── VersionMismatch       # expected_version 불일치 (요청 사이 낙관적 락)
@@ -1930,7 +1913,7 @@ PlatinaError
 (사용자 도메인 예외는 감싸지 않고 그대로 전파)
 ```
 
-`IdempotencyKeyReuse`(#58)와 `RunTimeout`(#61)은 결정됐고, 각각 #22와 #17에서 `platina.core.errors`에 추가한다. `ForeignKeyViolation`(23503, 그리고 RESTRICT 외래 키에서 오는 23001)은 [ADR-0010](../adr/0010-writes-beyond-set.md)에서 결정했다. `UniqueViolation`, `CheckViolation`처럼 드라이버가 SQLSTATE로 타입을 정하는 `DatabaseError`이고, 재시도하지 않는다 - 유스케이스가 읽지 않은 행에 달려 있기 때문이다. owned가 아닌 행을 손으로 넘긴 키로 직접 쓰고, 삭제가 그런 행을 유스케이스에 맡기게 되면 흔해진다. PostgreSQL의 진단 정보는 참조하는 테이블과 제약을 알려 준다. 이 에러는 제약 이름이 #25의 이름 규칙을 따르면 참조하는 엔티티와 필드를(그렇지 않으면 테이블을) 알려 주고, 그 행들을 먼저 삭제하거나 다른 행을 가리키게 하라는 힌트를 준다. 엔진은 이 에러를 그것을 낸 psycopg 호출이 아니라 문장의 위치로 귀속시킨다(파이프라인에서는 뒤의 호출이 이를 낼 수 있다). #18에서 추가하며, #18은 두 SQLSTATE를 모두 이 예외로 매핑하고 위의 힌트를 붙인다. 엔티티와 필드를 알려 주는 것은 #25의 제약 이름을 기다리고, 그때까지는 `Table:` 줄이 참조하는 테이블을 알려 준다([ADR-0013](../adr/0013-psycopg-driver-replies.md)). 쓰기의 `UsageError`(새 엔티티에 대한 `.set`이나 `.delete()`, 로드한 스냅샷의 `insert`, owned 자식을 직접 씀, 만들고 끝내 삽입하지 않은 엔티티)는 `hint`를 가진 평범한 `UsageError`다(ADR-0010). #9의 거부된 비교와 자식 이동(§8.2)도 마찬가지다: `None`과의 비교(힌트가 `is_null()` / `is_not_null()`을 알려 준다), enum 컬럼의 순서 비교, 임베디드 값 컬럼의 비교(힌트가 `path(...)`를 알려 준다), 술어의 진릿값, `parent_fk` 컬럼에 대한 `.to()`. 각각은 술어나 연산을 만드는 연산자가 낸다. seal이 평가하는 `Check`, `Index`, `@invariant(fields=...)` 람다 안에서 연산자가 실행되면, seal은 선언을 알려 주는 `SealError`를 내고 `UsageError`를 `__cause__`로 둔다. 새 엔티티에서 아직 값이 없는 컬럼 읽기(#76, §8.2)도 평범한 `UsageError`이고, 디스크립터가 `entity`, `field`, `hint`(owned 자식의 부모 키라면 부모의 id)와 함께 낸다.
+`IdempotencyKeyReuse`(#58)는 결정됐고, #22에서 `platina.core.errors`에 추가한다. `ForeignKeyViolation`(23503, 그리고 RESTRICT 외래 키에서 오는 23001)은 [ADR-0010](../adr/0010-writes-beyond-set.md)에서 결정했다. `UniqueViolation`, `CheckViolation`처럼 드라이버가 SQLSTATE로 타입을 정하는 `DatabaseError`이고, 재시도하지 않는다 - 유스케이스가 읽지 않은 행에 달려 있기 때문이다. owned가 아닌 행을 손으로 넘긴 키로 직접 쓰고, 삭제가 그런 행을 유스케이스에 맡기게 되면 흔해진다. PostgreSQL의 진단 정보는 참조하는 테이블과 제약을 알려 준다. 이 에러는 제약 이름이 #25의 이름 규칙을 따르면 참조하는 엔티티와 필드를(그렇지 않으면 테이블을) 알려 주고, 그 행들을 먼저 삭제하거나 다른 행을 가리키게 하라는 힌트를 준다. 엔진은 이 에러를 그것을 낸 psycopg 호출이 아니라 문장의 위치로 귀속시킨다(파이프라인에서는 뒤의 호출이 이를 낼 수 있다). #18에서 추가하며, #18은 두 SQLSTATE를 모두 이 예외로 매핑하고 위의 힌트를 붙인다. 엔티티와 필드를 알려 주는 것은 #25의 제약 이름을 기다리고, 그때까지는 `Table:` 줄이 참조하는 테이블을 알려 준다([ADR-0013](../adr/0013-psycopg-driver-replies.md)). 쓰기의 `UsageError`(새 엔티티에 대한 `.set`이나 `.delete()`, 로드한 스냅샷의 `insert`, owned 자식을 직접 씀, 만들고 끝내 삽입하지 않은 엔티티)는 `hint`를 가진 평범한 `UsageError`다(ADR-0010). #9의 거부된 비교와 자식 이동(§8.2)도 마찬가지다: `None`과의 비교(힌트가 `is_null()` / `is_not_null()`을 알려 준다), enum 컬럼의 순서 비교, 임베디드 값 컬럼의 비교(힌트가 `path(...)`를 알려 준다), 술어의 진릿값, `parent_fk` 컬럼에 대한 `.to()`. 각각은 술어나 연산을 만드는 연산자가 낸다. seal이 평가하는 `Check`, `Index`, `@invariant(fields=...)` 람다 안에서 연산자가 실행되면, seal은 선언을 알려 주는 `SealError`를 내고 `UsageError`를 `__cause__`로 둔다. 새 엔티티에서 아직 값이 없는 컬럼 읽기(#76, §8.2)도 평범한 `UsageError`이고, 디스크립터가 `entity`, `field`, `hint`(owned 자식의 부모 키라면 부모의 id)와 함께 낸다.
 
 모든 예외는 메시지 외에 구조화된 필드(`usecase`, `entity`, `field`, `location`, `hint`, 그리고 추가 줄을 담는 `details`)를 가진다. CLI·IDE 연동이나 테스트 단언에서 문자열 파싱이 필요 없다. 필드의 타입, 생성자, 렌더링은 [ADR-0006](../adr/0006-exception-fields-and-rendering.md)이 정한다.
 
@@ -2063,6 +2046,7 @@ def test_commit_unknown_is_resolved_by_rerun_with_same_run_id(committed):
 
 - 취소 주입 시 `CommitBatch`/`Rollback` 명령 도중에는 취소가 전달되지 않는지(shield)도 같은 방식으로 확인한다.
 - `Sleep` 명령 덕분에 백오프 테스트에 실제 시간이 걸리지 않는다.
+- 구현된 모습(#17, `tests/support/replay.py`): yield마다가 아니라, 방해받지 않은 실행의 모든 명령의 **문장**마다 오류를 넣는다. 위치가 그 의미를 정하기 때문이다. 커밋을 잃은 뒤의 명령에는 첫 문장에만 넣는다. 각각에 대해 확인하는 성질은 이렇다. 실행은 커밋됐을 때만, 그리고 커밋됐으면 반드시 결과로 끝난다(커밋 여부를 알 수 없는 `OutcomeUnknown`은 따로 테스트한다). 커밋은 많아야 한 번이다. 열린 채 남는 트랜잭션이 없다. 선점한 ID는 하나다. 이 도구는 트랜잭션 밖의 문장이나 두 번째 `BEGIN`에서도 실패한다. 몇 가지 실행은 실제 PostgreSQL에서도 돌린다(`tests/integration/engine/`).
 
 ### 11.5 통합 테스트: 실제 PostgreSQL
 

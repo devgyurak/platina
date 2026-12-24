@@ -531,6 +531,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   A constructor value of another type than its column's is a `UsageError` at the commit, not cast.
   Integration tests run generated commits against PostgreSQL. Internal: nothing executes a plan
   yet.
+- The execution engine (#17): `run_usecase()` runs one use case as a generator of commands - load
+  stages turned into snapshots, the call with new IDs and a fresh `Now` per attempt, one commit
+  batch - and decides retries, the `timeout=` budget and whether a lost commit took effect, without
+  I/O. New exceptions `RunTimeout` (ADR-0008) and `OutcomeUnknown`, which carries the run ID when
+  nobody could tell whether the run committed (ADR-0008 Decision 6 amended). A `RelationNotLoaded`
+  shows what the use case declared. No runner drives the engine yet (#19); caller keys come with
+  #22, and a use case that emits an event is refused until #23.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

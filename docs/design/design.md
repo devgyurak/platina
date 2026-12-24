@@ -586,7 +586,9 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | `expected_version` mismatch | `VersionMismatch`, no retry (the user must be told about the conflict) |
 | Caller key reused with different arguments (fingerprint mismatch on the replay path) | `IdempotencyKeyReuse`, no retry (#58) |
 | Caller key with an argument that has no canonical serialization | `UsageError` from `app.run`, before anything runs (#58) |
-| Connection lost during COMMIT | Rerun with the same run ID (see above) |
+| Connection lost during COMMIT | The same run ID is claimed again, which tells whether it committed (see above). `OutcomeUnknown`, with the run ID, when 8 tries get no answer (#17) |
+| Connection lost before the commit batch | `DatabaseError`, no retry: nothing was written |
+| An event emitted by a version that does not store events yet (#23) | Rollback, `UsageError` |
 | `bind` given a parameter the runner fills, a loaded snapshot or a new entity; a direct call without a parameter the runner fills; an option of `@usecase` that is not one (#94) | `UsageError` |
 | Reading a field of a ref / `.set` or `.delete()` on a ref / `==` or `hash()` on a ref (`insert`, `add`, `update` or `remove` of a ref) | `UnloadedReference` |
 | Reading a field through a moved original (alias), including `==` and `hash()` | `MovedSnapshotAccess` |
@@ -868,9 +870,8 @@ async def test_pay_roundtrips(app_with_db):
 ```
 RelationNotLoaded: Order.items is not loaded.
   Location: shop/billing/usecases.py:12  (pay)
-  Actual load declaration: Load()
-  Example of the needed declaration: orders.payable = Profile(Order.items, Order.user)
-  Fix: use Annotated[Order, orders.payable] or add Load(Order.items)
+  Actual load declaration: order: Order
+  Fix: add Order.items to the parameter's load declaration (`Load(Order.items)` or a Profile); in a test, pass it to Order.stub(items=...)
 
 MovedSnapshotAccess: alias is an alias of order, which was moved by chain. Order.total was read.
   Location: shop/billing/usecases.py:31  (checkout)
@@ -909,7 +910,7 @@ ModuleBoundaryError: shop.catalog.usecases.restock loads the entity Order of the
   Fix: use a query published by billing (orders.summaries) or communicate through events
 ```
 
-Every message has the same layout ([ADR-0006](../adr/0006-exception-fields-and-rendering.md)): the headline, then one line per present item, each indented two spaces - `Location: <file>:<line>  (<function>)`, the `details` lines in order, `Fix: <hint>` last. The `ClassName:` prefix shown above is printed by the traceback (module-qualified there, `platina.core.errors.RelationNotLoaded:`); it is not part of `str(exc)`. `RelationNotLoaded` has the headline and a `Fix:` that names the declaration to add since #11; it has its location since #14; the actual load declaration and the example come with the engine that loads the row (#17).
+Every message has the same layout ([ADR-0006](../adr/0006-exception-fields-and-rendering.md)): the headline, then one line per present item, each indented two spaces - `Location: <file>:<line>  (<function>)`, the `details` lines in order, `Fix: <hint>` last. The `ClassName:` prefix shown above is printed by the traceback (module-qualified there, `platina.core.errors.RelationNotLoaded:`); it is not part of `str(exc)`. `RelationNotLoaded` has the headline and a `Fix:` that names the declaration to add since #11; it has its location since #14; since #17 a run adds one `Actual load declaration` line for each parameter that loads the entity, also when a `Load.after` function reads the relation.
 
 ---
 
@@ -1699,77 +1700,55 @@ The engine is a generator that **yields a Command** whenever it needs IO and pro
 ```python
 # core/engine/commands.py   (`bounded`: whether the run's deadline applies before the command; ADR-0008)
 @dataclass(frozen=True, slots=True)
-class Begin:    isolation: Isolation                     # with a budget, followed by set_config('statement_timeout', $1::text, true); the runner binds the remaining ms
-class Pipeline: statements: tuple[CompiledSQL, ...]; bounded = True     # statements sent in one round trip
-class Copy:     statement: CompiledSQL; rows: Sequence[tuple]; bounded = True  # COPY ... FROM STDIN, outside any pipeline (ADR-0013)
-class CommitBatch: statements: tuple[CompiledSQL, ...]; bounded = True  # writes, projections, outbox, result record, COMMIT, LSN query (one round trip)
-class StoredResult: run_id: RunId; bounded = False       # read run_result (result + fingerprint) in a separate READ COMMITTED transaction
-class FreshLsn: bounded = False                          # query pg_current_wal_insert_lsn()
-class Rollback: bounded = False
-class ResolveClaim: run_id: RunId; bounded = False       # after CommitUnknown: BEGIN + claim only; not an attempt (ADR-0008 Decision 6)
-class Sleep:    seconds: float; bounded = True           # retry backoff; bounded by its end, now + seconds
+class Pipeline:     statements: tuple[CompiledSQL, ...]; bounded = True   # a load stage; the first one begins, sets the budget and claims
+class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # budget, writes, xid, COMMIT, LSN (one round trip; projections, outbox and result record with #23 / #22)
+class Rollback:     statements: tuple[CompiledSQL, ...]; bounded = False  # its reply is not read; a session whose rollback failed is closed
+class ResolveClaim: statements: tuple[CompiledSQL, ...]; bounded = False  # after a lost commit: BEGIN + claim only; not an attempt (ADR-0008 Decision 6)
+class FreshLsn:     statements: tuple[CompiledSQL, ...]; bounded = False  # xid and LSN outside a transaction
+class Sleep:        seconds: float; bounded: bool = True                  # backoff; bounded by its end, now + seconds. The waits between two ResolveClaims are not bounded
+# Later: Copy (insert_all, outside any pipeline, ADR-0013) and StoredResult (caller keys, #22)
 
-# core/engine/run.py  (no IO); uc: the sealed use-case record of core/plan (ADR-0012)
-def run_usecase(uc: Usecase, args: Bound, policy: RetryPolicy, d: Dialect
+# what the runner answers: facts
+class Ran:             results: tuple[Result, ...]                        # Result(status, rows); rows that could not be read are a DatabaseError
+class StatementFailed: results; error: DatabaseError; deadline_passed: bool   # the failed statement is number len(results)
+class ConnectionLost:  results; error: DatabaseError                     # a present result proves its statement ran
+class DeadlineReached: ...                                                # the command was not begun
+
+# core/engine/run.py  (no IO); record: the sealed use case of core/plan (ADR-0012)
+def run_usecase(record, arguments, run_id, settings, sources, entities, dialect
                ) -> Generator[Command, Reply, RunResult]:
-    pending: RunResult | None = None                        # result computed before commit (kept across attempts)
-    fp = fingerprint(uc, args) if run_id.kind == "caller" else None   # once, before anything runs (UsageError if not serializable, #58)
-    for attempt in policy.attempts():
-        stage_kind = "load"                                 # RunTimeout's stage: "load", "commit" (or "backoff", below)
+    for attempt in count(1):
         try:
-            snapshots = {}
-            for i, stage in enumerate(uc.plan.stages):        # number of stages fixed at seal
-                head = (begin(uc.isolation), budget(), claim(run_id)) if i == 0 else (budget(),)
-                rows = yield Pipeline(head + reads(d, stage, args, snapshots))   # round trip 1: BEGIN + budget + run ID claim + load
-                snapshots |= stage.materialize(rows)          # Load.after functions also run here (pure)
-            changes = uc.invoke(snapshots)                    # user use case (pure); a deadline passed here is reported at the commit batch
-            pending = RunResult.from_changes(changes)
-            stage_kind = "commit"
-            reply = yield CommitBatch(writes(d, plan_commit(changes), run_id, fp))   # round trip 2: budget, writes … COMMIT, LSN
-            return pending.committed(reply)                   # COMMIT's tag is COMMIT; an error after it still means committed
-        except StatementFailed as f:                        # a fact from the runner: which statement failed, its SQLSTATE
-            fault = classify(f, stage_kind)                   # (typed by drivers), whether the deadline had passed - the engine
-        except DeadlineReached as e:                        # decides: claimed / retry / deadline / unknown / committed / fatal
-            fault = Deadline(e)
-        # Every yield below is outside the except clauses, so a DeadlineReached the runner reports at
-        # one of them (only Sleep is bounded) reaches this code instead of escaping the generator.
-        match fault:
-            case Committed():                               # an error on a statement after COMMIT (ADR-0008 Decision 5)
-                return pending.committed_with((yield FreshLsn()))
-            case AlreadyClaimed():                          # run_claim 23505: the same run ID already committed
-                yield Rollback()
-                return (yield from replay(run_id, fp, pending))
-            case Deadline():                                # the runner's deadline, or a budget 57014 before COMMIT
-                yield Rollback()
-                raise RunTimeout(stage=stage_kind, ...) from fault.cause   # never retried
-            case Retryable():                               # 40001 / 40P01
-                yield Rollback()
-                try:
-                    yield Sleep(policy.backoff(attempt, fault))
-                except DeadlineReached:                     # the backoff would end past the deadline
-                    raise RunTimeout(stage="backoff", ...) from fault.error   # the last 40001 is the cause
-            case CommitUnknown():                           # connection lost during the commit batch
-                if not (yield ResolveClaim(run_id)):        # 23505: the earlier attempt committed
-                    yield Rollback()
-                    return (yield from replay(run_id, fp, pending))
-                yield Rollback()                            # claimed: it did not commit (the claim waited for it to end);
-                                                            # release and start a normal attempt, from BEGIN and the claim
-            case Fatal():                                   # not retryable: 23503, 23505 on a user table (without on_unique), 22xxx, ...
-                yield Rollback()
-                raise fault.error                           # the DatabaseError the driver typed, SQLSTATE kept
-    raise RetryExhausted(...)                               # every attempt's outcome is known by now
+            return (yield from attempt_once())              # below; raises how the attempt ended
+        except Ended as end:                                # claimed / conflict / deadline / unknown
+            ended = end
+        except Exception:                                   # the user's exception, NotFound, 23503, ... leave unchanged
+            yield from rollback()
+            raise
+        yield from rollback()                               # only when a transaction may be open
+        match ended:
+            case Claimed():                                 # 23505 of the claim: a run with this ID committed
+                return ...                                  # job: already_done; caller: the stored result (#22); auto: an error
+            case Deadline():                                # DeadlineReached, or a budget 57014 before COMMIT
+                raise RunTimeout(stage=...)                 # never retried
+            case Conflict():                                # 40001 / 40P01, and 23505 with on_unique
+                require_attempts(attempt)                   # RetryExhausted
+                if (yield Sleep(backoff(attempt))) is DeadlineReached: raise RunTimeout(stage="backoff")   # the last conflict is the cause
+            case Unknown():                                 # connection lost before COMMIT was answered
+                if (yield from committed_after_all()):      # ResolveClaim; 23505: it committed
+                    return ...                              # result in memory + fresh LSN
+                require_attempts(attempt)                   # it did not: a normal attempt, from BEGIN and the claim
 
-def replay(run_id, fp, pending):                            # the replay path; never stopped by the deadline
-    match run_id.kind:
-        case "caller":                                      # caller key: stored result
-            stored = yield StoredResult(run_id)             # the runner returns the row; the engine compares
-            if stored.fingerprint != fp:
-                raise IdempotencyKeyReuse(...)
-            return stored.result
-        case "auto":                                        # automatic ID: this runner's previous attempt committed
-            return pending.committed_with((yield FreshLsn()))   # result in memory + fresh LSN
-        case "job":                                         # job ID: another worker already completed it
-            return RunResult.already_done(run_id)
+def attempt_once():
+    values = {**arguments, **now}                           # Now is fresh for each attempt
+    for number, stage in enumerate(record.loads.stages):    # the number of stages is fixed at seal
+        refs = named_rows(stage, values)                    # Load.after functions run here (pure)
+        reply = yield Pipeline(head(number) + reads(stage, refs))   # head: BEGIN, budget, claim / budget
+        values |= stage_values(stage, refs, reply)          # rows -> snapshots; NotFound, VersionMismatch
+    with installed(sources.ids):
+        changes = record.invoke(values)                     # the user's use case (pure)
+    reply = yield CommitBatch(budget, *writes(plan_commit(changes)), xid, COMMIT, lsn)
+    return RunResult(...)                                   # COMMIT's tag is COMMIT; an error after it still means committed
 ```
 
 ```python
@@ -1778,7 +1757,7 @@ async def drive_async(gen, session, deadline):
     reply = None
     while True:
         try:
-            cmd = gen.send(reply) if not isinstance(reply, BaseException) else gen.throw(reply)
+            cmd = gen.send(reply)
         except StopIteration as stop:
             return stop.value
         if cmd.bounded and deadline.reached(by=cmd_end(cmd)):  # the Command says whether; Sleep ends at now + seconds
@@ -1792,13 +1771,16 @@ async def drive_async(gen, session, deadline):
         else:
             reply = await execute(session, cmd, deadline.remaining_ms())
         # execute() gets the driver's reply (Completed / Failed / Lost, ADR-0013) and passes facts only,
-        # the engine classifies them: a Failed becomes StatementFailed(index=reply.at,
+        # the engine classifies them: a Failed becomes StatementFailed(results=...,
         # error=database_error(reply.fault, usecase=...), deadline_passed=deadline.passed());
         # a Lost becomes the connection-lost fact (CommitUnknown in the commit batch)
 ```
 
-In the runner sketch, `execute` stands for the translation from the driver's reply (ADR-0013) to the engine's facts: the driver never raises for a statement error, so the runner has no `except psycopg.Error`; #17 defines the engine's reply type (`StatementFailed` above) and writes both loops.
+In the runner sketch, `execute` stands for the translation from the driver's reply (ADR-0013) to the engine's facts: the driver never raises for a statement error, so the runner has no `except psycopg.Error`; the replies above are #17's, and #19 writes both loops.
 
+- **What the engine decides beyond the sketch** (#17). A `RelationNotLoaded` the use case raises gets the use case and what each parameter declared for that entity (§4.13). A run that is cancelled closes the generator, which asks for nothing more: the session's release rolls back. `Now`, new IDs and the jitter come from three functions the runner passes (`Sources`). An emitted event is refused with a `UsageError` until #23 stores events.
+- **When the outcome itself cannot be read** (#17; ADR-0008 Decision 6): `ResolveClaim` is tried up to 8 times, with waits of up to 100 ms doubling to 5 s and full jitter, not bounded by the deadline. If none is answered the run ends with `OutcomeUnknown`, which carries the run ID: it took effect once or not at all, and a retry under a new ID could repeat it. A `FreshLsn` that fails is no error, because the run is committed: the token's position is `None`, and a query that is given such a token reads from the primary.
+- **A job ID's lost commit** is `already_done` too when the claim is taken: another worker may have been waiting for it, so the events of this run are not claimed as committed.
 - **sync/async semantics are 100% the same.** Both drive the same engine generator. The only differences are the loop's `await` and the shield.
 - **The runner never catches a driver exception.** The driver (`platina.drivers`) returns one reply per round trip: every statement ran, statement *i* failed (the ones before it ran, the ones after it did not), or the connection was lost or left unclean and is closed (a present result proves its statement ran, a missing one proves nothing). The engine reads the commit outcome off it, checking the `COMMIT` result's tag (`COMMIT` in an aborted transaction answers `ROLLBACK`). Errors are mapped by `platina.drivers.errors.database_error`, to which the runner passes the use case ([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - **Cancellation points are explicit.** Only the places where the engine yields can be cancelled.
@@ -1924,6 +1906,7 @@ PlatinaError
 ├── IdempotencyKeyReuse       # caller key reused with different arguments (#58; not retried, a client's mistake)
 ├── RunTimeout                # the run's timeout= budget ran out: deadline or 57014 before COMMIT (ADR-0008; not retried;
 │                             #   fields budget, stage "load" / "backoff" / "commit", sqlstate)
+├── OutcomeUnknown            # connection lost during the commit, and nobody could tell whether it committed (#17; field run_id)
 ├── ConcurrencyError
 │   ├── RetryExhausted        # 40001/40P01 retry limit exceeded
 │   └── VersionMismatch       # expected_version mismatch (optimistic lock across requests)
@@ -1932,7 +1915,7 @@ PlatinaError
 (user domain exceptions are not wrapped; they propagate as is)
 ```
 
-`IdempotencyKeyReuse` (#58) and `RunTimeout` (#61) are decided; they are added to `platina.core.errors` with #22 and #17. `ForeignKeyViolation` (23503, and 23001 from a RESTRICT foreign key) is decided in [ADR-0010](../adr/0010-writes-beyond-set.md): a `DatabaseError` the driver types from the SQLSTATE like `UniqueViolation` and `CheckViolation`, not retried - it depends on rows the use case did not read. It is common once rows that are not owned are written directly with hand-passed keys and a delete leaves them to the use case. PostgreSQL's diagnostics name the referencing table and constraint; the error names the referencing entity and field where the constraint name follows #25's naming rule (otherwise the table) and hints to delete or re-point those rows first. The engine attributes it by statement position, not by the psycopg call that raised it (a later call in the pipeline can raise it). It is added with #18, which maps both SQLSTATEs onto it with that hint; naming the entity and field waits for #25's constraint names, and until then the `Table:` line names the referencing table ([ADR-0013](../adr/0013-psycopg-driver-replies.md)). The `UsageError`s of writes (a `.set` or `.delete()` on a new entity, `insert` of a loaded snapshot, a direct write of an owned child, a created entity never inserted) are plain `UsageError`s with a `hint` (ADR-0010). So are the rejected comparisons and the child move of #9 (§8.2): a comparison with `None` (the hint names `is_null()` / `is_not_null()`), ordering on an enum column, a comparison on an embedded value column (the hint names `path(...)`), the truth value of a predicate, and `.to()` on a `parent_fk` column; each is raised by the operator that builds the predicate or the operation. When the operator runs inside a `Check`, `Index` or `@invariant(fields=...)` lambda that seal evaluates, seal raises a `SealError` naming the declaration, with the `UsageError` as `__cause__`. Reading a column of a new entity that has no value yet (#76, §8.2) is a plain `UsageError` too, raised by the descriptor, with `entity`, `field` and a `hint` (for the parent key of an owned child, the parent's id).
+`IdempotencyKeyReuse` (#58) is decided; it is added to `platina.core.errors` with #22. `ForeignKeyViolation` (23503, and 23001 from a RESTRICT foreign key) is decided in [ADR-0010](../adr/0010-writes-beyond-set.md): a `DatabaseError` the driver types from the SQLSTATE like `UniqueViolation` and `CheckViolation`, not retried - it depends on rows the use case did not read. It is common once rows that are not owned are written directly with hand-passed keys and a delete leaves them to the use case. PostgreSQL's diagnostics name the referencing table and constraint; the error names the referencing entity and field where the constraint name follows #25's naming rule (otherwise the table) and hints to delete or re-point those rows first. The engine attributes it by statement position, not by the psycopg call that raised it (a later call in the pipeline can raise it). It is added with #18, which maps both SQLSTATEs onto it with that hint; naming the entity and field waits for #25's constraint names, and until then the `Table:` line names the referencing table ([ADR-0013](../adr/0013-psycopg-driver-replies.md)). The `UsageError`s of writes (a `.set` or `.delete()` on a new entity, `insert` of a loaded snapshot, a direct write of an owned child, a created entity never inserted) are plain `UsageError`s with a `hint` (ADR-0010). So are the rejected comparisons and the child move of #9 (§8.2): a comparison with `None` (the hint names `is_null()` / `is_not_null()`), ordering on an enum column, a comparison on an embedded value column (the hint names `path(...)`), the truth value of a predicate, and `.to()` on a `parent_fk` column; each is raised by the operator that builds the predicate or the operation. When the operator runs inside a `Check`, `Index` or `@invariant(fields=...)` lambda that seal evaluates, seal raises a `SealError` naming the declaration, with the `UsageError` as `__cause__`. Reading a column of a new entity that has no value yet (#76, §8.2) is a plain `UsageError` too, raised by the descriptor, with `entity`, `field` and a `hint` (for the parent key of an owned child, the parent's id).
 
 Besides the message, every exception has structured fields (`usecase`, `entity`, `field`, `location`, `hint`, and `details` for extra lines). No string parsing is needed for CLI or IDE integration or for test assertions. Their types, the constructor and the rendering are fixed by [ADR-0006](../adr/0006-exception-fields-and-rendering.md):
 
@@ -2065,6 +2048,7 @@ def test_commit_unknown_is_resolved_by_rerun_with_same_run_id(committed):
 
 - In the same way, we check that when cancellation is injected, it is not delivered in the middle of `CommitBatch`/`Rollback` commands (shield).
 - Thanks to the `Sleep` command, backoff tests take no real time.
+- As built (#17, `tests/support/replay.py`): a fault is put at every **statement** of every command of an undisturbed run, not only at every yield, because the position decides what it means; the commands that follow a lost commit get one at their first statement. The property checked for each: the run ends with a result if and only if it committed (`OutcomeUnknown`, which cannot tell, has a test of its own), it committed at most once, no transaction stays open, and it claimed one ID. The kit also fails on a statement outside a transaction or a second `BEGIN`. A few runs repeat on real PostgreSQL (`tests/integration/engine/`).
 
 ### 11.5 Integration tests: real PostgreSQL
 
