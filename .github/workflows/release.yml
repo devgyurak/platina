@@ -47,7 +47,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false # a release builds from nothing cached
-          python-version: "3.14"
+          python-version: "3.14.1" # the lowest supported release (ADR-0015)
       # Fails on any tag shape other than vX.Y.Z / vX.Y.ZrcN, and on a final tag without a
       # `## [X.Y.Z]` section in CHANGELOG.md - before anything is built or published.
       - name: check the tag and the changelog

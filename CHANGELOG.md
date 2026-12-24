@@ -477,6 +477,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `migrate` docstrings and `docs/architecture.md` describe it.
 
 ### Changed
+- `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is
+  not defined yet inside `Annotated` (`Col[Annotated[Later, ...]]`) was refused with an error that
+  blames the wrong field or name, and 15 unit tests fail; 3.14.1 to 3.14.5 and 3.14.7 pass them all. CI and the release
+  build run 3.14.1, the lowest supported release.
 - The run-time value check reads the type mapping (#9, sixth part, E1): it now rejects a naive
   `datetime` (`utcoffset()` is `None`) and a column of a type with no row (`time`, `bytes`, a
   plain class, an `Enum` with no members or with a member value that is not a `str`), as it

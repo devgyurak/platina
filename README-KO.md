@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=239ad8bdd190 translation-sha256=f07917da47da -->
+<!-- i18n: source=README.md source-sha256=8c81cebb4b04 translation-sha256=684c8c9e775b -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -6,7 +6,7 @@
 > *Platina*는 백금(platinum)의 옛 스페인어 이름이다. 백금이 산에도 녹지 않고 반응하지 않듯,
 > 도메인 코드는 DB와 반응하지 않는다.
 
-Platina는 Python 3.14+와 PostgreSQL용 ORM이고, 규칙 하나 위에 서 있다. **도메인 코드는 DB가
+Platina는 Python 3.14.1+와 PostgreSQL용 ORM이고, 규칙 하나 위에 서 있다. **도메인 코드는 DB가
 존재한다는 사실을 몰라야 한다.** 유스케이스는 필요한 데이터를 시그니처에 선언하고, 불변
 스냅샷을 받는 순수 함수로 실행되며, 변경을 데이터로 돌려준다. 모든 IO는 한 곳
 (`app.run` / `app.query`)에서, 라이브러리가 소유한 트랜잭션 안에서 일어나고, 기본값은

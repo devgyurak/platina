@@ -15,7 +15,7 @@ Translations: [Korean](design-KO.md)
 | Form | **Standalone ORM** (query compiler and execution engine implemented in-house). Only DDL, reflection and migrations use SQLAlchemy Core + Alembic, as the optional extra `platina[migrate]` |
 | Name | **Platina** (package `platina`, CLI `platina`). Free on PyPI, no library of the same name on GitHub |
 | License | **Apache-2.0** |
-| Python | **3.14 or later** |
+| Python | **3.14.1 or later** |
 | DB | **PostgreSQL first**. MySQL and MariaDB support is planned, timing undecided (some features in reduced mode) |
 | Driver | **psycopg 3.3 or later**, the only driver (sync, async, pipeline, COPY, t-string) |
 | Load declaration | `Annotated[Order, Load(...)]` + `type` aliases. Dependent loads are also declared (`Load.when` expression / `Load.after` function). No generators → the number of round-trip stages is fixed at seal |
@@ -938,7 +938,7 @@ Because the load plan is fixed before execution, psycopg pipeline mode sends eac
 ## 6. Supported targets
 
 ### Runtime
-- **Python 3.14+**: t-strings (PEP 750), deferred evaluation of annotations (PEP 649/749), official free-threaded support
+- **Python 3.14.1+** ([ADR-0015](../adr/0015-python-3-14-1-floor.md)): t-strings (PEP 750), deferred evaluation of annotations (PEP 649/749), official free-threaded support
 - **PostgreSQL 14+**: pipeline mode requires client libpq 14 or later. The server is also 14+ for `WITH RECURSIVE … CYCLE` and similar
 
 ### Coexistence with existing ORMs (as a standalone ORM)
@@ -1460,7 +1460,8 @@ On highly contended tables, serialization failures and retries increase. Two kin
 
 ### 8.6 Async and runtime
 
-**Minimum Python: 3.14**
+**Minimum Python: 3.14** (3.14.1, [ADR-0015](../adr/0015-python-3-14-1-floor.md))
+- 3.14.0 is excluded: its `annotationlib` evaluates less of an annotation that names something not defined yet, so an entity with `Col[Annotated[Later, ...]]` is refused, with an error that blames its key.
 - Rationale: psycopg 3.3 supports writing safe queries using Python 3.14's t-strings. From 3.14, deferred evaluation of annotations is the default. The free-threaded build dropped its "experimental" label in 3.14 with the acceptance of PEP 779. Since 3.15 was released on October 9, 2026, it is reasonable for a new library coming out in 2027 to require 3.14+.
 
 **Driver: psycopg 3.3+ only**

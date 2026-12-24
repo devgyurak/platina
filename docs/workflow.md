@@ -85,7 +85,7 @@ the CI `check` and free-threaded jobs green. Releases
 are tags on `main`: pushing `vX.Y.ZrcN` publishes a release candidate to TestPyPI, `vX.Y.Z` a
 release to PyPI with a GitHub Release from its `CHANGELOG.md` section (`release.yml`, the version
 comes from the tag; any other `v*` tag fails). CI (`ci.yml`) runs on every pull request and on pushes to `develop`
-and `main`: `make check` on 3.14 and 3.15, the unit tests on free-threaded 3.14t
+and `main`: `make check` on 3.14.1 (the lowest supported release, [ADR-0015](adr/0015-python-3-14-1-floor.md)) and 3.15, the unit tests on free-threaded 3.14t
 (`make test-unit-ft`), and the integration tests. Commit/PR titles use one prefix: `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the
 `commit` skill).
 

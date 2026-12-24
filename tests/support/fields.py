@@ -339,8 +339,8 @@ def rejects_new_attribute(obj: object, name: str) -> bool:
     """Whether setting an attribute ``obj`` does not declare is rejected.
 
     Any exception counts: for a slotted frozen dataclass the type differs between CPython 3.14
-    patch releases (``TypeError`` on 3.14.4, ``FrozenInstanceError`` or ``AttributeError`` later),
-    and which patch releases are supported is not decided yet.
+    patch releases (``TypeError`` up to 3.14.4, ``FrozenInstanceError`` from 3.14.5), and the type
+    is not part of the contract (ADR-0015).
     """
     try:
         setattr(obj, name, 0)

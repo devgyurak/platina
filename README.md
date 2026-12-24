@@ -5,7 +5,7 @@ Translations: [Korean](README-KO.md)
 > *Platina* is the old Spanish name of platinum. Platinum resists acids and does not react;
 > domain code does not react with the database.
 
-Platina is an ORM for Python 3.14+ and PostgreSQL built on one rule: **domain code never knows
+Platina is an ORM for Python 3.14.1+ and PostgreSQL built on one rule: **domain code never knows
 the database exists.** Use cases declare the data they need in their signature, run as pure
 functions over immutable snapshots and return their changes as data. All I/O happens in one
 place (`app.run` / `app.query`), in a transaction the library owns, with SERIALIZABLE and
