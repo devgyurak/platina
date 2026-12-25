@@ -13,14 +13,18 @@ from tests.support.replay import (
     Late,
     Lost,
     assert_consistent,
+    eventful,
+    eventful_and_more,
     pay,
     points,
+    points_of,
     replay,
     tick,
 )
 
 POINTS = points(BUDGETED)
 CALLER_POINTS = points(BUDGETED, CALLER)
+EVENT_POINTS = points_of(BUDGETED, CALLER, eventful(), eventful_and_more())
 TICK_POINTS = points(BUDGETED, CALLER, tick())
 
 
@@ -99,6 +103,18 @@ def test_a_run_that_keeps_created_keys_is_consistent_after_a_fault_too(command, 
     trace = replay(tick(), {command: replace(fault, at=at)}, settings=BUDGETED, run_id=CALLER)
     # then
     assert_consistent(trace, CALLER)
+
+
+@pytest.mark.parametrize("fault", [Fails("40001"), Fails("XX000"), Lost(), Lost(committed=True)])
+@pytest.mark.parametrize(("given", "command", "at"), EVENT_POINTS)
+def test_a_run_with_events_and_projections_is_consistent_after_a_fault_anywhere(
+    given, command, at, fault
+):
+    # when
+    trace = replay(given, {command: replace(fault, at=at)}, settings=BUDGETED, run_id=CALLER)
+    # then
+    assert_consistent(trace, CALLER)
+    assert trace.names.count("CommitBatch") == len(trace.journal) - (command == 0)
 
 
 @pytest.mark.parametrize("fault", [Lost(at=1), Fails("XX000", at=1)])

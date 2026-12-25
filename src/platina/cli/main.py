@@ -1,5 +1,5 @@
-"""``platina internal-schema print | apply | version`` (#63), ``platina expire-runs`` (#22) and
-``platina migrate new | up | down | status`` (#25)."""
+"""``platina internal-schema print | apply | version`` (#63), ``platina expire-runs`` (#22),
+``platina expire-events`` (#23) and ``platina migrate new | up | down | status`` (#25)."""
 
 import argparse
 import sys
@@ -10,7 +10,12 @@ from typing import TYPE_CHECKING
 
 from platina.cli.project import project
 from platina.core.errors import PlatinaError, UsageError
-from platina.migrate import apply_internal_schema, expire_runs, internal_schema_version
+from platina.migrate import (
+    apply_internal_schema,
+    expire_events,
+    expire_runs,
+    internal_schema_version,
+)
 from platina.sql.dialects.postgresql.internal import BEGIN, VERSION, grants, internal_schema
 
 if TYPE_CHECKING:
@@ -45,10 +50,18 @@ def _version(options: argparse.Namespace) -> str:
     return f"the database has {has}; this release ships version {VERSION}\n"
 
 
+def _age(options: argparse.Namespace) -> timedelta:
+    return timedelta(days=min(max(options.days, 0), timedelta.max.days))
+
+
 def _expire(options: argparse.Namespace) -> str:
-    days = min(max(options.days, 0), timedelta.max.days)
-    count = expire_runs(options.dsn, older_than=timedelta(days=days))
+    count = expire_runs(options.dsn, older_than=_age(options))
     return f"removed {count} run(s) older than {options.days} day(s)\n"
+
+
+def _expire_events(options: argparse.Namespace) -> str:
+    count = expire_events(options.dsn, older_than=_age(options))
+    return f"removed {count} event(s) older than {options.days} day(s)\n"
 
 
 def _new(options: argparse.Namespace) -> str:
@@ -92,6 +105,7 @@ _COMMANDS = {
     "apply": _apply,
     "version": _version,
     "expire-runs": _expire,
+    "expire-events": _expire_events,
 }
 
 
@@ -118,6 +132,10 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help="how long they are kept: longer than any client repeats a request with one key",
     )
+    forgetting = groups.add_parser(
+        "expire-events", help="remove old events from the event log; run it regularly"
+    )
+    forgetting.add_argument("--days", type=int, required=True, help="how long they are kept")
     migrating = groups.add_parser(
         "migrate", help="the tables of the entities, as Alembic migrations"
     ).add_subparsers(dest="command", required=True)
@@ -131,7 +149,7 @@ def _parser() -> argparse.ArgumentParser:
     downgrading = migrating.add_parser("down", help="take migrations back")
     downgrading.add_argument("revision", help="the one to go back to; -1 takes the last one back")
     status = migrating.add_parser("status", help="say which migration the database is at")
-    for one in (applying, showing, expiring, writing, upgrading, downgrading, status):
+    for one in (applying, showing, expiring, forgetting, writing, upgrading, downgrading, status):
         one.add_argument(
             "--dsn",
             default="",

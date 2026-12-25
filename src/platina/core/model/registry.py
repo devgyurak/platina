@@ -11,42 +11,48 @@ being reified (ADR-0014, Context).
 import types
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 from platina.core.errors import UsageError
 from platina.core.model.annotations import is_entity
+from platina.core.model.projections import Projection
 from platina.core.model.repository import Repository
 from platina.core.model.usecases import Usecase
 from platina.core.schema.types import is_event_class, is_value_class
 
-type _Kind = Literal["entity", "value", "event", "use case", "repository"]
+type _Kind = Literal["entity", "value", "event", "use case", "projection", "repository"]
 
 _ARTICLE: dict[_Kind, str] = {
     "entity": "an entity class",
     "value": "a @value class",
     "event": "an @event class",
     "use case": "a @usecase",
+    "projection": "a @projection",
     "repository": "a Repository class",
 }
+type _Declaration = type | Usecase[...] | Projection[Any, Any]
+
 _PLURAL: dict[_Kind, str] = {
     "entity": "entity classes",
     "value": "value classes",
     "event": "event classes",
     "use case": "use cases",
+    "projection": "projections",
     "repository": "repositories",
 }
 
 
 @dataclass(frozen=True, slots=True)
 class Registry:
-    """Entities, ``@value`` and ``@event`` classes, use cases and Repository classes, each in
-    collection order, no duplicates. A repository is its class: an instance holds nothing."""
+    """Entities, ``@value`` and ``@event`` classes, use cases, Repository classes and projections,
+    each in collection order, no duplicates. A repository is its class: an instance holds nothing."""
 
     entities: tuple[type, ...] = ()
     values: tuple[type, ...] = ()
     events: tuple[type, ...] = ()
     usecases: tuple[Usecase[...], ...] = ()
     repositories: tuple[type, ...] = ()
+    projections: tuple[Projection[Any, Any], ...] = ()
 
     def __post_init__(self) -> None:
         slots: tuple[tuple[_Kind, tuple[object, ...]], ...] = (
@@ -55,6 +61,7 @@ class Registry:
             ("event", self.events),
             ("use case", self.usecases),
             ("repository", self.repositories),
+            ("projection", self.projections),
         )
         for kind, items in slots:
             for item in items:
@@ -71,15 +78,15 @@ class Registry:
                 )
 
     @classmethod
-    def of(cls, *declarations: type | Usecase[...]) -> Registry:
+    def of(cls, *declarations: _Declaration) -> Registry:
         """A registry of ``declarations``; one given twice is kept once. A nested or
         function-local one is accepted here, though :func:`collect` never finds one (ADR-0014)."""
         for item in declarations:
             if _kind(item) is None:
                 raise UsageError(
                     f"{_label(item)} is not a declaration: a registry holds Entity subclasses, "
-                    "@value and @event classes, use cases and Repository classes",
-                    hint="pass the classes and the use cases of the app",
+                    "@value and @event classes, use cases, projections and Repository classes",
+                    hint="pass the classes, the use cases and the projections of the app",
                 )
         return _registry(dict.fromkeys(declarations))
 
@@ -90,12 +97,12 @@ def collect(modules: Iterable[types.ModuleType], /) -> Registry:
     ``__qualname__`` has no ``.`` (not nested, not built in a function). Re-exported ones,
     lazy-import objects and other values are skipped; one bound twice, or a module given twice, is
     collected once."""
-    found: dict[type | Usecase[...], None] = {}
+    found: dict[_Declaration, None] = {}
     for module in modules:
         for item in vars(module).values():
             if (
-                isinstance(item, (type, Usecase))
-                and _kind(item) is not None
+                isinstance(item, (type, Usecase, Projection))
+                and _kind(cast("object", item)) is not None
                 and item.__module__ == module.__name__
                 and "." not in item.__qualname__
             ):
@@ -103,7 +110,7 @@ def collect(modules: Iterable[types.ModuleType], /) -> Registry:
     return _registry(found)
 
 
-def _registry(found: Iterable[type | Usecase[...]]) -> Registry:
+def _registry(found: Iterable[_Declaration]) -> Registry:
     classes = [item for item in found if isinstance(item, type)]
     return Registry(
         entities=tuple(item for item in classes if _kind(item) == "entity"),
@@ -111,12 +118,15 @@ def _registry(found: Iterable[type | Usecase[...]]) -> Registry:
         events=tuple(item for item in classes if _kind(item) == "event"),
         usecases=tuple(item for item in found if isinstance(item, Usecase)),
         repositories=tuple(item for item in classes if _kind(item) == "repository"),
+        projections=tuple(item for item in found if isinstance(item, Projection)),
     )
 
 
 def _kind(item: object) -> _Kind | None:
     if isinstance(item, Usecase):
         return "use case"
+    if isinstance(item, Projection):
+        return "projection"
     if not isinstance(item, type):
         return None
     cls: type[object] = item

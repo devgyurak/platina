@@ -12,6 +12,8 @@ from typing import Protocol
 from platina.core.expr.nodes import Node
 from platina.core.plan.options import Isolation
 from platina.core.planner.commit import Statement
+from platina.core.planner.events import AppendEvents
+from platina.core.planner.upserts import UpsertRows
 
 
 class RemainingMs(Enum):
@@ -52,10 +54,17 @@ class Dialect(Protocol):
         """A statement that reads rows (``platina.core.expr.selects``)."""
         ...
 
-    def write(self, statement: Statement, /, *, keep_keys: int | None = None) -> CompiledSQL:
-        """A statement of a commit plan. An insert of rows whose key the database makes returns
-        the keys, one row each; with ``keep_keys`` it also keeps them under that number until the
-        transaction ends, for ``store_result``."""
+    def write(
+        self, statement: Statement | UpsertRows, /, *, keep_keys: int | None = None
+    ) -> CompiledSQL:
+        """A statement of a commit plan, or of the projections. An insert of rows whose key the
+        database makes returns the keys, one row each; with ``keep_keys`` it also keeps them under
+        that number until the transaction ends, for ``store_result``."""
+        ...
+
+    def append_events(self, statement: AppendEvents, /) -> CompiledSQL:
+        """Add rows to the event log, in their order. A row whose root has to be written first
+        gets the new version from it; a not-null violation when the root has no row."""
         ...
 
     def begin(self, isolation: Isolation, /) -> CompiledSQL: ...

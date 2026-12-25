@@ -9,6 +9,8 @@ new column with a default); what no supported release uses any more goes in a st
 database may be ahead of the library while a deploy rolls through.
 """
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
@@ -52,6 +54,21 @@ _STEPS: Final = (
       stored_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX run_result_stored_at ON {INTERNAL}.run_result (stored_at);""",
+    # 2 (#23). Read in the order of its key, only below the oldest transaction still open (design
+    # 8.4), and not partitioned (spike 0014).
+    f"""\
+    CREATE TABLE {INTERNAL}.event_log (
+      xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+      seq bigint NOT NULL GENERATED ALWAYS AS IDENTITY,
+      type text NOT NULL,
+      aggregate text NOT NULL,
+      aggregate_id text NOT NULL,
+      aggregate_version bigint NOT NULL,
+      position integer NOT NULL,
+      payload jsonb NOT NULL,
+      stored_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (xid, seq)
+    );""",
 )
 
 VERSION: Final = len(_STEPS)
@@ -89,20 +106,21 @@ END $platina$"""
 
 def grants(role: str, /) -> tuple[str, ...]:
     """What the role an application connects as needs: to run use cases, and to remove expired
-    run IDs."""
+    run IDs and events."""
     # Not ``quoted()``, which writes for the driver: ``print`` hands this text to ``psql``.
     name = '"' + role.replace('"', '""') + '"'
     return (
         f"GRANT USAGE ON SCHEMA {INTERNAL} TO {name}",
-        f"GRANT SELECT, INSERT, DELETE ON {INTERNAL}.run_claim, {INTERNAL}.run_result TO {name}",
+        f"GRANT SELECT, INSERT, DELETE ON {INTERNAL}.run_claim, {INTERNAL}.run_result, "
+        f"{INTERNAL}.event_log TO {name}",
         f"GRANT SELECT ON {INTERNAL}.schema_version TO {name}",
     )
 
 
-# --------------------------------------------------------------------------- expired runs
+# --------------------------------------------------------------------------- expired rows
 
 BATCH: Final = 10_000
-"""How many runs one transaction of a cleanup removes (spike 0013). The rows are found by
+"""How many rows one transaction of a cleanup looks at (spikes 0013, 0014). The rows are deleted by
 ``ctid``: for ``id IN (SELECT id ... LIMIT n)`` PostgreSQL reads the whole table each time."""
 
 # READ COMMITTED whatever the database's default is: a SERIALIZABLE delete reads the tables, and
@@ -112,32 +130,63 @@ _COMMIT: Final = CompiledSQL("COMMIT")
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 
 
-def expire_automatic(before: datetime, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
-    """One batch of the automatic IDs made before ``before``. They are uuid7s, which begin with
-    the milliseconds of their time; the other kinds begin with a letter after ``f``."""
+type Batch = tuple[CompiledSQL, CompiledSQL, CompiledSQL]
+"""A transaction. The second statement deletes, and returns one row, or none when nothing is left:
+how many expired rows it found, how many of them it deleted (another cleanup may have been faster),
+and the key it came to. The next batch starts there: from the beginning it would pass every row
+deleted so far, and visit each again while an older snapshot is open (spike 0014)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Expiry:
+    """What a cleanup walks through: the batch after a key, and the key before every other."""
+
+    batch: Callable[[tuple[object, ...]], Batch]
+    start: tuple[object, ...]
+
+
+def expire_automatic(before: datetime, /) -> Expiry:
+    """The automatic IDs made before ``before``. They are uuid7s, which begin with the milliseconds
+    of their time; the other kinds begin with a letter after ``f``."""
     ms = f"{(before - _EPOCH) // timedelta(milliseconds=1):012x}"
-    return (
-        _BEGIN,
-        CompiledSQL(
-            f"DELETE FROM {INTERNAL}.run_claim WHERE ctid = ANY (ARRAY(SELECT ctid "
-            f"FROM {INTERNAL}.run_claim WHERE id < %s ORDER BY id LIMIT {BATCH}))",
-            (f"{ms[:8]}-{ms[8:]}",),
-        ),
-        _COMMIT,
+    text = (
+        f"WITH batch AS MATERIALIZED (SELECT ctid, id FROM {INTERNAL}.run_claim "
+        f"WHERE id > %s AND id < %s ORDER BY id LIMIT {BATCH}), "
+        f"gone AS (DELETE FROM {INTERNAL}.run_claim WHERE ctid = ANY (ARRAY(SELECT ctid "
+        "FROM batch)) RETURNING 1) "
+        "SELECT count(*), (SELECT count(*) FROM gone), max(id) FROM batch HAVING count(*) > 0"
     )
+    bound = f"{ms[:8]}-{ms[8:]}"
+    return Expiry(lambda after: (_BEGIN, CompiledSQL(text, (*after, bound)), _COMMIT), ("",))
 
 
-def expire_keys(before: datetime, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
-    """One batch of the callers' keys whose run ended before ``before``: the claim and its result
-    go together, so that a key is never without the one or the other."""
-    return (
-        _BEGIN,
-        CompiledSQL(
-            f"WITH expired AS (DELETE FROM {INTERNAL}.run_result WHERE ctid = ANY (ARRAY(SELECT "
-            f"ctid FROM {INTERNAL}.run_result WHERE stored_at < %s "
-            f"ORDER BY stored_at LIMIT {BATCH})) RETURNING id) "
-            f"DELETE FROM {INTERNAL}.run_claim WHERE id = ANY (ARRAY(SELECT id FROM expired))",
-            (before,),
-        ),
-        _COMMIT,
+def expire_keys(before: datetime, /) -> Expiry:
+    """The callers' keys whose run ended before ``before``: the claim and its result go together,
+    so that a key is never without the one or the other."""
+    text = (
+        f"WITH batch AS MATERIALIZED (SELECT ctid, stored_at FROM {INTERNAL}.run_result "
+        f"WHERE stored_at >= %s AND stored_at < %s ORDER BY stored_at LIMIT {BATCH}), "
+        f"expired AS (DELETE FROM {INTERNAL}.run_result WHERE ctid = ANY (ARRAY(SELECT ctid "
+        "FROM batch)) RETURNING id), "
+        f"gone AS (DELETE FROM {INTERNAL}.run_claim WHERE id = ANY (ARRAY(SELECT id "
+        "FROM expired)) RETURNING 1) "
+        "SELECT count(*), (SELECT count(*) FROM gone), max(stored_at) FROM batch "
+        "HAVING count(*) > 0"
     )
+    return Expiry(lambda after: (_BEGIN, CompiledSQL(text, (*after, before)), _COMMIT), (_EPOCH,))
+
+
+def expire_logged(before: datetime, /) -> Expiry:
+    """The events stored before ``before``, the oldest transactions first. The key is almost the
+    order of time, so the first batch without an expired event is the last (spike 0014)."""
+    text = (
+        "WITH batch AS MATERIALIZED (SELECT ctid, xid, seq, stored_at < %s AS expired "
+        f"FROM {INTERNAL}.event_log WHERE (xid, seq) > (%s::text::xid8, %s::bigint) "
+        f"ORDER BY xid, seq LIMIT {BATCH}), "
+        f"gone AS (DELETE FROM {INTERNAL}.event_log WHERE ctid = ANY (ARRAY(SELECT ctid "
+        "FROM batch WHERE expired)) RETURNING 1), "
+        "last AS (SELECT xid, seq FROM batch ORDER BY xid DESC, seq DESC LIMIT 1) "
+        "SELECT (SELECT count(*) FROM batch WHERE expired), (SELECT count(*) FROM gone), "
+        "last.xid::text, last.seq FROM last"
+    )
+    return Expiry(lambda after: (_BEGIN, CompiledSQL(text, (before, *after)), _COMMIT), ("0", 0))

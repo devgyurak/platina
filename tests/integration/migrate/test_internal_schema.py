@@ -8,6 +8,7 @@ from platina import DatabaseError
 from platina.migrate import apply_internal_schema, internal_schema_version
 from platina.sql.dialects.postgresql.internal import VERSION, internal_schema
 from tests.support.database import execute, fetch_plain
+from tests.support.event_log import seeing
 from tests.support.internal import (
     COLUMNS,
     apply_at_once,
@@ -26,6 +27,15 @@ def test_a_new_database_gets_every_step(database_dsn):
     # then
     assert applied == VERSION
     assert fetch_plain(database_dsn, COLUMNS) == [
+        ("event_log", "xid", "xid8", None),
+        ("event_log", "seq", "bigint", None),
+        ("event_log", "type", "text", None),
+        ("event_log", "aggregate", "text", None),
+        ("event_log", "aggregate_id", "text", None),
+        ("event_log", "aggregate_version", "bigint", None),
+        ("event_log", "position", "integer", None),
+        ("event_log", "payload", "jsonb", None),
+        ("event_log", "stored_at", "timestamp with time zone", None),
         ("run_claim", "id", "text", "C"),
         ("run_result", "id", "text", "C"),
         ("run_result", "fingerprint", "bytea", None),
@@ -35,6 +45,28 @@ def test_a_new_database_gets_every_step(database_dsn):
         ("schema_version", "only_row", "boolean", None),
         ("schema_version", "version", "integer", None),
     ]
+
+
+def test_an_older_database_keeps_its_rows_and_gets_the_new_step(database_dsn):
+    # given
+    run_script(database_dsn, internal_schema(1))
+    execute(database_dsn, "INSERT INTO platina_internal.run_claim VALUES ('run-1')")
+    # when
+    applied = apply_internal_schema(database_dsn)
+    # then
+    assert applied == VERSION
+    assert fetch_plain(database_dsn, "SELECT id FROM platina_internal.run_claim") == [("run-1",)]
+    assert fetch_plain(database_dsn, "SELECT count(*) FROM platina_internal.event_log") == [(0,)]
+
+
+def test_a_run_with_an_event_on_an_older_database_names_the_command(database_dsn):
+    # given
+    fill_market(database_dsn)
+    market = Market(database_dsn)
+    execute(database_dsn, "DROP TABLE platina_internal.event_log")
+    # when / then
+    with pytest.raises(DatabaseError, match="or older than this release"):
+        market.run("run", seeing(21))
 
 
 def test_applying_again_keeps_the_rows(database_dsn):
@@ -133,10 +165,11 @@ def test_a_role_without_the_grants_is_told_and_with_them_runs(database_dsn):
         apply_internal_schema(database_dsn, grant_to=name)
         market.connected_as(dsn).run("run", moving(1))
         version = internal_schema_version(dsn)
+        market.connected_as(dsn).run("run", seeing(21))
     # then
     assert version == VERSION
     assert raised.value.sqlstate == "42501"
-    assert market.claims() == 1
+    assert market.claims() == 2
 
 
 def test_tables_that_cannot_be_granted_are_not_created(database_dsn):

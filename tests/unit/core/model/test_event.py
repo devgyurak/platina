@@ -9,10 +9,11 @@ not ordered. The rules an event shares with ``@value`` pending a maintainer deci
 
 import inspect
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
-from platina import UsageError
+from platina import UsageError, event
 from platina.core.expr.refs import ColumnRef
 from platina.core.model.fields import Column, column_ref
 from tests.support.events import (
@@ -212,3 +213,11 @@ def test_event_init_called_again_message_says_an_event():
     with pytest.raises(UsageError) as raised:
         untyped(event).__init__()
     assert raised.value.args[0] == "OrderPaid.__init__ was called on an event that is already built"
+
+
+def test_ordered_is_true_or_false():
+    # given
+    wrong: Any = "no"
+    # when / then
+    with pytest.raises(UsageError, match=r"@event\(ordered='no'\) of Noted is not True or False"):
+        event(aggregate=wrong, ordered=wrong)(type("Noted", (), {}))

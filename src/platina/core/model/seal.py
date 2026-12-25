@@ -49,7 +49,7 @@ from platina.core.expr.refs import ColumnRef
 from platina.core.model import declare
 from platina.core.model.annotations import is_entity, quoted_type, resolved
 from platina.core.model.constraints import unprotected
-from platina.core.model.event import AGGREGATE
+from platina.core.model.event import AGGREGATE, ORDERED
 from platina.core.model.fields import Col, FieldSpec, is_field
 from platina.core.model.layout import Layout, layout_of
 from platina.core.model.locations import location_of
@@ -63,6 +63,7 @@ from platina.core.schema.entities import (
     ColumnRole,
     EntityInfo,
     EntityMap,
+    EventField,
     EventInfo,
     IndexInfo,
     IndexTerm,
@@ -276,6 +277,8 @@ class _Seal:
 
     def _pk(self, cls: type, name: str, declared: object, spec: FieldSpec) -> ColumnInfo:
         base, nullable = mapping.without_none(declared)
+        if spec.generated == "projection":
+            return self._read_model_key(cls, name, declared, spec)
         identity = spec.generated == "identity"
         expected = "Col[int]" if identity else f"Col[Id[{cls.__qualname__}]]"
         fits = resolved(base) is int if identity else _id_target(base) is cls
@@ -290,6 +293,31 @@ class _Seal:
         column_type = self._column_type(cls, name, declared, spec)
         return ColumnInfo(name, (name,), column_type, False, "pk", generated=spec.generated)
 
+    def _read_model_key(
+        self, cls: type, name: str, declared: object, spec: FieldSpec
+    ) -> ColumnInfo:
+        """The key a projection gives (ADR-0018): of any type whose values are equal in Python
+        exactly when they are equal in the database."""
+        base, nullable = mapping.without_none(declared)
+        self._require_id_target(cls, name, base)
+        column_type = self._column_type(cls, name, declared, spec)
+        if nullable or column_type.kind in ("double", "numeric"):
+            _fail(
+                cls,
+                name,
+                f"{cls.__qualname__}.{name} is pk(generated='projection') declared "
+                f"{type_name(declared)}: a key is never NULL, a float or a Decimal",
+                f"declare it with what one row is about: `{name}: Col[Id[User]]`, `Col[date]`",
+            )
+        if _layout(cls).aggregate_root:
+            _fail(
+                cls,
+                name,
+                f"{cls.__qualname__} is an aggregate root, and its key is given by a projection",
+                "remove aggregate_root=True: a read model follows from events and has none",
+            )
+        return ColumnInfo(name, (name,), column_type, False, "pk", generated="projection")
+
     def _key(self, cls: type, name: str, declared: object, spec: FieldSpec) -> ColumnInfo:
         target = self.key_target(cls, name, spec)
         base, nullable = mapping.without_none(declared)
@@ -301,6 +329,15 @@ class _Seal:
                 f"{cls.__qualname__}.{name} is a parent_fk declared {type_name(declared)}: an "
                 "owned child always has its root",
                 f"declare it without `| None`: `{name}: Col[{type_name(base)}]`",
+            )
+        target_layout = _layout(target)
+        if target_layout.specs[target_layout.key].generated == "projection":
+            _fail(
+                cls,
+                name,
+                f"{cls.__qualname__}.{name} points to {target.__qualname__}, a read model whose "
+                "rows only projections add",
+                "point to the entity the read model is about",
             )
         identity = _identity_key(target)
         expected = "int" if identity else f"Id[{target.__qualname__}]"
@@ -539,15 +576,19 @@ class _Seal:
 
     def event(self, cls: type) -> EventInfo:
         annotations = self.annotations(cls)
-        info = self._aggregate(cls, annotations)
+        root, key = self._aggregate(cls, annotations)
+        fields: list[EventField] = []
         for name in annotations:
             declared = _col_type(annotations[name])
-            base, _ = mapping.without_none(declared)
+            base, nullable = mapping.without_none(declared)
             if is_value_class(base):
-                self._require(cls, name, _as_type(base))
+                value = _as_type(base)
+                self._require(cls, name, value)
+                fields.append(EventField(name, value, None, nullable, self._event_parts(value)))
                 continue
             self._require_id_target(cls, name, base)
-            if mapping.column_type(declared) is None:  # widening it, and the payload form, is #23's
+            column, held = mapping.column_type(declared), mapping.value_class(declared)
+            if column is None or held is None:
                 _fail(
                     cls,
                     name,
@@ -555,10 +596,24 @@ class _Seal:
                     "event field is a type of the type mapping or a @value class",
                     mapping.no_column_type_hint(declared),
                 )
-        return info
+            fields.append(EventField(name, held, column, nullable))
+        ordered: bool = getattr(cls, ORDERED)
+        return EventInfo(
+            cls, f"{cls.__module__}.{cls.__qualname__}", root, key, tuple(fields), ordered
+        )
 
-    def _aggregate(self, cls: type, annotations: dict[str, Any]) -> EventInfo:
-        """V1: the event's own non-null ``Id[R]`` column, ``R`` a registered aggregate root;
+    def _event_parts(self, value: type) -> tuple[EventField, ...]:
+        """The fields of a ``@value`` in an event. ``record_columns`` has refused what has no
+        column type."""
+        annotations = self.annotations(value)
+        return tuple(
+            EventField(name, held, column, nullable)
+            for name, column, nullable in self.record_columns(value)
+            if (held := mapping.value_class(_col_type(annotations[name]))) is not None
+        )
+
+    def _aggregate(self, cls: type, annotations: dict[str, Any]) -> tuple[type, str]:
+        """The aggregate root and the event's field with its key. V1: the event's own non-null ``Id[R]`` column, ``R`` a registered aggregate root;
         checked before the other fields, so its errors carry the lambda's location."""
         fn: Callable[[], object] = getattr(cls, AGGREGATE)
         ref = _column_of(cls, None, "@event(aggregate=...)", fn)
@@ -614,7 +669,19 @@ class _Seal:
                 "name the root's key",
                 fn,
             )
-        return EventInfo(cls, root_cls, ref.name)
+        if getattr(cls, ORDERED) and "version" not in {
+            spec.kind for spec in _layout(root_cls).specs
+        }:
+            _fail(
+                cls,
+                ref.name,
+                f"{cls.__qualname__}'s aggregate {root_cls.__qualname__} has no version_column(), "
+                "which orders its events",
+                f"declare `version: Col[int] = version_column()` on {root_cls.__qualname__}, or "
+                "`@event(..., ordered=False)` when the order of its events does not matter",
+                fn,
+            )
+        return root_cls, ref.name
 
     # ----------------------------------------------------------------------- shared
 

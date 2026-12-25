@@ -30,6 +30,7 @@ from platina.core.model.specifiers import column
 from platina.core.schema.types import EVENT_MARKER, is_event_class
 
 AGGREGATE = "__platina_aggregate__"
+ORDERED = "__platina_ordered__"
 
 _GENERATED = (
     "__init__",
@@ -45,8 +46,12 @@ _GENERATED = (
 
 
 @dataclass_transform(kw_only_default=True, frozen_default=True, field_specifiers=(column,))
-def event[C](*, aggregate: Callable[[], Column[Any, Any]]) -> Callable[[type[C]], type[C]]:
-    """Declare an event of the aggregate ``aggregate`` returns the key column of."""
+def event[C](
+    *, aggregate: Callable[[], Column[Any, Any]], ordered: bool = True
+) -> Callable[[type[C]], type[C]]:
+    """Declare an event of the aggregate ``aggregate`` returns the key column of. The root's
+    ``version`` orders its events, so a run that emits one always writes the root;
+    ``ordered=False`` is for an event that needs no order (ADR-0018)."""
 
     def declare_event(cls: type[C], /) -> type[C]:
         declare.reject_entity(cls, "@event")
@@ -55,6 +60,12 @@ def event[C](*, aggregate: Callable[[], Column[Any, Any]]) -> Callable[[type[C]]
                 f"@event is applied to {cls.__qualname__} twice",
                 entity=cls,
                 hint="decorate the class once",
+            )
+        if not isinstance(ordered, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise UsageError(
+                f"@event(ordered={ordered!r}) of {cls.__qualname__} is not True or False",
+                entity=cls,
+                hint="`ordered=False` for events whose order does not matter",
             )
         declare.reject_generated(cls, _GENERATED, "@event")
         declare.reject_post_init(cls, "@event")
@@ -76,6 +87,7 @@ def event[C](*, aggregate: Callable[[], Column[Any, Any]]) -> Callable[[type[C]]
         declare.claim_record(cls, names)
         declare.install(cls, declare.record_members(cls, names, "event", ordered=False))
         setattr(cls, AGGREGATE, aggregate)
+        setattr(cls, ORDERED, ordered)
         setattr(cls, EVENT_MARKER, True)
         return cls
 

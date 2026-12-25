@@ -120,6 +120,11 @@ class EntityInfo:
         """The key's column when the database makes the key; its insert returns it."""
         return self.key if self.column(self.key).generated == "identity" else None
 
+    @property
+    def version(self) -> str | None:
+        """The ``version_column()``, if the entity has one."""
+        return next((column.name for column in self.columns if column.role == "version"), None)
+
     def column(self, *path: str) -> ColumnInfo:
         """The column at the field path ``path``; a ``KeyError`` when there is none."""
         for info in self.columns:
@@ -136,14 +141,32 @@ class EntityInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class EventField:
+    """A field of an event, or of a ``@value`` in one."""
+
+    name: str
+    cls: _Class
+    """The class of its values."""
+    type: ColumnType | None
+    """``None`` for a ``@value``, which has ``parts`` instead."""
+    nullable: bool = False
+    parts: tuple[EventField, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class EventInfo:
     """An event and the aggregate it belongs to."""
 
     cls: type[object]
+    name: str
+    """What the event log calls it: the module and the class (``shop.billing.OrderPaid``)."""
     aggregate: type[object]
     """The aggregate root entity."""
     aggregate_field: str
     """The event's field that holds the root's key."""
+    fields: tuple[EventField, ...]
+    ordered: bool = True
+    """Whether the version of the aggregate root orders it among the root's events."""
 
 
 @dataclass(frozen=True, slots=True)

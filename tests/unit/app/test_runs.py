@@ -13,6 +13,7 @@ from tests.market.models import Account, Money
 from tests.market.usecases import transfer
 from tests.support.commits import key
 from tests.support.loads import shop
+from tests.support.market import Recorder, Waiting, waiting_later
 
 ONCE = Retry(max_attempts=1)
 WRONG: Any = "wrong"
@@ -45,6 +46,20 @@ def test_a_use_case_that_is_not_the_apps_names_the_option():
     # when / then
     with pytest.raises(UsageError, match=r"list its module.*modules"):
         app.run_sync(stranger)
+
+
+@pytest.mark.parametrize("plugins", [None, Recorder(), iter([Recorder()])])
+def test_what_is_no_list_of_plugins_is_refused(plugins):
+    # when / then
+    with pytest.raises(UsageError, match=r"App\(plugins=\.\.\.\) is not a list"):
+        App(dsn=DSN, modules=["tests.market"], plugins=plugins)
+
+
+@pytest.mark.parametrize("plugin", [Waiting(), Recorder, object(), waiting_later()])
+def test_a_plugin_that_could_not_be_called_is_refused(plugin):
+    # when / then
+    with pytest.raises(UsageError, match="which is not an Observer"):
+        App(dsn=DSN, modules=["tests.market"], plugins=[plugin])
 
 
 def test_a_use_case_that_is_not_bound_is_refused_by_the_async_run_too():

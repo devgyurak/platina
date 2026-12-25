@@ -37,6 +37,7 @@ from platina.core.expr.selects import (
 )
 from platina.core.plan.options import Isolation
 from platina.core.planner.commit import DeleteRows, InsertRows, Statement, UpdateRows
+from platina.core.planner.upserts import UpsertRows
 from platina.core.schema.entities import ColumnInfo, EntityInfo, EntityMap
 from platina.core.schema.mapping import ColumnType
 from platina.sql.compiler.text import Slots, Template, quoted
@@ -76,7 +77,9 @@ class Compiler(ABC):
             self._cache[key] = template
         return CompiledSQL(template.sql, template.params(values))
 
-    def write(self, statement: Statement, /, *, keep_keys: int | None = None) -> CompiledSQL:
+    def write(
+        self, statement: Statement | UpsertRows, /, *, keep_keys: int | None = None
+    ) -> CompiledSQL:
         """Values are bound as one array per column, so the text does not depend on the number of
         rows."""
         key: Hashable
@@ -89,6 +92,11 @@ class Compiler(ABC):
                 names = tuple((column.name, kind) for column, kind in columns)
                 key = ("update", entity.cls, (*names, version))
                 values = _by_column(rows, 1 + len(columns))
+            case UpsertRows(entity, columns, starts, version, rows):
+                names = tuple((column.name, kind) for column, kind in columns)
+                started = tuple(column.name for column in starts)
+                key = ("upsert", entity.cls, (*names, version), started)
+                values = _by_column(rows, 1 + len(columns) + len(starts))
             case DeleteRows(targets):
                 key = ("delete", tuple((one.entity.cls, one.column.name) for one in targets))
                 values = [one.keys for one in targets]
@@ -100,12 +108,14 @@ class Compiler(ABC):
         compiled = CompiledSQL(template.sql, template.params(values))
         return compiled if keep_keys is None else self.keeping_keys(compiled, keep_keys)
 
-    def _write(self, statement: Statement, slots: Slots) -> str:
+    def _write(self, statement: Statement | UpsertRows, slots: Slots) -> str:
         match statement:
             case InsertRows():
                 return self.insert(statement, slots)
             case UpdateRows():
                 return self.update(statement, slots)
+            case UpsertRows():
+                return self.upsert(statement, slots)
             case DeleteRows():
                 return self.delete(statement, slots)
 
@@ -118,6 +128,9 @@ class Compiler(ABC):
 
     @abstractmethod
     def update(self, statement: UpdateRows, slots: Slots, /) -> str: ...
+
+    @abstractmethod
+    def upsert(self, statement: UpsertRows, slots: Slots, /) -> str: ...
 
     @abstractmethod
     def delete(self, statement: DeleteRows, slots: Slots, /) -> str: ...

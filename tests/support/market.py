@@ -8,6 +8,7 @@ import asyncio
 import os
 import re
 import socket
+import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -24,7 +25,7 @@ import anyio.to_thread
 import psycopg
 from psycopg.conninfo import make_conninfo
 
-from platina import App, Bound, Id, Pool, RunResult
+from platina import App, Bound, Id, Observer, Pool, RunReport, RunResult
 from platina.core.engine.dialect import CompiledSQL
 from platina.drivers.psycopg import async_, sync_
 from platina.migrate import apply_internal_schema
@@ -32,6 +33,7 @@ from tests.market.models import Account, Address, Item, Money, Order, User
 from tests.market.usecases import AddressInput, transfer
 from tests.support.commits import key
 from tests.support.drivers import collecting_nothing
+from tests.support.real_runs import blocked_backend
 from tests.support.schema import create_tables, store, stored
 
 type Variant = Literal["run", "run_sync"]
@@ -102,8 +104,39 @@ class Market:
         self._made.append(app)
         return app
 
-    def another_app(self) -> App:
-        return self.made(App(dsn=self.dsn, modules=["tests.market"], pool=Pool(max_size=20)))
+    def another_app(self, *plugins: Observer) -> App:
+        pool = Pool(max_size=20)
+        return self.made(App(dsn=self.dsn, modules=["tests.market"], pool=pool, plugins=plugins))
+
+    def watched_by(self, *observers: Observer) -> Market:
+        """The same database through an app with ``observers``."""
+        other = copy(self)
+        other.app = self.another_app(*observers)
+        other.app.seal()
+        return other
+
+    @contextmanager
+    def while_written(self, statement: LiteralString) -> Iterator[None]:
+        """Another transaction runs ``statement`` first, and commits once a transaction of the
+        block waits for it."""
+        waiting = (
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        with psycopg.connect(self.dsn) as conn, ThreadPoolExecutor(1) as thread:
+            conn.execute(statement)
+
+            def commit_when_waited_for() -> None:
+                with psycopg.connect(self.dsn, autocommit=True) as watch:
+                    until = time.monotonic() + 20
+                    while watch.execute(waiting).fetchone() == (0,):
+                        assert time.monotonic() < until, "nothing waited for the row"
+                        time.sleep(0.01)
+                conn.commit()
+
+            done = thread.submit(commit_when_waited_for)
+            yield
+            done.result()
 
     def app_with(self, *, pool: Pool | None = None, **parameters: str | int) -> App:
         """The same app, sealed, with other connection parameters."""
@@ -367,6 +400,21 @@ def connections_after_a_refused_close(market: Market, bound: Bound) -> tuple[obj
     return anyio.run(go)
 
 
+def cancel_while_it_loads(market: Market, bound: Bound) -> None:
+    """Cancel a run that waits for the table of the orders."""
+
+    async def go() -> None:
+        async with anyio.create_task_group() as group:
+            group.start_soon(market.app.run, bound)
+            await anyio.to_thread.run_sync(blocked_backend, market.dsn)
+            group.cancel_scope.cancel()
+
+    with psycopg.connect(market.dsn) as other:
+        other.execute("LOCK TABLE orders IN ACCESS EXCLUSIVE MODE")
+        anyio.run(go)
+        other.rollback()
+
+
 def connections_after_a_cancelled_block(
     market: Market, bound: Bound, ends: Literal["scope", "task"]
 ) -> int:
@@ -478,6 +526,50 @@ def silent_app(gone_after: float | None = None) -> Iterator[App]:
         app = App(dsn=make_conninfo(host=host, port=port, user="u"), modules=["tests.market"])
         app.seal()
         yield app
+
+
+class Recorder:
+    """An observer that keeps the reports."""
+
+    def __init__(self) -> None:
+        self.reports: list[RunReport] = []
+
+    def run_ended(self, report: RunReport, /) -> None:
+        self.reports.append(report)
+
+    @property
+    def last(self) -> RunReport:
+        return self.reports[-1]
+
+    def outcomes(self) -> list[str]:
+        """How the last attempt of each run ended."""
+        return [report.attempts[-1].outcome for report in self.reports]
+
+
+class Waiting:
+    """What an observer may not be: nobody would await it."""
+
+    async def run_ended(self, report: RunReport, /) -> None:
+        raise AssertionError(report)
+
+
+def waiting_later() -> object:
+    """An observer whose method is an object that nobody would await."""
+
+    class Later:
+        async def __call__(self, report: RunReport, /) -> None:
+            raise AssertionError(report)
+
+    found = Broken()
+    vars(found)["run_ended"] = Later()
+    return found
+
+
+class Broken:
+    """An observer that fails."""
+
+    def run_ended(self, report: RunReport, /) -> None:
+        raise RuntimeError(f"cannot take {report.usecase}")
 
 
 def errors(ended: Sequence[RunResult | Exception]) -> list[type[Exception]]:

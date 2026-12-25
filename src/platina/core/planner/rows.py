@@ -125,6 +125,11 @@ def _ops(record: Record, entities: EntityMap) -> Iterator[RowOp]:
                             yield _delete(item_info, _values(item), ())
 
 
+def row_values(info: EntityInfo, entity: object, /) -> dict[str, object]:
+    """The columns of the row ``entity`` is a snapshot of, by name."""
+    return _columns(info, _values(entity))
+
+
 def _values(entity: object) -> tuple[object, ...]:
     row = state_of(entity)
     if not isinstance(row, (NewRow, LoadedRow)):
@@ -141,36 +146,29 @@ def _owned(info: EntityInfo, path: tuple[str, ...]) -> OwnedTable:
 
 def _insert(info: EntityInfo, values: tuple[object, ...]) -> InsertRow:
     row = _columns(info, values)
-    version = _version(info)
-    if version is not None:
-        row[version] = FIRST_VERSION
+    if info.version is not None:
+        row[info.version] = FIRST_VERSION
     given = {name: value for name, value in row.items() if value is not UNSET}
-    _check(info, given)
+    check_values(info, given)
     return InsertRow(info, given)
 
 
 def _update(info: EntityInfo, values: tuple[object, ...], ops: Sequence[Op[Any]]) -> UpdateRow:
     old = _columns(info, values)
     new = _columns(info, applied(values, shape_of(info.cls), ops))
-    found = [write for op in ops for write in _column_writes(info, op)]
-    # In the order of the table, so that two rows written with the same columns are one statement.
-    writes = tuple(
-        write for column in info.columns for write in found if write.column.name == column.name
+    writes = column_writes(info, ops)
+    check_values(
+        info, {info.key: old[info.key], **{write.column.name: write.value for write in writes}}
     )
-    _check(info, {info.key: old[info.key], **{write.column.name: write.value for write in writes}})
-    return UpdateRow(info, old[info.key], writes, _version(info), old, new)
+    return UpdateRow(info, old[info.key], writes, info.version, old, new)
 
 
 def _delete(
     info: EntityInfo, values: tuple[object, ...], owned: tuple[OwnedTable, ...]
 ) -> DeleteRow:
     old = _columns(info, values)
-    _check(info, {info.key: old[info.key]})
+    check_values(info, {info.key: old[info.key]})
     return DeleteRow(info, old[info.key], old, owned)
-
-
-def _version(info: EntityInfo) -> str | None:
-    return next((column.name for column in info.columns if column.role == "version"), None)
 
 
 def _columns(info: EntityInfo, values: tuple[object, ...]) -> dict[str, object]:
@@ -192,6 +190,15 @@ def _part(value: object, path: tuple[str, ...]) -> object:
     return value
 
 
+def column_writes(info: EntityInfo, ops: Sequence[Op[Any]], /) -> tuple[ColumnWrite, ...]:
+    """The columns ``ops`` write, in the order of the table, so that two rows written with the
+    same columns are one statement."""
+    found = [write for op in ops for write in _column_writes(info, op)]
+    return tuple(
+        write for column in info.columns for write in found if write.column.name == column.name
+    )
+
+
 def _column_writes(info: EntityInfo, op: Op[Any]) -> Iterator[ColumnWrite]:
     """The columns ``op`` writes: one, or each part of an embedded value assigned whole."""
     path = _path(op.ref)
@@ -204,7 +211,7 @@ def _path(ref: ColumnRef) -> tuple[str, ...]:
     return (ref.name,) if ref.part is None else (ref.name, *_path(ref.part))
 
 
-def _check(info: EntityInfo, values: Mapping[str, object]) -> None:
+def check_values(info: EntityInfo, values: Mapping[str, object], /) -> None:
     """Refuse a value no commit may write.
 
     A fallback ID is for tests: written to a database it could meet one of another process

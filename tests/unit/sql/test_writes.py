@@ -1,11 +1,17 @@
 """The SQL of a commit plan's statements (#16, design 10.7)."""
 
+from decimal import Decimal
+
 import pytest
 
-from platina import insert
+from platina import emit, insert
 from platina.core.engine.dialect import CompiledSQL
 from platina.core.planner.commit import InsertRows
+from platina.sql.dialects.postgresql.compiler import PostgresCompiler
+from tests.market.models import Order
 from tests.support.commits import Club, Hall, Member, Node, Team, key, new, plan, row
+from tests.support.event_log import ENTITIES, MARKET, appended, greeted, noted, order, seen
+from tests.support.projections import upserts
 from tests.support.sql import (
     ODD,
     compiled_plan,
@@ -169,4 +175,76 @@ def test_an_insert_keeps_the_keys_it_made_for_the_stored_result():
         "jsonb_build_array(%s::text, current_setting('platina.created_0')::jsonb), "
         "jsonb_build_array(%s::text, current_setting('platina.created_1')::jsonb))))",
         ("caller:1", b"f", '{"value":null}', "shop.A", "shop.B"),
+    )
+
+
+# --------------------------------------------------------------------------- events
+
+
+def test_events_are_appended_in_their_order():
+    # given
+    statement = appended(emit(noted(1)), order(1, version=4).set(Order.user_id.to(None)))
+    # when / then
+    assert PostgresCompiler(ENTITIES).append_events(statement) == CompiledSQL(
+        "INSERT INTO platina_internal.event_log "
+        "(type, aggregate, aggregate_id, aggregate_version, position, payload) "
+        "SELECT e.type, e.aggregate, e.aggregate_id, e.version, e.n - 1, e.payload::jsonb "
+        "FROM unnest(%s::text[], %s::text[], %s::text[], %s::bigint[], %s::text[]) "
+        "WITH ORDINALITY AS e (type, aggregate, aggregate_id, version, payload, n) ORDER BY e.n",
+        (
+            ["tests.market.events.OrderNoted"],
+            ["tests.market.models.Order"],
+            [str(key(1))],
+            [5],
+            [f'{{"order_id":"{key(1)}","note":"x"}}'],
+        ),
+    )
+
+
+def test_roots_without_another_write_are_written_in_the_same_statement():
+    # when
+    compiled = PostgresCompiler(ENTITIES).append_events(
+        appended(emit(noted(1)), emit(greeted(3)), emit(seen(2)))
+    )
+    # then
+    assert compiled.sql.startswith(
+        'WITH b0 AS (UPDATE "orders" SET "version" = "version" + 1 WHERE "id" = ANY(%s::uuid[]) '
+        'RETURNING "id"::text AS id, "version" AS version), '
+        'b1 AS (UPDATE "users" SET "version" = "version" + 1 WHERE "id" = ANY(%s::uuid[]) '
+        'RETURNING "id"::text AS id, "version" AS version), '
+        "bumped AS (SELECT 0 AS root, id, version FROM b0 "
+        "UNION ALL SELECT 1 AS root, id, version FROM b1) INSERT INTO "
+    )
+    assert compiled.sql.endswith(
+        "LEFT JOIN bumped AS b ON b.root = e.root AND b.id = e.aggregate_id ORDER BY e.n"
+    )
+    assert (compiled.params[:2], compiled.params[5], compiled.params[7]) == (
+        ([key(1)], [key(3)]),
+        [None, None, 0],
+        [0, 1, None],
+    )
+
+
+# --------------------------------------------------------------------------- projections
+
+
+def test_a_read_model_row_is_inserted_or_added_to():
+    # given
+    (statement,) = upserts(MARKET, greeted(3), greeted(4))
+    # when / then
+    assert PostgresCompiler(ENTITIES).write(statement) == CompiledSQL(
+        'INSERT INTO "user_spending" AS t '
+        '("user_id", "greetings", "total_amount", "total_currency", "payments", "last", "version") '
+        "SELECT *, 1 FROM unnest(%s::uuid[], %s::bigint[], %s::numeric[], %s::text[], "
+        "%s::bigint[], %s::text[]) "
+        'ON CONFLICT ("user_id") DO UPDATE SET "greetings" = t."greetings" + EXCLUDED."greetings", '
+        '"version" = t."version" + 1',
+        (
+            [key(3), key(4)],
+            [1, 1],
+            [Decimal(0), Decimal(0)],
+            ["KRW", "KRW"],
+            [0, 0],
+            ["nothing", "nothing"],
+        ),
     )

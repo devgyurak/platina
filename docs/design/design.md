@@ -157,7 +157,7 @@ These priorities are used in real decisions. Example: making SERIALIZABLE the de
 
 ### 3.4 CQRS / projections
 - `@projection(on=Event, into=Target, key=Event.field, mode="inline" | "async")`, **default inline**. The body only returns field operations on the target row
-- The key of an inline projection must be an entity ID field of the event. Derived keys such as dates or constants create hot rows, so run them async or state it explicitly with `allow_hot_key="reason"`. Entity IDs can also be hot, so a per-projection retry rate is always emitted as a metric
+- The key of an inline projection must be an entity ID field of the event. Derived keys such as dates or constants create hot rows, so run them async or state it explicitly with `allow_hot_key="reason"`. Entity IDs can also be hot, so every run reports which projections it wrote and which of them met a conflict (`Observer`, §10.10)
 - **Consistency token**: the commit result returns an opaque token (WAL insert position right after commit + transaction xid). If the read side passes it as `after=token`, a replica is used only if it has caught up to that position; otherwise the primary is used. When reading an async projection, the decision is whether that consumer's watermark has passed the xid
 - **Idempotency of async projections**: the consumer checkpoint is written in the same REPEATABLE READ transaction as the projection change, so even non-idempotent updates such as `total = total + amount` are applied exactly once. A poison message is not skipped; the consumer stops and alerts
 - Start with logical CQRS reading the same tables, and add separate read models only for the screens that need them
@@ -289,7 +289,7 @@ class OrderPaid:
 
 - **Entities inherit `Entity`** and pass their table options as class keywords (ADR-0003). A class decorator can make a type checker synthesise a constructor but cannot add members, so `Order.ref`, `Order.where`, `Order.stub`, `order.set` and `order.delete` need the base class (spike 0001). `table=` is required and a non-empty string, `aggregate_root=` a bool, and an entity derives from `Entity` only. A missing or unknown class keyword is Python's `TypeError` and a type error in both checkers; a wrong value, and the cases below, are `UsageError`s when the class is created (maintainer, 2026-11-30):
   - a field or method named `ref`, `where`, `stub`, `set` or `delete`;
-  - anything but exactly one `pk()` field, and a `pk(generated=...)` other than `"uuid7"` or `"identity"`; more than one `version_column()` field (maintainer, 2026-12-01);
+  - anything but exactly one `pk()` field, and a `pk(generated=...)` other than `"uuid7"`, `"identity"` or `"projection"` (a read model, §4.10); more than one `version_column()` field (maintainer, 2026-12-01);
   - `column(default=..., server_default=...)` together;
   - a relation whose specifier does not match its annotation (maintainer, 2026-11-30): `Rel[...]` / `Owned[...]` without a relation specifier or with a column specifier, `Col[...]` with a relation specifier, `owns_many` under `Rel[...]` or `one_to_many` / `many_to_one` under `Owned[...]`, a collection relation that is not exactly `Rel[list[E]]` / `Owned[list[E]]` and a `many_to_one` that is not exactly `Rel[E]` / `Rel[E | None]`, where `E` names one entity class (no union, `Annotated`, alias or nested list around it), and an `E` already defined that is not an entity class (`int`, `object`, a value) or is `Entity` itself - only a name defined after the class is left to seal; a quoted or unevaluable type inside `Rel` / `Owned` is rejected as inside `Col` (below);
   - what `@value` also rejects: an annotation that is neither `Col[...]` nor a relation (a `ClassVar` included), string or quoted annotations, a `Col` without an annotation, a plain or unhashable default, `__post_init__` (own or inherited), and a class that defines `__init__`, `__eq__`, `__hash__`, `__setattr__`, `__delattr__`, `__init_subclass__` or `__slots__` (a `__repr__` is kept);
@@ -598,7 +598,8 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | Caller key with an argument that has no canonical serialization | `UsageError` from `app.run`, before anything runs (#58) |
 | Connection lost during COMMIT | The same run ID is claimed again, which tells whether it committed (see above). `OutcomeUnknown`, with the run ID, when 8 tries get no answer (#17) |
 | Connection lost before the commit batch | `DatabaseError`, no retry: nothing was written |
-| An event emitted by a version that does not store events yet (#23) | Rollback, `UsageError` |
+| An event whose field holds a value that cannot be stored | Rollback, `UsageError` naming the field |
+| An ordered event of a root that has no row | Rollback, `NotFound` |
 | `bind` given a parameter the runner fills, a loaded snapshot or a new entity; a direct call without a parameter the runner fills; an option of `@usecase` that is not one (#94) | `UsageError` |
 | Reading a field of a ref / `.set` or `.delete()` on a ref / `==` or `hash()` on a ref (`insert`, `add`, `update` or `remove` of a ref) | `UnloadedReference` |
 | Reading a field through a moved original (alias), including `==` and `hash()` | `MovedSnapshotAccess` |
@@ -766,7 +767,18 @@ def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]: ...
 ```
 
 - **The target (`into`) and the key (`key`) are in the declaration; the body is only field operations on that row.** Workarounds such as the body upserting with a different key are impossible, so seal can check the hot row rule precisely. If several rows must be updated, split the projection.
-- **Inline key rule**: only entity ID fields of the event are allowed. Derived keys such as dates or constants are rejected at seal (async or `allow_hot_key`). Entity IDs can be hot too, so a **per-projection retry rate metric** is always emitted.
+- **Inline key rule**: only entity ID fields of the event are allowed. Derived keys such as dates or constants are rejected at seal (async or `allow_hot_key`). Entity IDs can be hot too, so each attempt of a run reports the projections it was to write and the ones whose statement met a conflict (`Observer`, §10.10).
+- **The target is a read model** ([ADR-0018](../adr/0018-event-log-and-inline-projections.md), #23): an entity whose key is `pk(generated="projection")`, of any column type but a float or a `Decimal`. Only projections add rows to it, so its constructor is a `UsageError`, and an `fk` to it, `aggregate_root=True` and a read model without a projection are `SealError`s. The key of the projection has the type of the read model's.
+
+  ```python
+  class UserSpending(Entity, table="user_spending"):
+      user_id: Col[Id[User]] = pk(generated="projection")
+      total: Col[Decimal]                 # a new row starts at 0
+      last_paid_at: Col[datetime | None]
+  ```
+- **A new row** starts at 0 for a number, at the declared default, or at `NULL`; a column with none of these is a `SealError`. So are a number with another default, a `Check` and an `@invariant` on a read model: PostgreSQL checks the row that an upsert proposes, which holds only the increment.
+- The bodies run after the use case, in the order of its events. What they do to one row is one write; a body that returns `()` writes none.
+- Inline projections are built (#23); `mode="async"` is a `SealError` until #31.
 - The **async projection consumer** is a serial path. It reads the log in a separate READ COMMITTED transaction and commits the effect and the checkpoint together in a **REPEATABLE READ** transaction (the field operations are commutative and there is one consumer per checkpoint, so SERIALIZABLE is not needed). When a poison message arrives, it is not skipped; the consumer **stops and alerts.** Skipping would corrupt the read model.
 
 #### then and process: the two-tier job pipeline
@@ -1333,7 +1345,8 @@ On highly contended tables, serialization failures and retries increase. Two kin
   - Why: neither the types nor class creation see the other class (§ "Relation specifiers are typed by their key column").
   - Pinned by: `tests/unit/core/model/test_seal_relations.py`.
 - **Events** (maintainer, 2026-12-01)
-  - Rule: `@event(aggregate=...)` returns the event's own non-null `Id[R]` column, and `R` is an entity of the registry declared `aggregate_root=True`; an `int` aggregate column (an `identity` root) is a `SealError` in Phase 1a. An event field's type, `| None` allowed, has a row in the type mapping or is a `@value` class; any other (an entity, `bytes`, `list[str]`, a plain class, an enum whose values are not all `str`) is a `SealError`. Which types to widen to, and the serialized form, are #23's.
+  - Rule: `@event(aggregate=...)` returns the event's own non-null `Id[R]` column, and `R` is an entity of the registry declared `aggregate_root=True`; an `int` aggregate column (an `identity` root) is a `SealError` in Phase 1a. An event field's type, `| None` allowed, has a row in the type mapping or is a `@value` class; any other (an entity, `bytes`, `list[str]`, a plain class, an enum whose values are not all `str`) is a `SealError`. The stored form of each is in [ADR-0018](../adr/0018-event-log-and-inline-projections.md); no type was widened. An event that is not `ordered=False` needs a root with a `version_column()`.
+  - Rule (#23, ADR-0018): the key of an inline projection is a non-null `Id[E]` field of its event, or the declaration has `allow_hot_key="reason"`; it has the type of the target's key, which is `pk(generated="projection")`; the body takes the event alone; a new row of the target has a value for every column.
   - Why: widening later breaks nothing, and an event is hashed by its fields.
   - Pinned by: `tests/unit/core/model/test_seal_values_events.py`.
 - **Names** (maintainer, 2026-12-01)
@@ -1435,12 +1448,13 @@ On highly contended tables, serialization failures and retries increase. Two kin
 **Projections: inline by default, target and key declared, body is field operations only**
 - Decision: `@projection(on=E, into=Target, key=E.field)`. The body only returns field operations on that target row. For inline, the key may only be an entity ID field of the event; derived keys such as dates or constants are rejected at seal (run async or `allow_hot_key="reason"`).
 - Rationale: the primary target is small teams that start without a broker, so strong consistency is the default. But combined with the SERIALIZABLE default, every payment converges on global aggregate rows such as daily revenue. If only the key were declared and the body could upsert with any key, this rule could be bypassed, so the target and the key were moved into the declaration.
-- This rule filters only the obvious cases. Entity IDs can also be hot, such as `store_id` or the ID of a popular product, so a per-projection retry rate metric is always present.
+- This rule filters only the obvious cases. Entity IDs can also be hot, such as `store_id` or the ID of a popular product, so each attempt reports its projections and the refused ones (§10.10).
 
 **Aggregates and ordering of events**
 - Decision: `@event(aggregate=lambda: E.order_id)` declares only which aggregate an event belongs to, and the engine fills in the sequence numbers (aggregate version, position within the transaction) at commit. For `emit_each` on set changes, they are filled from the result of `UPDATE … RETURNING id, version`.
 - Rationale: the earlier proposal of writing `order_version=order.version + 1` by hand on the event was a place to make mistakes. When two steps in a chain each emit an event, the numbers diverge (there is only one UPDATE, so the DB does +1), and emitting an event without modifying the aggregate row sends out a wrong number.
-- When only an event is emitted without modifying the aggregate row, **bumping the version is the default**. To guarantee ordering, that aggregate row must become the serialization point. In this case the aggregate must be an entity of the event's own module (rows of other modules cannot be written). Notification-style events that do not need ordering, or events that use an ID from another module as the aggregate, are declared with `ordered=False`.
+- When only an event is emitted without modifying the aggregate row, **bumping the version is the default**. To guarantee ordering, that aggregate row must become the serialization point. In this case the aggregate must be an entity of the event's own module (rows of other modules cannot be written). Notification-style events that do not need ordering, or events that use an ID from another module as the aggregate, are declared with `ordered=False`: their version is 0, and the row is not written.
+- As built (#23, [ADR-0018](../adr/0018-event-log-and-inline-projections.md)): the aggregate version is the root's `version` after the commit. The bump is part of the statement that appends the events. A root that has no row is a `NotFound`, and a deleted root's last event has the version after its last one.
 
 **Consistency token API**
 - Decision: `result.token` is the (xid, LSN) pair as an opaque string. The LSN is obtained with `pg_current_wal_insert_lsn()` right after commit. `query(..., after=token)` uses the replica if its replay LSN is greater than or equal to the token LSN, otherwise the primary. async projection queries decide by whether the consumer watermark has passed the token xid. By default there is no waiting and it falls back to the primary; waiting is possible with the `wait_ms` option.
@@ -1448,6 +1462,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 
 **outbox log and consumer checkpoints**
 - Decision: the outbox is an **append-only event log**, and processing state lives on the consumer side. Each row records an xid and a sequence, and consumers read only rows with `xid < pg_snapshot_xmin(pg_current_snapshot())`, i.e. only events of transactions that have definitely finished. Log reads happen in a separate READ COMMITTED transaction (internal table rule).
+- The table is `platina_internal.event_log` with the key `(xid, seq)`, its only index, and is not partitioned ([spike 0014](../spikes/0014-outbox-log-cleanup.md)). `platina expire-events --days 30`, or `platina.migrate.expire_events(dsn, older_than=...)`, removes old events in batches, the oldest transactions first, and ends at 10,000 events of which none is old (after a dump was restored into another cluster the new events come first, so the restored ones stay as long as 10,000 events that are not old come before them: in a busy app until the new cluster has counted as many transactions as the old one had; delete them once by hand); from #31 on it stops at the oldest consumer position.
 - `(xid, seq)` is only the processing order, not the semantic order. If order within the same aggregate matters, use the events' sequence numbers.
 - Correction: the earlier proposal claimed to be "INSERT only" yet UPDATEd lease columns, and the sequence watermark skipped lower numbers that committed late. The xid watermark does not move past a transaction until that in-progress transaction finishes.
 - Trade-off: a single long-open write transaction holding back xmin delays every consumer by that much. This delay is exposed as a metric.
@@ -1592,7 +1607,7 @@ Started as a proposal reflecting the comment that the scope is too broad; decide
 - **Phase 1a - Core execution path**: pure use cases and the execution engine, PostgreSQL dialect, run ID (#9-#22), then the release pipeline and a working 0.0.1 (#44, #30).
   - Exit: use cases 6 (order merge, delete of a root), 8 (transfer, insert of a new root) and 9 (profile edit) of [spike 0002](../spikes/0002-use-cases-on-paper.md) pass as integration tests on PostgreSQL in one load batch and one commit batch, SERIALIZABLE with retry and a run ID.
   - Before the build issues they gate: the type spike for #49 and #51 (done: [spike 0006](../spikes/0006-parent-fk-and-column-operands.md)), and for #9's comparison decisions ([spike 0008](../spikes/0008-null-comparison-shapes.md)); the decisions #48, #54, #57, #58, #59, #60, #61, #63, #76 and #91, with a separate type spike for the shapes of #48, #57, #59 and #60 (done: [spike 0007](../spikes/0007-phase-1a-type-shapes.md); the maintainer decided `owns_many`, candidate B for owned children of a new root and a required predicate in `Entity.where` on 2026-11-26; the first follow-up ADR, [ADR-0010](../adr/0010-writes-beyond-set.md) (accepted 2026-11-26, writes beyond `.set`, #57 and #60), changes §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12 and gates the exit's use cases 6, 8 and 9; the second, [ADR-0011](../adr/0011-row-set-loads.md) (accepted 2026-11-26, #59), changes §4.7 and §8.2's dependent loads and keeps partial `.where` loads with constant predicates), and the ADRs they call for (one of them for #61's run budget); ADR-0007 after #65; the cleanup cost of the run-ID tables (#72) before #63 fixes their schema. What these decisions add to the build issues follows the decision of each.
-  - `expected_version`, `VersionMismatch` and the root `version` bump on changes of owned children are part of #11, #13, #15 and #17. Until the outbox lands (#23), a use case that emits events is rejected, never silently dropped: at run time (#21), since seal does not see what a function returns.
+  - `expected_version`, `VersionMismatch` and the root `version` bump on changes of owned children are part of #11, #13, #15 and #17. (Until #23 a use case that emitted an event was rejected at run time.)
 - **Phase 1b - Events, queries and tooling**: inline projections and the outbox log (#23), Query path (TypedSQL, #24), schema tooling (optional extra, #25, CLI #26), the test kit (#27), the §9.5 measurements (#28) and documentation examples as tests (#29). Exit: adoption step 3 (§6).
   - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md)), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74; it gates nothing - until then it is not retried and surfaces as `DatabaseError`).
   - Schema tooling in Phase 1 ([spike 0004](../spikes/0004-alembic-round-trip.md)): Alembic generates what round-trips (create, add or drop a column, a type change, `version` triggers); the constraint and index naming rule is decided in 1b, before the first name is created; a shadow-schema catalog diff reports what Alembic cannot see. `platina check` runs it in CI in projects that use `platina migrate`, and it can also check the declared tables of a database Platina does not migrate. A rename, or a changed CHECK or partial index, is a hand-written migration that the drift report catches. The internal tables follow #63 ([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): versioned SQL in a dedicated schema, shipped only after #72).
@@ -1716,7 +1731,7 @@ The engine is a generator that **yields a Command** whenever it needs IO and pro
 # core/engine/commands.py   (`bounded`: whether the run's deadline applies before the command; ADR-0008)
 @dataclass(frozen=True, slots=True)
 class Pipeline:     statements: tuple[CompiledSQL, ...]; bounded = True   # a load stage; the first one begins, sets the budget and claims
-class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # budget, writes, a caller key's result, xid, COMMIT, LSN (one round trip; projections and outbox with #23)
+class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # budget, writes, a caller key's result, xid, COMMIT, LSN (one round trip); after the rows, the projections, then the events
 class Rollback:     statements: tuple[CompiledSQL, ...]; bounded = False  # its reply is not read; a session whose rollback failed is closed
 class ResolveClaim: statements: tuple[CompiledSQL, ...]; bounded = False  # after a lost commit: BEGIN + claim only; not an attempt (ADR-0008 Decision 6)
 class FreshLsn:     statements: tuple[CompiledSQL, ...]; bounded = False  # xid and LSN outside a transaction
@@ -1801,7 +1816,7 @@ return facts(reply)                                           # Completed / Fail
 
 The driver never raises for a statement error, so the runner has no `except psycopg.Error`; `facts` types each fault with `database_error(fault, usecase=...)` and adds whether the deadline had passed.
 
-- **What the engine decides beyond the sketch** (#17). A `RelationNotLoaded` the use case raises gets the use case and what each parameter declared for that entity (§4.13). A run that is cancelled closes the generator, which asks for nothing more: the session's release rolls back. `Now`, new IDs and the jitter come from three functions the runner passes (`Sources`). An emitted event is refused with a `UsageError` until #23 stores events.
+- **What the engine decides beyond the sketch** (#17). A `RelationNotLoaded` the use case raises gets the use case and what each parameter declared for that entity (§4.13). A run that is cancelled closes the generator, which asks for nothing more: the session's release rolls back. `Now`, new IDs and the jitter come from three functions the runner passes (`Sources`). The bodies of the inline projections run right after the use case, in the engine (`engine/projections.py`, #23).
 - **When the outcome itself cannot be read** (#17; ADR-0008 Decision 6): `ResolveClaim` is tried up to 8 times, with waits of up to 100 ms doubling to 5 s and full jitter, not bounded by the deadline. If none is answered the run ends with `OutcomeUnknown`, which carries the run ID: it took effect once or not at all, and a retry under a new ID could repeat it. A `FreshLsn` that fails is no error, because the run is committed: the token's position is `None`, and a query that is given such a token reads from the primary.
 - **A job ID's lost commit** is `already_done` too when the claim is taken: another worker may have been waiting for it, so the events of this run are not claimed as committed.
 - **sync/async semantics are 100% the same.** Both drive the same engine generator. The only differences are the loop's `await` and the shield.
@@ -1904,6 +1919,8 @@ There are no global signals. Plugins are registered explicitly with `App(plugins
 | `ChangesTransformer` | Transforms the ChangeSet into another ChangeSet right before commit (pure) | soft delete (DELETE → `deleted_at` UPDATE), adding audit rows |
 | `QueryTransformer` | Adds conditions to load and query ASTs (pure) | soft delete filter, tenant filter |
 | `Observer` | Observes run results (read-only, side effects allowed) | Metrics, logs, tracing |
+
+Built so far: `Observer` (#23). `run_ended(report: RunReport)` is called once per `app.run`, after it ended, also when it was cancelled; a call that is refused as wrong is no run. The report has the use case, the seconds, the error and an `Attempt` each time the transaction was tried: `outcome` (`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`; `unknown` is a commit whose answer was lost and that is not known to have happened), `sqlstate`, the `projections` it was to write and the `refused` ones, whose statement failed. A conflict that shows only at `COMMIT` belongs to no statement. What an observer raises is logged and changes nothing.
 
 Transformation plugins are pure functions too, so they are applied deterministically in registration order and can be unit-tested.
 

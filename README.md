@@ -33,7 +33,8 @@ SERIALIZABLE with retries, async and sync ([`tests/market`](tests/market/) is a 
 application). Before the first run, `platina
 internal-schema apply --dsn ...` creates the tables Platina keeps for itself; `platina migrate`
 (the extra `platina[migrate]`) writes and applies the migrations of the entities' tables. Events
-and queries are not built yet. The syntax is that of the design document; it
+are stored with the changes of a run, and inline projections keep read models; queries and the
+consumers of events are not built yet. The syntax is that of the design document; it
 can still change. Platina depends on `anyio` and on `psycopg[pool]` without a
 bundled libpq: install `psycopg[binary]` next to it, or a system libpq 14+
 ([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). The experiments are in
