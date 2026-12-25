@@ -627,6 +627,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `platina[testing]` brings pytest, Hypothesis and the schema tooling.
 - The Python examples of the README and the design document run as tests (#29,
   `tests/integration/docs`, Sybil); one that cannot run says why in the document.
+- Spike 0016 (design 9.5, #28), reproduced: one round trip per stage makes a command 3 to 5 times
+  faster than a statement at a time once the server is 1 ms away; calling the use case is 5 to 9 % of
+  a command on a local database; three of ten use cases need a `Load.after`; 500 use cases seal in
+  about 60 ms. No decision of the design changes.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is
