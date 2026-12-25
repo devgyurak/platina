@@ -59,7 +59,7 @@ def named_rows(
                         hint=error.hint,
                         details=(*error.details, ("In", f"{called}(...), which loads {name}")),
                     ).with_traceback(error.__traceback__) from error.__cause__
-                found[name] = _returned(record, load, returned)
+                found[name] = checked_return(record, load, returned)
             case WhenLoad() | RecursiveLoad():
                 pass
     return found
@@ -80,7 +80,7 @@ def _bound(record: UsecaseRecord, load: RootLoad, value: object) -> tuple[RefRow
     return (ref,)
 
 
-def _returned(
+def checked_return(
     record: UsecaseRecord, load: AfterLoad, value: object
 ) -> tuple[RefRow, ...] | RowSet[Any]:
     """What the function of a ``Load.after`` returned."""

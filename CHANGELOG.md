@@ -625,6 +625,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   pytest fixtures `pg_database` and `app_with_db`, a copy of a migrated template per test.
   `platina.testing.strategies`: `snapshots` and `operations` for Hypothesis. The new extra
   `platina[testing]` brings pytest, Hypothesis and the schema tooling.
+- The Python examples of the README and the design document run as tests (#29,
+  `tests/integration/docs`, Sybil); one that cannot run says why in the document.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

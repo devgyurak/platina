@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=bcc3d7e0fbc8 translation-sha256=a672aaf6756c -->
+<!-- i18n: source=docs/design/design.md source-sha256=3b9af187e8ee translation-sha256=b1d8a0e0bd3d -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -335,7 +335,7 @@ class OrderRepo(Repository[Order]):
     # 2) 로드 프로필: 이름 붙은 EntityGraph
     payable = Profile(Order.items, Order.user)
     with_item_count = Profile(Order.items.count())
-    for_update = Profile(Order.items, lock="for_update")   # 로드 단계에서 행 락: 일찍 실패할 뿐 40001을 피하지 못한다 (ADR-0005)
+    # for_update = Profile(Order.items, lock="for_update")   로드 단계에서 행 락: 일찍 실패할 뿐 40001을 피하지 못한다 (ADR-0005); 아직 없음: 남길지는 #64에서 정한다
 
     # 3) 조회: Query 경로 전용, 결과는 DTO (읽기 전용)
     @query
@@ -351,6 +351,14 @@ class OrderRepo(Repository[Order]):
             .limit(limit)
         )
 
+class WalletRepo(Repository[Wallet]):
+    by_user = Finder(Wallet.user_id)            # wallets.by_user(uid) -> Wallet. user_id는 fk(..., unique=True)
+
+orders, wallets = OrderRepo(), WalletRepo()
+```
+
+```python
+class OrderRepo(Repository[Order]):
     # 4) 집합 변경 팩토리: 순수 함수, Changes를 돌려줄 뿐
     def expire_older_than(self, cutoff: datetime) -> Changes:
         return (
@@ -358,11 +366,6 @@ class OrderRepo(Repository[Order]):
                  .set(Order.status.to(OrderStatus.EXPIRED))
                  .emit_each(OrderExpired, order_id=Order.id)   # 이벤트 순서 번호는 RETURNING으로 채움
         )
-
-class WalletRepo(Repository[Wallet]):
-    by_user = Finder(Wallet.user_id)            # wallets.by_user(uid) -> Wallet. user_id는 fk(..., unique=True)
-
-orders, wallets = OrderRepo(), WalletRepo()
 ```
 
 - **ref는 자리표시자다.** `Order.ref(id)`와 `orders.by_number("A-1")`는 타입상 `Order`지만, 실제로는 "이 행을 로드해 달라"는 표시다. 호출 측에서 ref의 필드를 읽거나 **ref에 `.set`이나 `.delete()`를 하면** 즉시 `UnloadedReference` 에러다. `.set`을 막는 이유는, 로드와 `@invariant` 검사를 건너뛰는 쓰기가 되기 때문이다. 로드 없이 쓰고 싶으면 `Order.where(Order.id == x).set(...)` 집합 변경으로 명시한다(seal에서 불변식 검사를 받는다).
@@ -525,6 +528,7 @@ attempt 1..N:
 #### 합성: 단계는 `chain`으로만 (JPA `REQUIRED`에 해당)
 
 ```python
+# shop/billing/usecases.py
 @step
 def apply_coupon(order: Order, coupon: Coupon) -> Changes:
     return order.set(Order.total.to(coupon.apply(order.total))) + coupon.set(Coupon.used.to(True))
@@ -575,11 +579,14 @@ async def edit_order(order_id: UUID, body: EditOrder, if_match: int = Header()):
 
 ```python
 rows = await app.query(orders.summaries(user_id=uid))                # 서술을 만들고
-rows = await app.query(orders.summaries(user_id=uid), after=token)   # 실행 옵션은 따로
 
 async with app.read(consistency="snapshot") as r:                    # REPEATABLE READ READ ONLY
     summary = await r.query(orders.summaries(user_id=uid))
     stats   = await r.query(sql.order_stats(since=midnight))
+```
+
+```python
+rows = await app.query(orders.summaries(user_id=uid), after=token)   # 실행 옵션은 따로
 ```
 
 - 단일 조회는 READ COMMITTED(레플리카 가능), 여러 조회를 한 시점으로 묶을 때는 `app.read(consistency="snapshot")`.
@@ -633,7 +640,7 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | `LockModeType.OPTIMISTIC_FORCE_INCREMENT` | `owns_many(...)` |
 | `EntityManager.persist()` | `insert(entity)` (owned 자식은 `insert(root, Root.children.add(...))`로) |
 | `EntityManager.remove()`와 `cascade = REMOVE` | `order.delete()`: owned 관계는 루트와 함께 삭제되고, 그 밖의 것은 건드리지 않는다([ADR-0010](../adr/0010-writes-beyond-set.md)) |
-| `@Lock(PESSIMISTIC_WRITE)` | `Profile(..., lock="for_update")`: SERIALIZABLE에서 대기하던 쪽은 락을 쥔 쪽이 그 행을 갱신하고 커밋하면 여전히 40001로 실패하고 재시도된다 - 탈출구가 아니다(ADR-0005) |
+| `@Lock(PESSIMISTIC_WRITE)` | `Profile(..., lock="for_update")`: 아직 없으며 남길지는 #64에서 정한다. SERIALIZABLE에서 대기하던 쪽은 락을 쥔 쪽이 그 행을 갱신하고 커밋하면 여전히 40001로 실패하고 재시도된다 - 탈출구가 아니다(ADR-0005) |
 | `EntityManager.getReference()` | `Order.ref(id)`, `orders.by_number(n)` |
 | 영속성 컨텍스트 flush | 없음. 커밋 배치에서 ChangeSet이 한 번에 적용 |
 
@@ -646,15 +653,19 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 type OrderWithCount = Annotated[Order, orders.with_item_count]
 
 @usecase
-def add_item(order: OrderWithCount, sku: str) -> Changes:
+def add_item(order: OrderWithCount, sku: str, price: Money) -> Changes:
     if len(order.items) >= 100:
         raise TooManyItems(order.id)
     # Item은 order_id를 받지 않는다: 부모가 add할 때 parent_fk 키를 채운다(§4.2, #49)
-    return order.set(Order.items.add(Item(sku=sku, price=..., position=len(order.items))))
+    return order.set(Order.items.add(Item(sku=sku, price=price, position=len(order.items))))
+```
 
+```python
 # 중첩 경로: 자신이 이어 가는 관계 위에 쓴다(평평한 Profile(Order.items, Item.allocations)는 SealError)
 releasable = Profile(Order.items.load(Item.allocations.load(Allocation.stock)))
+```
 
+```python
 # 식 형태: 조건과 매칭이 컬럼 식이면 서브쿼리로 접혀 추가 왕복이 없다
 point_wallet_when = Load.when(Order.paid_with == PaymentMethod.POINT,
                               match=Wallet.user_id == Order.user_id, missing="none")
@@ -667,7 +678,7 @@ def dst_wallet(dst: Order) -> Wallet | None:    # ref 하나: refund_merge는 Or
     return wallets.by_user(dst.user_id) if dst.paid_with is PaymentMethod.POINT else None
 
 def variants_of(order: Order) -> list[Variant]:                  # ref 목록: 한 문장으로 로드
-    return [Variant.ref(i.variant_id) for i in order.items]
+    return [variants.by_sku(i.sku) for i in order.items]
 
 def other_holds(seat: Seat, user_id: Id[User], now: Now) -> RowSet[SeatHold]:   # 행 집합: 조건에 맞는 행들
     return SeatHold.where(SeatHold.seat_id == seat.id, SeatHold.user_id != user_id,
@@ -677,7 +688,7 @@ dst_wallet_load = Load.after(dst_wallet, missing="none")
 variants_with_stock = Load.after(variants_of).load(Variant.stocks.load(Stock.warehouse))  # 로드 인자는 결과 위에
 holds_load = Load.after(other_holds)
 
-type DstWallet = Annotated[Wallet | None, dst_wallet_load]   # refund_merge(src, dst, wallet: DstWallet = INJECTED)
+type DstWallet = Annotated[Wallet | None, dst_wallet_load]
 type VariantsWithStock = Annotated[Sequence[Variant], variants_with_stock]
 type OtherHolds = Annotated[Sequence[SeatHold], holds_load]
 
@@ -688,8 +699,33 @@ def refund(order: Annotated[Order, Load(Order.items)], wallet: PointWallet = INJ
         changes += wallet.set(Wallet.balance.path(Money.amount).add(order.total.amount))
     return changes
 
+@usecase
+def refund_merge(src: Order, dst: Order, wallet: DstWallet = INJECTED) -> Changes:
+    changes = src.delete() + dst.set(Order.status.to(OrderStatus.REFUNDED))
+    if wallet is not None:
+        changes += wallet.set(Wallet.balance.path(Money.amount).add(dst.total.amount))
+    return changes
+
+@usecase
+def reorder(order: Annotated[Order, Load(Order.items)], variants: VariantsWithStock = INJECTED) -> Changes:
+    if any(not variant.stocks for variant in variants):
+        raise OutOfStock(order.id)
+    return order.set(Order.status.to(OrderStatus.PENDING))
+
+@usecase
+def hold_seat(seat: Seat, user_id: Id[User], others: OtherHolds = INJECTED, now: Now = INJECTED) -> Changes:
+    if others:
+        raise SeatTaken(seat.id)
+    return insert(SeatHold(seat_id=seat.id, user_id=user_id, expires_at=now + timedelta(minutes=5)))
+
 # 재귀 로드
 type RoleTree = Annotated[Sequence[Role], Load.recursive(start=User.roles, via=Role.parent, max_depth=10)]
+
+@usecase
+def make_top(user: User, roles: RoleTree = INJECTED) -> Changes:     # user's roles and every role above them
+    if not roles:
+        raise NoRole(user.id)
+    return roles[0].set(Role.parent_id.to(None))
 ```
 
 - **로드 선언은 이름 붙은 값으로 쓰고** `Annotated[...]`에서는 그 이름을 쓴다: 메타데이터 안에서는 pyright만 선언을 타입 검사하고 mypy는 아무것도 검사하지 않는다(스파이크 0002 X1). seal은 어느 쪽이든 선언을 검증한다.
@@ -768,13 +804,16 @@ rows = await app.query(raw(OrderSummary, t"SELECT id, number, total_amount AS to
 def user_spending(e: OrderPaid) -> Ops[UserSpending]:
     return (UserSpending.total.add(e.total.amount),)
 
+@projection(on=OrderPaid, into=DailyRevenue, key=lambda e: e.paid_at.date(),
+            allow_hot_key="트래픽이 낮고 일별 합계의 강한 일관성이 필요함")   # 명시적 opt-in
+def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]:
+    return (DailyRevenue.total.add(e.total.amount),)
+```
+
+```python
 @projection(on=OrderPaid, into=DailyRevenue, key=lambda e: e.paid_at.date(), mode="async")
 def daily_revenue(e: OrderPaid) -> Ops[DailyRevenue]:                  # 날짜 키 집계는 async로
     return (DailyRevenue.total.add(e.total.amount),)
-
-@projection(on=OrderPaid, into=DailyRevenue, key=lambda e: e.paid_at.date(),
-            allow_hot_key="트래픽이 낮고 일별 합계의 강한 일관성이 필요함")   # 명시적 opt-in
-def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]: ...
 ```
 
 - **대상(`into`)과 키(`key`)는 선언에, 본문은 그 행에 대한 필드 연산만.** 본문이 다른 키로 upsert하는 식의 우회가 불가능해서 seal이 핫 로우 규칙을 정확히 검사할 수 있다. 행 여러 개를 갱신해야 하면 프로젝션을 나눈다.
@@ -864,18 +903,6 @@ def test_checkout_charges_discounted_total():
     r = checkout(order, coupon, wallet, now=NOW)
     assert r.updated(wallet)[Wallet.balance.path(Money.amount)] == Add(Decimal("-900"))   # chain 덕분에 할인 금액으로 차감
 
-def test_merge_deletes_the_source():                       # 스파이크 0002 유스케이스 6 (ADR-0010)
-    src, dst = Order.stub(status=PENDING, items=[Item.stub()]), Order.stub(status=PENDING)
-    r = merge(src, dst, None)
-    assert r.removed(src)       # owned 항목과 티켓도 함께 삭제되며, 행이 아니라 "src의 모든
-                                # owned 자식"으로 기록된다 (ADR-0010: src의 로드된 자식에
-                                # 대해서는 r.removed(item)이 참이고, 로드되지 않은 자식은 나열되지 않는다)
-
-def test_transfer_inserts_the_root_and_its_legs():         # 스파이크 0002 유스케이스 8
-    r = transfer(Account.stub(balance=Money(amount=Decimal("100"))), Account.stub(), Money(amount=Decimal("30")))
-    assert len(r.inserted(Transfer)) == 1
-    assert len(r.inserted(Leg)) == 2
-
 def test_alias_of_moved_snapshot_is_rejected():
     @usecase
     def bad(order: PayableOrder, wallet: ChargeableWallet) -> Changes:
@@ -885,7 +912,30 @@ def test_alias_of_moved_snapshot_is_rejected():
         return c.changes
     with pytest.raises(MovedSnapshotAccess):
         bad(Order.stub(), Wallet.stub())
+```
 
+다음 예제는 §4.2의 상점이 아니라 [스파이크 0002](../spikes/0002-use-cases-on-paper.md)의 엔티티(`tests/market`)를 쓴다:
+
+```python
+def test_merge_deletes_the_source():                       # 스파이크 0002 유스케이스 6 (ADR-0010)
+    won = Money(amount=Decimal("5"))
+    tea = Item.stub(variant="tea", quantity=1, price=won, position=0)
+    src = Order.stub(status=OrderStatus.PENDING, total=won, user_id=None, items=[tea])
+    dst = Order.stub(status=OrderStatus.PENDING, total=won, user_id=None, items=[])
+    r = merge(src, dst, None)
+    assert r.removed(src)       # owned 항목과 티켓도 함께 삭제되며, 행이 아니라 "src의 모든
+                                # owned 자식"으로 기록된다 (ADR-0010: src의 로드된 자식에
+                                # 대해서는 r.removed(item)이 참이고, 로드되지 않은 자식은 나열되지 않는다)
+    assert r.removed(src.items[0])
+
+def test_transfer_inserts_the_root_and_its_legs():         # 스파이크 0002 유스케이스 8
+    src, dst = (Account.stub(balance=Money(amount=Decimal(n)), allow_overdraft=False) for n in ("100", "0"))
+    r = transfer(src, dst, Money(amount=Decimal("30")))
+    assert len(r.inserted(Transfer)) == 1
+    assert len(r.inserted(Leg)) == 2
+```
+
+```python
 # Repository 테스트: 생성 SQL 스냅샷 (DB 없음)
 def test_summaries_sql(snapshot):
     assert compiled(app, orders.summaries(user_id=uid)).sql == snapshot
@@ -893,11 +943,11 @@ def test_summaries_sql(snapshot):
 # 통합 테스트: 실제 PostgreSQL + 왕복 예산
 async def test_pay_roundtrips(app_with_db):
     with app_with_db.expect_roundtrips(max=2):          # 로드 1 + 커밋 배치 1
-        await app_with_db.run(pay.bind(order=..., wallet=...))
+        await app_with_db.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id)))
 ```
 
 - `r.updated(entity)`는 컬럼으로 - 임베디드 값의 일부라면 경로로 - 인덱싱하고, 컬럼을 키로 하는 dict와 비교하지 않는다: `Column`은 해시할 수 없다(§8.2). 증가분은 `Add(amount)`로 읽힌다. 통째로 쓴 값의 일부는 그 값에서 읽는다. 단계가 쓰지 않은 컬럼은 무엇을 썼는지 나열하는 `UsageError`다(`Order.status in r.updated(order)`는 오류 없이 묻는다). `r.updated(order).operations == [...]`는 한 행의 모든 쓰기를 비교하고, `r.written`은 단계가 쓰는 모든 행이므로 `r.written == [order]`는 다른 것이 바뀌지 않았다는 뜻이다(#27).
-- `r.updated(row)`와 `r.removed(row)`는 로드한 행을 클래스와 키로 찾으므로, 넘겨준 stub으로 물으면 된다. `r.inserted(Item)`은 새 행들을 루트의 키와 함께 준다.
+- `r.updated(row)`와 `r.removed(row)`는 로드한 행을 클래스와 키로 찾으므로, 넘겨준 stub으로 물으면 된다. `r.inserted(Item)`은 새 행들을 루트의 키와 함께 준다. 루트와 따로 로드한 owned 자식도 삭제된 루트의 키를 가지면 삭제된 것이고, 그 키를 모르면(`Item.stub(order_id=...)`를 주지 않았으면) `UsageError`다.
 - `contents(order)`는 행을 로드된 관계까지 담은 `dict`로 준다. `==`가 하지 않는 깊은 비교다(ADR-0003). `compiled(app, query)`는 쿼리나 행 집합의 SQL을 DB 없이 준다. 둘 다 `Add`와 함께 `platina.testing`에 있다.
 
 ### 4.13 에러 메시지 예시
@@ -1621,7 +1671,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
   - 종료 조건: [스파이크 0002](../spikes/0002-use-cases-on-paper.md)의 유스케이스 6(주문 병합, 루트 삭제), 8(계좌 이체, 새 루트 INSERT), 9(프로필 편집)가 PostgreSQL 위 통합 테스트로 로드 배치 1회와 커밋 배치 1회 안에서, 재시도와 실행 ID를 갖춘 SERIALIZABLE로 통과한다.
   - 그것이 막고 있는 구현 이슈보다 먼저: #49와 #51을 위한 타입 스파이크(완료: [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md))와 #9의 비교 결정을 위한 타입 스파이크([스파이크 0008](../spikes/0008-null-comparison-shapes.md)); 결정 #48, #54, #57, #58, #59, #60, #61, #63, #76, #91과 #48, #57, #59, #60의 형태를 위한 별도 타입 스파이크(완료: [스파이크 0007](../spikes/0007-phase-1a-type-shapes.md); 메인테이너가 2026-11-26에 `owns_many`, 새 루트의 owned 자식에 대한 후보 B, `Entity.where`의 필수 술어를 정했다. 첫 번째 후속 ADR인 [ADR-0010](../adr/0010-writes-beyond-set.md)(2026-11-26 수락, `.set` 너머의 쓰기, #57과 #60)은 §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12를 바꾸고 1a 종료 조건의 유스케이스 6, 8, 9를 막고 있다. 두 번째인 [ADR-0011](../adr/0011-row-set-loads.md)(2026-11-26 수락됨, #59)은 §4.7과 §8.2의 의존 로드를 바꾸고, 상수 술어를 쓴 부분 `.where` 로드는 유지한다), 그리고 이 결정들이 요구하는 ADR(그중 하나는 #61의 실행 예산); #65 이후의 ADR-0007; #63이 스키마를 고정하기 전에 실행 ID 테이블의 정리 비용(#72). 이 결정들이 구현 이슈에 더하는 것은 각 결정을 따른다.
   - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. (#23 전까지는 이벤트를 내는 유스케이스를 실행할 때 거부했다.)
-- **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27, 완료), §9.5 측정(#28), 테스트로서의 문서 예제(#29). 종료 조건: 도입 3단계(§6).
+- **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27, 완료), §9.5 측정(#28), 테스트로서의 문서 예제(#29, 완료). 종료 조건: 도입 3단계(§6).
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름. 완료: 스파이크 0002의 유스케이스 3과 5가 PostgreSQL에서 통과한다), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
   - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24, `--existing`).
@@ -1987,7 +2037,7 @@ PlatinaError
 
 - **코어는 DB 없이 테스트한다.** 아키텍처를 sans-IO로 잡은 가장 큰 이유가 이것이다.
 - **DB 의미는 진짜 PostgreSQL로 테스트한다.** 인메모리 가짜 DB는 만들지 않는다. 격리 수준, NULL 처리, 제약 같은 의미가 달라서 거짓 안심을 준다.
-- **문서의 예제는 실행되는 테스트다.**
+- **문서의 예제는 실행되는 테스트다**(#29, `tests/integration/docs`). §4의 예제는 하나의 애플리케이션이다. 누구의 엔티티를 쓰는지 밝힌 §4.12의 하나만 예외다. 파일 이름으로 시작하는 블록(`# shop/billing/repos.py`)은 뒤의 블록에 남고, 나머지 블록은 그것을 보기만 하고 아무것도 남기지 않으며, 무언가를 실행하는 블록은 PostgreSQL에서 실행된다. 모든 유스케이스는 자신이 선언한 것에 맞춰 뽑은 행으로 호출되고(`platina.testing.strategies`), 그 과정에서 `Load.after`의 함수도 모두 호출된다. 아무것도 평가하지 않은 함수나 `type` 별칭은 에러다. 실행할 수 없는 블록은 영어 원문에서 블록 앞 주석 `<!-- skip: next "..." -->`으로 이유를 밝힌다. 어떤 이슈를 기다리거나, 내부 구조를 스케치했거나, 다른 테스트가 다루는 형태를 보여 주는 것이다. 번역본의 Python과 SQL은 원문과 같다. ADR과 스파이크 기록은 그날의 기록이므로 실행하지 않는다.
 
 ### 11.2 테스트 계층
 
@@ -1999,7 +2049,7 @@ PlatinaError
 | 아키텍처 | 레이어·IO 금지 계약, sync/async 생성물 일치 | ✗ | import-linter, 생성 스크립트 `--check` | 모든 PR |
 | 타입 | 공개 API의 타입 추론, 잘못된 사용이 타입 에러인지 | ✗ | pyright + mypy, `assert_type` | 모든 PR |
 | 통합 | 실제 SQL 실행, 마이그레이션, outbox, 코드젠 | ✓ | docker compose, pytest-xdist | 모든 PR (최신 PG), nightly (PG 14~18) |
-| 문서 | 문서의 모든 코드 블록 | ✓ | Sybil | 모든 PR |
+| 문서 | README와 이 문서의 Python 예제 | ✓ | Sybil | 모든 PR |
 | 동시성 | write skew, 재시도, 데드락, 스트레스 불변식 | ✓ | anyio 이벤트로 순서 제어 | nightly |
 | 차등 테스트 | 컴파일러의 의미 정확성 | ✓ | Hypothesis + 참조 평가기 | nightly (2단계) |
 | 호환성 스위트 | 방언별 능력 기반 공통 테스트 | ✓ | `platina.testing.suite` | 방언별 CI |

@@ -208,6 +208,7 @@ Everything is a "description", and execution happens in only one place, `app`. E
 
 ### 4.1 App configuration
 
+<!-- skip: next "`replicas=` comes with #34" -->
 ```python
 # shop/app.py
 from platina import App, Pool, TxDefaults, Retry, SERIALIZABLE
@@ -335,7 +336,7 @@ class OrderRepo(Repository[Order]):
     # 2) Load profiles: named EntityGraphs
     payable = Profile(Order.items, Order.user)
     with_item_count = Profile(Order.items.count())
-    for_update = Profile(Order.items, lock="for_update")   # row lock at the load stage: fails early, does not avoid 40001 (ADR-0005)
+    # for_update = Profile(Order.items, lock="for_update")   row lock at the load stage: fails early, does not avoid 40001 (ADR-0005); not built: #64 decides whether it stays
 
     # 3) Queries: Query path only, results are DTOs (read-only)
     @query
@@ -351,6 +352,15 @@ class OrderRepo(Repository[Order]):
             .limit(limit)
         )
 
+class WalletRepo(Repository[Wallet]):
+    by_user = Finder(Wallet.user_id)            # wallets.by_user(uid) -> Wallet; user_id is fk(..., unique=True)
+
+orders, wallets = OrderRepo(), WalletRepo()
+```
+
+<!-- skip: next "`.set(...)` of a row set comes with #33" -->
+```python
+class OrderRepo(Repository[Order]):
     # 4) Set change factory: a pure function that only returns Changes
     def expire_older_than(self, cutoff: datetime) -> Changes:
         return (
@@ -358,11 +368,6 @@ class OrderRepo(Repository[Order]):
                  .set(Order.status.to(OrderStatus.EXPIRED))
                  .emit_each(OrderExpired, order_id=Order.id)   # event sequence numbers filled via RETURNING
         )
-
-class WalletRepo(Repository[Wallet]):
-    by_user = Finder(Wallet.user_id)            # wallets.by_user(uid) -> Wallet; user_id is fk(..., unique=True)
-
-orders, wallets = OrderRepo(), WalletRepo()
 ```
 
 - **A ref is a placeholder.** `Order.ref(id)` and `orders.by_number("A-1")` are `Order` at the type level, but in reality they are a mark meaning "please load this row". Reading a field of a ref on the calling side, or **calling `.set` or `.delete()` on a ref**, is an immediate `UnloadedReference` error. `.set` is blocked because it would be a write that skips the load and the `@invariant` checks. To write without loading, state it explicitly as a set change `Order.where(Order.id == x).set(...)` (it gets invariant checks at seal).
@@ -391,6 +396,7 @@ orders, wallets = OrderRepo(), WalletRepo()
 | `insert(t, Transfer.legs.add(leg), ...)` | Insert a new root with its owned children (only `add`) | `INSERT` of the root, then of the children |
 | `order.delete()` | Delete a loaded row; for a root also every row of its owned relations (loaded or not) | one engine-issued statement deleting the owned relations by the root key and the root (§10.7) |
 
+<!-- skip: next "the set changes come with #33; tests/market and tests/venue run the rest" -->
 ```python
 order.set(Order.status.to(OrderStatus.PAID), Order.paid_at.to(now))   # a loaded row
 Order.where(...).set(Order.status.to(OrderStatus.EXPIRED))             # set change, same operations
@@ -525,6 +531,7 @@ Every `app.run` has a run ID (the caller's `idempotency_key`, or an automatic uu
 #### Composition: steps only via `chain` (corresponds to JPA `REQUIRED`)
 
 ```python
+# shop/billing/usecases.py
 @step
 def apply_coupon(order: Order, coupon: Coupon) -> Changes:
     return order.set(Order.total.to(coupon.apply(order.total))) + coupon.set(Coupon.used.to(True))
@@ -550,6 +557,7 @@ def checkout(order: PayableOrder, coupon: Annotated[Coupon, Load()],
 
 #### Separate transaction after commit (corresponds to JPA `REQUIRES_NEW`, `AFTER_COMMIT`)
 
+<!-- skip: next "`then` comes with #32" -->
 ```python
 @usecase
 def pay(order: PayableOrder, wallet: ChargeableWallet, now: Now = INJECTED) -> Changes:
@@ -563,6 +571,7 @@ def pay(order: PayableOrder, wallet: ChargeableWallet, now: Now = INJECTED) -> C
 
 #### Optimistic locking across requests
 
+<!-- skip: next "the FastAPI integration comes with #36" -->
 ```python
 @api.put("/orders/{order_id}")
 async def edit_order(order_id: UUID, body: EditOrder, if_match: int = Header()):
@@ -575,11 +584,15 @@ There is no transaction spanning the two requests, so `version` prevents the los
 
 ```python
 rows = await app.query(orders.summaries(user_id=uid))                # build a description
-rows = await app.query(orders.summaries(user_id=uid), after=token)   # run options are separate
 
 async with app.read(consistency="snapshot") as r:                    # REPEATABLE READ READ ONLY
     summary = await r.query(orders.summaries(user_id=uid))
     stats   = await r.query(sql.order_stats(since=midnight))
+```
+
+<!-- skip: next "`after=` comes with #34" -->
+```python
+rows = await app.query(orders.summaries(user_id=uid), after=token)   # run options are separate
 ```
 
 - A single query is READ COMMITTED (replica possible); to bind several queries to one point in time, use `app.read(consistency="snapshot")`.
@@ -633,7 +646,7 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | `LockModeType.OPTIMISTIC_FORCE_INCREMENT` | `owns_many(...)` |
 | `EntityManager.persist()` | `insert(entity)` (with `insert(root, Root.children.add(...))` for owned children) |
 | `EntityManager.remove()` with `cascade = REMOVE` | `order.delete()`: the owned relations go with the root, nothing else ([ADR-0010](../adr/0010-writes-beyond-set.md)) |
-| `@Lock(PESSIMISTIC_WRITE)` | `Profile(..., lock="for_update")`: under SERIALIZABLE a waiter still fails with 40001 once the holder has updated and committed the row, and is retried - not an escape hatch (ADR-0005) |
+| `@Lock(PESSIMISTIC_WRITE)` | `Profile(..., lock="for_update")`: not built yet, #64 decides whether it stays; under SERIALIZABLE a waiter still fails with 40001 once the holder has updated and committed the row, and is retried - not an escape hatch (ADR-0005) |
 | `EntityManager.getReference()` | `Order.ref(id)`, `orders.by_number(n)` |
 | Persistence context flush | None. The ChangeSet is applied at once in the commit batch |
 
@@ -646,15 +659,20 @@ There are no generators. Additional data you need is also **declared**. The numb
 type OrderWithCount = Annotated[Order, orders.with_item_count]
 
 @usecase
-def add_item(order: OrderWithCount, sku: str) -> Changes:
+def add_item(order: OrderWithCount, sku: str, price: Money) -> Changes:
     if len(order.items) >= 100:
         raise TooManyItems(order.id)
     # Item takes no order_id: the parent sets its parent_fk key on add (§4.2, #49)
-    return order.set(Order.items.add(Item(sku=sku, price=..., position=len(order.items))))
+    return order.set(Order.items.add(Item(sku=sku, price=price, position=len(order.items))))
+```
 
+<!-- skip: next "the entities of spike 0002, use case 1; tests/unit/core/model covers nested paths" -->
+```python
 # Nested path: written on the relation it continues (a flat Profile(Order.items, Item.allocations) is a SealError)
 releasable = Profile(Order.items.load(Item.allocations.load(Allocation.stock)))
+```
 
+```python
 # Expression form: if the condition and the match are column expressions, they fold into a subquery with no extra round trip
 point_wallet_when = Load.when(Order.paid_with == PaymentMethod.POINT,
                               match=Wallet.user_id == Order.user_id, missing="none")
@@ -667,7 +685,7 @@ def dst_wallet(dst: Order) -> Wallet | None:    # one ref: refund_merge has two 
     return wallets.by_user(dst.user_id) if dst.paid_with is PaymentMethod.POINT else None
 
 def variants_of(order: Order) -> list[Variant]:                  # a list of refs: loaded in one statement
-    return [Variant.ref(i.variant_id) for i in order.items]
+    return [variants.by_sku(i.sku) for i in order.items]
 
 def other_holds(seat: Seat, user_id: Id[User], now: Now) -> RowSet[SeatHold]:   # a row set: the rows that match
     return SeatHold.where(SeatHold.seat_id == seat.id, SeatHold.user_id != user_id,
@@ -677,7 +695,7 @@ dst_wallet_load = Load.after(dst_wallet, missing="none")
 variants_with_stock = Load.after(variants_of).load(Variant.stocks.load(Stock.warehouse))  # load arguments on the result
 holds_load = Load.after(other_holds)
 
-type DstWallet = Annotated[Wallet | None, dst_wallet_load]   # refund_merge(src, dst, wallet: DstWallet = INJECTED)
+type DstWallet = Annotated[Wallet | None, dst_wallet_load]
 type VariantsWithStock = Annotated[Sequence[Variant], variants_with_stock]
 type OtherHolds = Annotated[Sequence[SeatHold], holds_load]
 
@@ -688,8 +706,33 @@ def refund(order: Annotated[Order, Load(Order.items)], wallet: PointWallet = INJ
         changes += wallet.set(Wallet.balance.path(Money.amount).add(order.total.amount))
     return changes
 
+@usecase
+def refund_merge(src: Order, dst: Order, wallet: DstWallet = INJECTED) -> Changes:
+    changes = src.delete() + dst.set(Order.status.to(OrderStatus.REFUNDED))
+    if wallet is not None:
+        changes += wallet.set(Wallet.balance.path(Money.amount).add(dst.total.amount))
+    return changes
+
+@usecase
+def reorder(order: Annotated[Order, Load(Order.items)], variants: VariantsWithStock = INJECTED) -> Changes:
+    if any(not variant.stocks for variant in variants):
+        raise OutOfStock(order.id)
+    return order.set(Order.status.to(OrderStatus.PENDING))
+
+@usecase
+def hold_seat(seat: Seat, user_id: Id[User], others: OtherHolds = INJECTED, now: Now = INJECTED) -> Changes:
+    if others:
+        raise SeatTaken(seat.id)
+    return insert(SeatHold(seat_id=seat.id, user_id=user_id, expires_at=now + timedelta(minutes=5)))
+
 # Recursive load
 type RoleTree = Annotated[Sequence[Role], Load.recursive(start=User.roles, via=Role.parent, max_depth=10)]
+
+@usecase
+def make_top(user: User, roles: RoleTree = INJECTED) -> Changes:     # user's roles and every role above them
+    if not roles:
+        raise NoRole(user.id)
+    return roles[0].set(Role.parent_id.to(None))
 ```
 
 - **Write load declarations as named values** and use the name in `Annotated[...]`: inside its metadata only pyright type-checks them, mypy checks nothing (spike 0002 X1); seal validates them either way.
@@ -711,6 +754,7 @@ type RoleTree = Annotated[Sequence[Role], Load.recursive(start=User.roles, via=R
 
 ### 4.8 Bulk writes
 
+<!-- skip: next "bulk writes come with #33" -->
 ```python
 @usecase
 def import_products(rows: list[ProductRow]) -> Changes:
@@ -768,13 +812,17 @@ rows = await app.query(raw(OrderSummary, t"SELECT id, number, total_amount AS to
 def user_spending(e: OrderPaid) -> Ops[UserSpending]:
     return (UserSpending.total.add(e.total.amount),)
 
+@projection(on=OrderPaid, into=DailyRevenue, key=lambda e: e.paid_at.date(),
+            allow_hot_key="low traffic, and strong consistency of daily totals is required")   # explicit opt-in
+def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]:
+    return (DailyRevenue.total.add(e.total.amount),)
+```
+
+<!-- skip: next "`mode='async'` comes with #31" -->
+```python
 @projection(on=OrderPaid, into=DailyRevenue, key=lambda e: e.paid_at.date(), mode="async")
 def daily_revenue(e: OrderPaid) -> Ops[DailyRevenue]:                  # date-keyed aggregates go async
     return (DailyRevenue.total.add(e.total.amount),)
-
-@projection(on=OrderPaid, into=DailyRevenue, key=lambda e: e.paid_at.date(),
-            allow_hot_key="low traffic, and strong consistency of daily totals is required")   # explicit opt-in
-def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]: ...
 ```
 
 - **The target (`into`) and the key (`key`) are in the declaration; the body is only field operations on that row.** Workarounds such as the body upserting with a different key are impossible, so seal can check the hot row rule precisely. If several rows must be updated, split the projection.
@@ -794,6 +842,7 @@ def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]: ...
 
 #### then and process: the two-tier job pipeline
 
+<!-- skip: next "jobs come with #32" -->
 ```python
 @process(on=PaymentRequested)                       # the only place where external IO is allowed
 async def approve_payment(e: PaymentRequested, ctx: ProcessContext, pg: PgClient) -> Bound | None:
@@ -826,6 +875,7 @@ job table ─[worker: acquire lease in a short READ COMMITTED transaction, SKIP 
 
 ### 4.11 Web framework integration (FastAPI example)
 
+<!-- skip: next "the FastAPI integration comes with #36" -->
 ```python
 from fastapi import FastAPI, Header
 from platina.integrations.fastapi import lifespan, ConsistencyTokenMiddleware
@@ -864,18 +914,6 @@ def test_checkout_charges_discounted_total():
     r = checkout(order, coupon, wallet, now=NOW)
     assert r.updated(wallet)[Wallet.balance.path(Money.amount)] == Add(Decimal("-900"))   # thanks to chain, the discounted amount is charged
 
-def test_merge_deletes_the_source():                       # spike 0002 use case 6 (ADR-0010)
-    src, dst = Order.stub(status=PENDING, items=[Item.stub()]), Order.stub(status=PENDING)
-    r = merge(src, dst, None)
-    assert r.removed(src)       # its owned items and tickets go with it, recorded as "every owned
-                                # child of src", not as rows (ADR-0010: r.removed(item) is
-                                # true for a loaded child of src; the unloaded ones are not listed)
-
-def test_transfer_inserts_the_root_and_its_legs():         # spike 0002 use case 8
-    r = transfer(Account.stub(balance=Money(amount=Decimal("100"))), Account.stub(), Money(amount=Decimal("30")))
-    assert len(r.inserted(Transfer)) == 1
-    assert len(r.inserted(Leg)) == 2
-
 def test_alias_of_moved_snapshot_is_rejected():
     @usecase
     def bad(order: PayableOrder, wallet: ChargeableWallet) -> Changes:
@@ -885,7 +923,31 @@ def test_alias_of_moved_snapshot_is_rejected():
         return c.changes
     with pytest.raises(MovedSnapshotAccess):
         bad(Order.stub(), Wallet.stub())
+```
 
+The next example takes the entities of [spike 0002](../spikes/0002-use-cases-on-paper.md) (`tests/market`), not the shop of §4.2:
+
+<!-- the names of tests.market -->
+```python
+def test_merge_deletes_the_source():                       # spike 0002 use case 6 (ADR-0010)
+    won = Money(amount=Decimal("5"))
+    tea = Item.stub(variant="tea", quantity=1, price=won, position=0)
+    src = Order.stub(status=OrderStatus.PENDING, total=won, user_id=None, items=[tea])
+    dst = Order.stub(status=OrderStatus.PENDING, total=won, user_id=None, items=[])
+    r = merge(src, dst, None)
+    assert r.removed(src)       # its owned items go with it, recorded as "every owned
+                                # child of src", not as rows (ADR-0010: r.removed(item) is
+                                # true for a loaded child of src; the unloaded ones are not listed)
+    assert r.removed(src.items[0])
+
+def test_transfer_inserts_the_root_and_its_legs():         # spike 0002 use case 8
+    src, dst = (Account.stub(balance=Money(amount=Decimal(n)), allow_overdraft=False) for n in ("100", "0"))
+    r = transfer(src, dst, Money(amount=Decimal("30")))
+    assert len(r.inserted(Transfer)) == 1
+    assert len(r.inserted(Leg)) == 2
+```
+
+```python
 # Repository tests: snapshot of the generated SQL (no DB)
 def test_summaries_sql(snapshot):
     assert compiled(app, orders.summaries(user_id=uid)).sql == snapshot
@@ -893,11 +955,11 @@ def test_summaries_sql(snapshot):
 # Integration tests: real PostgreSQL + round-trip budget
 async def test_pay_roundtrips(app_with_db):
     with app_with_db.expect_roundtrips(max=2):          # 1 load + 1 commit batch
-        await app_with_db.run(pay.bind(order=..., wallet=...))
+        await app_with_db.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id)))
 ```
 
 - `r.updated(entity)` is indexed by a column - a path for a part of an embedded value - and never compared with a dict keyed by columns: a `Column` is unhashable (§8.2). An increment reads as `Add(amount)`; a part of a value written as a whole is read from that value; a column the step did not write is a `UsageError` that lists what it wrote (`Order.status in r.updated(order)` asks without one). `r.updated(order).operations == [...]` compares every write of a row, and `r.written` is every row the step writes, so `r.written == [order]` says that nothing else changed (#27).
-- `r.updated(row)` and `r.removed(row)` find a loaded row by its class and key, so the stub that was passed in does. `r.inserted(Item)` gives the new rows with the key of their root.
+- `r.updated(row)` and `r.removed(row)` find a loaded row by its class and key, so the stub that was passed in does. `r.inserted(Item)` gives the new rows with the key of their root. An owned child that was loaded apart from its root is removed too when it has the key of a deleted root, and when that key is not known (no `Item.stub(order_id=...)`), the question is a `UsageError`.
 - `contents(order)` is a row with its loaded relations as a `dict`: the deep comparison that `==` is not (ADR-0003). `compiled(app, query)` is the SQL of a query or a row set, without a database. Both are in `platina.testing`, with `Add`.
 
 ### 4.13 Error message examples
@@ -965,6 +1027,7 @@ Every message has the same layout ([ADR-0006](../adr/0006-exception-fields-and-r
 - **Cancellation semantics**: protect the commit and rollback sections with `CancelScope(shield=True)`
 - **Structured concurrency**: run independent loads in parallel with a task group, clean cancellation on failure
 
+<!-- skip: next "a sketch of the internals; the code is platina.app" -->
 ```python
 async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
     engine = run_usecase(record, arguments, run_id, settings, real_sources(), entities, dialect)
@@ -1621,7 +1684,7 @@ Started as a proposal reflecting the comment that the scope is too broad; decide
   - Exit: use cases 6 (order merge, delete of a root), 8 (transfer, insert of a new root) and 9 (profile edit) of [spike 0002](../spikes/0002-use-cases-on-paper.md) pass as integration tests on PostgreSQL in one load batch and one commit batch, SERIALIZABLE with retry and a run ID.
   - Before the build issues they gate: the type spike for #49 and #51 (done: [spike 0006](../spikes/0006-parent-fk-and-column-operands.md)), and for #9's comparison decisions ([spike 0008](../spikes/0008-null-comparison-shapes.md)); the decisions #48, #54, #57, #58, #59, #60, #61, #63, #76 and #91, with a separate type spike for the shapes of #48, #57, #59 and #60 (done: [spike 0007](../spikes/0007-phase-1a-type-shapes.md); the maintainer decided `owns_many`, candidate B for owned children of a new root and a required predicate in `Entity.where` on 2026-11-26; the first follow-up ADR, [ADR-0010](../adr/0010-writes-beyond-set.md) (accepted 2026-11-26, writes beyond `.set`, #57 and #60), changes §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12 and gates the exit's use cases 6, 8 and 9; the second, [ADR-0011](../adr/0011-row-set-loads.md) (accepted 2026-11-26, #59), changes §4.7 and §8.2's dependent loads and keeps partial `.where` loads with constant predicates), and the ADRs they call for (one of them for #61's run budget); ADR-0007 after #65; the cleanup cost of the run-ID tables (#72) before #63 fixes their schema. What these decisions add to the build issues follows the decision of each.
   - `expected_version`, `VersionMismatch` and the root `version` bump on changes of owned children are part of #11, #13, #15 and #17. (Until #23 a use case that emitted an event was rejected at run time.)
-- **Phase 1b - Events, queries and tooling**: inline projections and the outbox log (#23), Query path (TypedSQL, #24), schema tooling (optional extra, #25, CLI #26), the test kit (#27, done), the §9.5 measurements (#28) and documentation examples as tests (#29). Exit: adoption step 3 (§6).
+- **Phase 1b - Events, queries and tooling**: inline projections and the outbox log (#23), Query path (TypedSQL, #24), schema tooling (optional extra, #25, CLI #26), the test kit (#27, done), the §9.5 measurements (#28) and documentation examples as tests (#29, done). Exit: adoption step 3 (§6).
   - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md); done: use cases 3 and 5 of spike 0002 pass on PostgreSQL), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74; it gates nothing - until then it is not retried and surfaces as `DatabaseError`).
   - Schema tooling in Phase 1 ([spike 0004](../spikes/0004-alembic-round-trip.md)): Alembic generates what round-trips (create, add or drop a column, a type change, `version` triggers); the constraint and index naming rule is decided in 1b, before the first name is created; a shadow-schema catalog diff reports what Alembic cannot see. `platina check` runs it in CI in projects that use `platina migrate`, and it can also check the declared tables of a database Platina does not migrate. A rename, or a changed CHECK or partial index, is a hand-written migration that the drift report catches. The internal tables follow #63 ([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): versioned SQL in a dedicated schema, shipped only after #72).
   - `platina gen` accepts an existing database as its schema source (#24, `--existing`).
@@ -1740,6 +1803,7 @@ forbidden_modules = ["platina.core.planner"]
 
 The engine is a generator that **yields a Command** whenever it needs IO and proceeds when it receives the result (Reply). A runner is just a loop that turns commands into real IO.
 
+<!-- skip: next "a sketch of the internals; the code is platina.core.engine" -->
 ```python
 # core/engine/commands.py   (`bounded`: whether the run's deadline applies before the command; ADR-0008)
 @dataclass(frozen=True, slots=True)
@@ -1795,6 +1859,7 @@ def attempt_once():
     return RunResult(...)                                   # COMMIT's tag is COMMIT; an error after it still means committed
 ```
 
+<!-- skip: next "a sketch of the internals; the code is platina.runners" -->
 ```python
 # runners/async_.py  (shell: the loop that turns commands into IO; it reports facts, it decides nothing)
 async def drive_async(engine, source, *, usecase, budget=None):
@@ -1856,6 +1921,7 @@ The driver never raises for a statement error, so the runner has no `except psyc
 - **Every identifier is quoted**, always (`"Users"` and `"users"` are two tables), with `"` doubled and `%` written `%%`.
 - **Dialect differences are strategies, not if statements.**
 
+<!-- skip: next "a sketch of the internals; the code is platina.core.expr" -->
 ```python
 @dataclass(frozen=True)
 class DialectCapabilities:
@@ -1988,7 +2054,7 @@ Besides the message, every exception has structured fields (`usecase`, `entity`,
 
 - **The core is tested without a DB.** This is the biggest reason the architecture is sans-IO.
 - **DB semantics are tested against real PostgreSQL.** No in-memory fake DB is built. Semantics such as isolation levels, NULL handling and constraints differ, so it gives false reassurance.
-- **Examples in the documentation are tests that run.**
+- **Examples in the documentation are tests that run** (#29, `tests/integration/docs`). The examples of §4 are one application, except one in §4.12 that says whose entities it takes: a block that starts with a file name (`# shop/billing/repos.py`) stays for the later ones, any other sees it and leaves nothing behind, and one that runs something does so on PostgreSQL. Every use case is called with rows drawn for what it declares (`platina.testing.strategies`), every function of a `Load.after` on the way, and a function or a `type` alias that nothing evaluated is an error. A block that cannot run says why in a comment before it, `<!-- skip: next "..." -->`: it waits for an issue, sketches the internals, or shows forms that other tests cover. A translation has the same Python and SQL. ADRs and spike write-ups are records of their day and are not run.
 
 ### 11.2 Test layers
 
@@ -2000,7 +2066,7 @@ Besides the message, every exception has structured fields (`usecase`, `entity`,
 | Architecture | Layer and no-IO contracts, sync/async generated output in sync | ✗ | import-linter, generation script `--check` | Every PR |
 | Types | Type inference of the public API, whether misuse is a type error | ✗ | pyright + mypy, `assert_type` | Every PR |
 | Integration | Real SQL execution, migrations, outbox, codegen | ✓ | docker compose, pytest-xdist | Every PR (latest PG), nightly (PG 14 to 18) |
-| Documentation | Every code block in the documentation | ✓ | Sybil | Every PR |
+| Documentation | The Python examples of the README and of this document | ✓ | Sybil | Every PR |
 | Concurrency | write skew, retry, deadlock, stress invariants | ✓ | Ordering controlled with anyio events | nightly |
 | Differential testing | Semantic correctness of the compiler | ✓ | Hypothesis + reference evaluator | nightly (phase 2) |
 | Compatibility suite | Shared capability-based tests per dialect | ✓ | `platina.testing.suite` | Per-dialect CI |
@@ -2012,6 +2078,7 @@ Besides the message, every exception has structured fields (`usecase`, `entity`,
 
 ChangeSets and the planner are tested by "laws". Rather than a few examples, we check that properties hold over thousands of inputs generated by Hypothesis.
 
+<!-- skip: next "a sketch of our own tests, which are in tests/unit/core" -->
 ```python
 from hypothesis import given, strategies as st
 from platina.testing.strategies import snapshots
@@ -2064,6 +2131,7 @@ The tests follow the repository's test style: Given/When/Then markers and no con
 
 Because the engine is sans-IO, **tests that inject an error at every yield point** can be run deterministically.
 
+<!-- skip: next "a sketch of our own tests, which are in tests/unit/core/engine" -->
 ```python
 FAULTS = [SerializationFailure(), Deadlock(), ConnectionLost(), Cancelled(), DeadlineReached()]
 RETRYABLE = [SerializationFailure(), Deadlock()]
@@ -2090,6 +2158,7 @@ def test_retryable_fault_restarts_from_begin(point, fault):
     assert trace.restarted_from_begin()              # a retry always starts again from the load
 ```
 
+<!-- skip: next "a sketch of our own tests, which are in tests/unit/core/engine" -->
 ```python
 @pytest.mark.parametrize("committed", [True, False], ids=["committed", "rolled-back"])
 def test_commit_unknown_is_resolved_by_rerun_with_same_run_id(committed):
@@ -2119,6 +2188,7 @@ def test_commit_unknown_is_resolved_by_rerun_with_same_run_id(committed):
 
 Ordering is not left to luck; events pin down the points where two transactions interleave.
 
+<!-- skip: next "a sketch; tests/integration/testing/test_app.py has such a test" -->
 ```python
 async def test_write_skew_is_prevented(app_with_db):
     """Rule: at least one doctor must stay on call. Two doctors try to go off call at the same time."""
@@ -2137,6 +2207,7 @@ async def test_write_skew_is_prevented(app_with_db):
     assert app_with_db.stats.retries(go_off_call) >= 1         # SSI made one side retry
 ```
 
+<!-- skip: next "the concurrency suite comes with #38" -->
 ```python
 async def test_unrelated_commands_do_not_conflict_on_internal_tables(app_with_db):
     """Running hundreds of commands on different orders concurrently must cause zero serialization
@@ -2158,6 +2229,7 @@ Hypothesis generates random query ASTs over a fixed schema and data, and the res
 
 ### 11.8 Type tests
 
+<!-- skip: next "type checkers read it, nothing runs it; tests/typing has the tests" -->
 ```python
 # tests/typing/pass_composition.py — must pass both pyright and mypy
 result = await app.run(pay.bind(order=Order.ref(oid), wallet=wallets.by_user(uid)))
