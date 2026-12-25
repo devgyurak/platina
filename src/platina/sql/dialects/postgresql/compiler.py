@@ -52,7 +52,7 @@ class PostgresCompiler(Compiler):
     def type_name(self, column: ColumnType, /) -> str:
         found = _TYPES.get(column.kind)
         if found is None:
-            raise NotImplementedError(f"a parameter of a {column.kind} column (#25 names the type)")
+            raise NotImplementedError(f"a parameter of a {column.kind} column (#70)")
         return found
 
     def is_one_of(self, column: str, slot: str, of: ColumnType, /) -> str:

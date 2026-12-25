@@ -12,7 +12,7 @@ What it checks (design 8.2; #9 comments 7276136550 and 7281900567; ADR-0010; mai
 - every name in an annotation is defined, and no quoted type is left once it is evaluated;
 - every column has a column type (the type mapping), an embedded field is a non-null ``@value``,
   a ``@value`` type on an entity is embedded, ``length`` is on a ``str`` and ``enum_as`` on an
-  enum, ``enum_as="native"`` waits for #25, and a value holds no value;
+  enum, ``enum_as="native"`` waits for #70, and a value holds no value;
 - the keys: the primary key's type follows ``generated``, an ``fk`` / ``parent_fk`` holds the key
   type of the entity its lambda returns, and a ``parent_fk`` is never NULL;
 - the relations: the child is exactly the owner of ``target`` / ``order_by``, ``via`` is a key of
@@ -205,7 +205,18 @@ class _Seal:
             )
         column_type = self._column_type(cls, name, declared, spec)
         role: ColumnRole = "version" if spec.kind == "version" else "column"
-        return (ColumnInfo(name, (name,), column_type, nullable, role, unique=spec.unique),)
+        return (
+            ColumnInfo(
+                name,
+                (name,),
+                column_type,
+                nullable,
+                role,
+                unique=spec.unique,
+                server_default=spec.server_default,
+                trigger=spec.trigger,
+            ),
+        )
 
     def _column_type(
         self, cls: type, name: str, declared: object, spec: FieldSpec
@@ -258,7 +269,7 @@ class _Seal:
                 cls,
                 name,
                 f'{cls.__qualname__}.{name} takes enum_as="native", which needs a PostgreSQL '
-                "type name: Phase 1a has none until #25 names it",
+                "type that migrations create and extend: not built yet (#70)",
                 'store the enum as text: `enum_as="text"` (the default)',
             )
         return found

@@ -43,6 +43,10 @@ class ColumnInfo:
     """Declared ``unique=True``: at most one row has a value, so a Finder can use it."""
     embedded: _Class | None = None
     """The ``@value`` class this column is a part of."""
+    server_default: Node | None = None
+    """What the database fills in for a new row that has no value."""
+    trigger: bool = False
+    """A version that a trigger bumps when a writer outside Platina does not."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +76,8 @@ class IndexTerm:
 
 @dataclass(frozen=True, slots=True)
 class IndexInfo:
-    """An index of ``Meta.indexes``; its name, ``unique=`` and a partial form are #25 / #70's."""
+    """An index of ``Meta.indexes``; its name follows from its terms (ADR-0017); ``unique=`` and
+    a partial form are #70's."""
 
     terms: tuple[IndexTerm, ...]
 

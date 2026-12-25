@@ -108,6 +108,15 @@ def test_a_merge_that_is_refused_changes_nothing(market, src, error):
     assert market.claims() == 0
 
 
+def test_a_refused_foreign_key_names_the_entity_and_the_field(market):
+    # when
+    with pytest.raises(ForeignKeyViolation) as raised:
+        market.run("run", merging(src=22, user_id=key(99)))
+    # then
+    assert raised.value.entity is Order
+    assert raised.value.field == "user_id"
+
+
 def test_two_merges_of_one_order_apply_once(market):
     # when: R6.6
     ended = market.together([merging(), merging()])

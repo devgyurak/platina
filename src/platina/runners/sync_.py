@@ -8,7 +8,9 @@ It decides nothing: no retry, no reading of an SQLSTATE. ``sync_.py`` is generat
 from collections.abc import Generator
 from contextlib import ExitStack
 from datetime import timedelta
+from functools import partial
 from time import sleep
+from types import MappingProxyType
 
 from platina.core.engine.commands import (
     Command,
@@ -21,7 +23,7 @@ from platina.core.engine.commands import (
     Sleep,
 )
 from platina.core.engine.result import RunResult
-from platina.drivers.errors import database_error
+from platina.drivers.errors import Constraints, database_error
 from platina.drivers.interface import (
     Completed,
     Session,
@@ -29,7 +31,7 @@ from platina.drivers.interface import (
     SessionUnavailable,
 )
 from platina.drivers.shield import unshielded
-from platina.runners._common import Deadline, facts
+from platina.runners._common import Deadline, ErrorOf, facts
 
 
 def drive_sync(
@@ -38,12 +40,15 @@ def drive_sync(
     /,
     *,
     usecase: str,
+    constraints: Constraints = MappingProxyType({}),
     budget: timedelta | None = None,
 ) -> RunResult:
     """Run ``engine`` to its end. The budget counts from here, so waiting for a connection is
     part of it; it is the one the engine was made with, which has no clock of its own.
-    ``usecase`` is the name that database errors carry."""
-    held = _SyncHeldSession(source, usecase, Deadline(budget))
+    ``usecase`` is the name that database errors carry; from the name of a constraint,
+    ``constraints`` gives them an entity and a field."""
+    error_of = partial(database_error, usecase=usecase, constraints=constraints)
+    held = _SyncHeldSession(source, error_of, Deadline(budget))
     try:
         command = next(engine)
         while True:
@@ -61,9 +66,9 @@ def drive_sync(
 class _SyncHeldSession:
     """The one session of a run, replaced when its connection is lost."""
 
-    def __init__(self, source: SessionSource, usecase: str, deadline: Deadline) -> None:
+    def __init__(self, source: SessionSource, error_of: ErrorOf, deadline: Deadline) -> None:
         self._source = source
-        self._usecase = usecase
+        self._error_of = error_of
         self._deadline = deadline
         self._stack = ExitStack()
         self._session: Session | None = None
@@ -77,7 +82,7 @@ class _SyncHeldSession:
         try:
             session = self._session or self._acquire(bounded=command.bounded)
         except SessionUnavailable as unavailable:
-            error = database_error(unavailable.fault, usecase=self._usecase)
+            error = self._error_of(unavailable.fault)
             if self._deadline.stops(command):
                 return DeadlineReached(error)
             return ConnectionLost((), error)
@@ -89,7 +94,7 @@ class _SyncHeldSession:
                 reply = session.pipeline(statements)
         else:
             reply = session.pipeline(statements)
-        answered = facts(reply, self._usecase, self._deadline)
+        answered = facts(reply, self._error_of, self._deadline)
         if isinstance(answered, ConnectionLost) or (
             isinstance(command, Rollback) and not isinstance(reply, Completed)
         ):

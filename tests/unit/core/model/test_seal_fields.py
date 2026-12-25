@@ -116,13 +116,13 @@ def test_seal_column_without_a_column_type_never_calls_repr_on_annotated_metadat
     )
 
 
-def test_seal_native_enum_column_raises_seal_error_naming_issue_25():
+def test_seal_native_enum_column_raises_seal_error_naming_issue_70():
     # given
     module = thing_module('x: Col[Status] = column(enum_as="native")')
     # when / then
     with pytest.raises(SealError, match="native") as raised:
         seal_modules(module)
-    assert ("#25" in str(raised.value), raised.value.entity, raised.value.field) == (
+    assert ("#70" in str(raised.value), raised.value.entity, raised.value.field) == (
         True,
         module.Thing,
         "x",

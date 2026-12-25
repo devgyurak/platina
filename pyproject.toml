@@ -19,6 +19,11 @@ classifiers = [
 # No libpq is bundled: users install `psycopg[binary]` or a system libpq (ADR-0013).
 dependencies = ["anyio>=4.8", "psycopg[pool]>=3.3"]
 
+[project.optional-dependencies]
+# `platina migrate` and the drift check (design section 8.5). 1.19.2 is the first Alembic whose
+# autogenerate can compare the names of CHECK constraints (ADR-0017).
+migrate = ["alembic>=1.19.2", "sqlalchemy>=2.0.44"]
+
 [project.scripts]
 platina = "platina.cli:main"
 
@@ -35,16 +40,15 @@ dev = [
     # tests it runs on one thread; check that before allowing a newer version.
     "pytest-run-parallel>=0.10,<0.11",
     "pytest-xdist>=3.8",
+    # The extra `migrate`, for the type checks and the tests.
+    "alembic>=1.19.2",
+    "sqlalchemy>=2.0.44",
 ]
 # libpq for development and CI (ADR-0013). Its own group, not `dev`: psycopg-binary has no
 # free-threaded wheel, so `make test-unit-ft` installs the defaults with `--no-group binary`.
 binary = ["psycopg[binary]>=3.3"]
-# Experiments of design doc section 9 (`uv sync --group spike`): the Alembic round trip needs the
-# schema tooling. psycopg comes with the runtime dependency and the `binary` group.
-spike = [
-    "sqlalchemy>=2.0",
-    "alembic>=1.16",
-]
+# The write-ups of the experiments install it (`uv sync --group spike`); `dev` has the same now.
+spike = ["alembic>=1.19.2", "sqlalchemy>=2.0.44"]
 
 [tool.uv]
 default-groups = ["dev", "binary"]

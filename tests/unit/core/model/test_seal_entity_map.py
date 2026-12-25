@@ -14,6 +14,7 @@ an event holds its aggregate root and the field holding the root's key. ``Entity
 
 import pytest
 
+from platina.core.expr.nodes import ServerNow
 from platina.core.schema.entities import ColumnInfo, EntityInfo, EventInfo, RelationInfo
 from platina.core.schema.mapping import ColumnType
 from tests.support.seal import entity_classes, seal_modules, shop_module, table_shapes
@@ -140,6 +141,7 @@ def test_seal_maps_every_column_of_the_order_in_declaration_order():
             role="column",
             references=None,
             generated=None,
+            server_default=ServerNow(),
         ),
     )
 
