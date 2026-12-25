@@ -216,6 +216,13 @@ def _init(self: object, /, *args: object, **kwargs: object) -> None:
             entity=cls,
             hint=f"build a new {cls.__qualname__}(...) instead",
         )
+    if layout.specs[layout.key].generated == "projection":
+        raise UsageError(
+            f"{cls.__qualname__}(...) was called, and only a projection adds rows to a read model",
+            entity=cls,
+            hint=f"emit the event that a projection into {cls.__qualname__} is on; in a test, use "
+            f"`{cls.__name__}.stub(...)`",
+        )
     arguments = declare.bind(cls, layout.signature, args, kwargs)
     source = active_source()
     if source is None:

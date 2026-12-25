@@ -10,7 +10,7 @@ from uuid import UUID
 
 _E = TypeVar("_E")
 
-type Generated = Literal["uuid7", "identity"]
+type Generated = Literal["uuid7", "identity", "projection"]
 """How ``pk(generated=...)`` fills a new entity's key."""
 
 type EnumAs = Literal["text", "native"]

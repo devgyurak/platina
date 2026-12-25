@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=7d6d0f9fe521 translation-sha256=3f5cb89df831 -->
+<!-- i18n: source=docs/design/design.md source-sha256=bb22c137b5e9 translation-sha256=f28a54ffa70c -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -157,7 +157,7 @@ N+1, `MissingGreenlet`, expire 사고, 흐릿한 레이어 경계, DB 없이 테
 
 ### 3.4 CQRS / 프로젝션
 - `@projection(on=Event, into=Target, key=Event.field, mode="inline" | "async")`, **기본값 inline**. 본문은 대상 행에 대한 필드 연산만 돌려준다
-- inline 프로젝션의 키는 이벤트의 엔티티 ID 필드여야 한다. 날짜·상수 같은 파생 키는 핫 로우를 만들므로 async로 돌리거나 `allow_hot_key="사유"`로 명시한다. 엔티티 ID도 뜨거울 수 있어 프로젝션별 재시도율을 항상 메트릭으로 낸다
+- inline 프로젝션의 키는 이벤트의 엔티티 ID 필드여야 한다. 날짜·상수 같은 파생 키는 핫 로우를 만들므로 async로 돌리거나 `allow_hot_key="사유"`로 명시한다. 엔티티 ID도 뜨거울 수 있어 실행마다 어떤 프로젝션을 썼고 그중 무엇이 충돌했는지 보고한다(`Observer`, §10.10)
 - **일관성 토큰**: 커밋 결과에 불투명 토큰(커밋 직후 WAL 삽입 위치 + 트랜잭션 xid)을 담아 반환. 조회 측이 `after=token`으로 넘기면 레플리카가 그 위치까지 따라왔을 때만 레플리카를, 아니면 프라이머리를 사용. async 프로젝션을 읽을 때는 해당 소비자의 워터마크가 그 xid를 지났는지로 판단
 - **async 프로젝션의 멱등성**: 소비자 체크포인트를 프로젝션 변경과 같은 REPEATABLE READ 트랜잭션에 기록하므로, `total = total + amount` 같은 멱등하지 않은 갱신도 정확히 한 번 반영된다. 독성 메시지는 건너뛰지 않고 멈추고 알린다
 - 처음엔 같은 테이블을 읽는 논리적 CQRS로 시작하고, 필요한 화면에만 별도 읽기 모델
@@ -289,7 +289,7 @@ class OrderPaid:
 
 - **엔티티는 `Entity`를 상속하고**, 테이블 옵션은 클래스 키워드로 넘긴다(ADR-0003). 클래스 데코레이터는 타입 체커가 생성자를 합성하게 할 수는 있지만 멤버를 추가하지는 못한다. 그래서 `Order.ref`, `Order.where`, `Order.stub`, `order.set`, `order.delete`에는 기반 클래스가 필요하다(스파이크 0001). `table=`은 필수이며 비어 있지 않은 문자열이고, `aggregate_root=`는 bool이며, 엔티티는 `Entity`만 상속한다. 클래스 키워드가 빠졌거나 알 수 없는 키워드이면 Python의 `TypeError`이고 두 체커 모두에서 타입 에러다. 값이 잘못된 경우와 다음 경우는 클래스를 만들 때 `UsageError`다(메인테이너, 2026-11-30):
   - `ref`, `where`, `stub`, `set`, `delete`라는 이름의 필드나 메서드;
-  - `pk()` 필드가 정확히 하나가 아닌 것, 그리고 `"uuid7"`이나 `"identity"`가 아닌 `pk(generated=...)`; 둘 이상의 `version_column()` 필드(메인테이너, 2026-12-01);
+  - `pk()` 필드가 정확히 하나가 아닌 것, 그리고 `"uuid7"`, `"identity"`, `"projection"`(읽기 모델, §4.10)이 아닌 `pk(generated=...)`; 둘 이상의 `version_column()` 필드(메인테이너, 2026-12-01);
   - `column(default=..., server_default=...)`을 함께 쓴 것;
   - 지정자가 어노테이션과 맞지 않는 관계(메인테이너, 2026-11-30): 관계 지정자가 없거나 컬럼 지정자를 쓴 `Rel[...]` / `Owned[...]`, 관계 지정자를 쓴 `Col[...]`, `Rel[...]` 아래의 `owns_many`나 `Owned[...]` 아래의 `one_to_many` / `many_to_one`, 정확히 `Rel[list[E]]` / `Owned[list[E]]`가 아닌 컬렉션 관계와 정확히 `Rel[E]` / `Rel[E | None]`이 아닌 `many_to_one`(`E`는 엔티티 클래스 하나의 이름이고, 그 둘레에 union, `Annotated`, 별칭, 중첩 리스트가 없어야 한다), 그리고 이미 정의된 `E`가 엔티티 클래스가 아니거나(`int`, `object`, 값) `Entity` 자신인 경우. 클래스보다 나중에 정의되는 이름만 seal에 남긴다. `Rel` / `Owned` 안의 따옴표로 감싼 타입이나 평가할 수 없는 타입은 `Col` 안에서처럼 거부한다(아래);
   - `@value`도 거부하는 것: `Col[...]`도 관계도 아닌 어노테이션(`ClassVar` 포함), 문자열이나 따옴표로 감싼 어노테이션, 어노테이션 없는 `Col`, 평범한 기본값이나 해시할 수 없는 기본값, `__post_init__`(직접 정의했든 상속했든), 그리고 `__init__`, `__eq__`, `__hash__`, `__setattr__`, `__delattr__`, `__init_subclass__`, `__slots__`를 정의한 클래스(`__repr__`은 유지한다);
@@ -598,7 +598,8 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | 호출자 키와 함께 정규 직렬화가 없는 인자 | 아무것도 실행하기 전에 `app.run`이 `UsageError` (#58) |
 | COMMIT 중 연결 끊김 | 같은 실행 ID를 다시 선점해 보고 커밋 여부를 안다 (위 참조). 8번 시도해도 답이 없으면 실행 ID를 담은 `OutcomeUnknown` (#17) |
 | 커밋 배치 전에 연결 끊김 | `DatabaseError`, 재시도 없음. 아무것도 쓰이지 않았다 |
-| 이벤트를 아직 저장하지 않는 버전에서 이벤트를 발행 (#23) | 롤백, `UsageError` |
+| 저장할 수 없는 값을 담은 이벤트 필드 | 롤백, 필드를 알려 주는 `UsageError` |
+| 행이 없는 루트의 순서 있는 이벤트 | 롤백, `NotFound` |
 | 실행기가 채우는 파라미터, 로드된 스냅샷, 새 엔티티를 `bind`에 넘김; 실행기가 채우는 파라미터를 빠뜨린 직접 호출; `@usecase`에 맞지 않는 옵션 값(#94) | `UsageError` |
 | ref의 필드 읽기 / ref에 `.set`이나 `.delete()` / ref에 `==`나 `hash()` (ref의 `insert`, `add`, `update`, `remove`) | `UnloadedReference` |
 | 이동된 원본(별칭)으로 필드 읽기 (`==`, `hash()` 포함) | `MovedSnapshotAccess` |
@@ -766,7 +767,18 @@ def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]: ...
 ```
 
 - **대상(`into`)과 키(`key`)는 선언에, 본문은 그 행에 대한 필드 연산만.** 본문이 다른 키로 upsert하는 식의 우회가 불가능해서 seal이 핫 로우 규칙을 정확히 검사할 수 있다. 행 여러 개를 갱신해야 하면 프로젝션을 나눈다.
-- **inline 키 규칙**: 이벤트의 엔티티 ID 필드만 허용. 날짜·상수 같은 파생 키는 seal에서 거부(async 또는 `allow_hot_key`). 엔티티 ID도 뜨거울 수 있으므로 **프로젝션별 재시도율 메트릭**은 항상 낸다.
+- **inline 키 규칙**: 이벤트의 엔티티 ID 필드만 허용. 날짜·상수 같은 파생 키는 seal에서 거부(async 또는 `allow_hot_key`). 엔티티 ID도 뜨거울 수 있으므로, 실행의 각 시도는 쓰려던 프로젝션과 문장이 충돌한 프로젝션을 보고한다(`Observer`, §10.10).
+- **대상은 읽기 모델이다**([ADR-0018](../adr/0018-event-log-and-inline-projections.md), #23). 키가 `pk(generated="projection")`인 엔티티이고, 키는 float와 `Decimal`을 뺀 모든 컬럼 타입이 될 수 있다. 행은 프로젝션만 추가하므로 생성자 호출은 `UsageError`이고, 읽기 모델을 가리키는 `fk`, `aggregate_root=True`, 프로젝션이 없는 읽기 모델은 `SealError`다. 프로젝션의 키는 읽기 모델의 키와 타입이 같다.
+
+  ```python
+  class UserSpending(Entity, table="user_spending"):
+      user_id: Col[Id[User]] = pk(generated="projection")
+      total: Col[Decimal]                 # 새 행은 0에서 시작
+      last_paid_at: Col[datetime | None]
+  ```
+- **새 행**에서 숫자는 0, 그 밖은 선언한 기본값이나 `NULL`로 시작한다. 셋 다 없는 컬럼은 `SealError`다. 다른 기본값을 가진 숫자, 읽기 모델의 `Check`와 `@invariant`도 `SealError`다. PostgreSQL은 upsert가 제안한 행을 검사하는데, 그 행에는 증분만 들어 있기 때문이다.
+- 본문은 유스케이스 다음에, 이벤트 순서대로 실행된다. 한 행에 대한 연산은 쓰기 하나로 합친다. `()`를 돌려주는 본문은 아무 행도 쓰지 않는다.
+- inline 프로젝션은 구현되어 있다(#23). `mode="async"`는 #31까지 `SealError`다.
 - **async 프로젝션 소비자**는 직렬 경로다. 로그를 별도 READ COMMITTED 트랜잭션에서 읽고, 효과와 체크포인트를 **REPEATABLE READ** 트랜잭션에 함께 커밋한다(필드 연산이 교환 가능하고 체크포인트마다 소비자가 하나라 SERIALIZABLE이 필요 없다). 독성 메시지가 오면 건너뛰지 않고 **멈추고 알린다.** 건너뛰면 읽기 모델이 틀어진다.
 
 #### then과 process: 2계층 작업 파이프라인
@@ -1333,7 +1345,8 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
   - 이유: 타입도 클래스 생성도 다른 클래스를 보지 못한다(§ "관계 지정자의 타입은 키 컬럼이 정한다").
   - 고정한 테스트: `tests/unit/core/model/test_seal_relations.py`.
 - **이벤트**(메인테이너, 2026-12-01)
-  - 규칙: `@event(aggregate=...)`는 이벤트 자신의 null을 허용하지 않는 `Id[R]` 컬럼을 돌려주고, `R`은 `aggregate_root=True`로 선언한 레지스트리의 엔티티다. `int` 집계 컬럼(`identity` 루트)은 Phase 1a에서 `SealError`다. 이벤트 필드의 타입은 `| None`을 허용하며, 타입 매핑에 행이 있거나 `@value` 클래스다. 그 밖(엔티티, `bytes`, `list[str]`, 평범한 클래스, 값이 모두 `str`이지는 않은 enum)은 `SealError`다. 어떤 타입으로 넓힐지와 직렬화 형태는 #23의 몫이다.
+  - 규칙: `@event(aggregate=...)`는 이벤트 자신의 null을 허용하지 않는 `Id[R]` 컬럼을 돌려주고, `R`은 `aggregate_root=True`로 선언한 레지스트리의 엔티티다. `int` 집계 컬럼(`identity` 루트)은 Phase 1a에서 `SealError`다. 이벤트 필드의 타입은 `| None`을 허용하며, 타입 매핑에 행이 있거나 `@value` 클래스다. 그 밖(엔티티, `bytes`, `list[str]`, 평범한 클래스, 값이 모두 `str`이지는 않은 enum)은 `SealError`다. 각 타입의 저장 형태는 [ADR-0018](../adr/0018-event-log-and-inline-projections.md)에 있고, 넓힌 타입은 없다. `ordered=False`가 아닌 이벤트의 루트에는 `version_column()`이 있어야 한다.
+  - 규칙(#23, ADR-0018): inline 프로젝션의 키는 이벤트의 null을 허용하지 않는 `Id[E]` 필드이거나, 선언에 `allow_hot_key="사유"`가 있어야 한다. 키는 대상의 키 `pk(generated="projection")`와 타입이 같다. 본문은 이벤트만 받는다. 대상의 새 행은 모든 컬럼에 값이 있어야 한다.
   - 이유: 나중에 넓히는 것은 아무것도 깨지 않고, 이벤트는 필드로 해시된다.
   - 고정한 테스트: `tests/unit/core/model/test_seal_values_events.py`.
 - **이름**(메인테이너, 2026-12-01)
@@ -1435,12 +1448,13 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 **프로젝션: inline 기본값, 대상·키 선언, 본문은 필드 연산만**
 - 결정: `@projection(on=E, into=Target, key=E.field)`. 본문은 그 대상 행에 대한 필드 연산만 돌려준다. inline이면 키는 이벤트의 엔티티 ID 필드만 허용하고, 날짜·상수 같은 파생 키는 seal에서 거부한다(async로 돌리거나 `allow_hot_key="사유"`).
 - 근거: 주 타깃은 브로커 없이 시작하는 작은 팀이라 강한 일관성이 기본이다. 그런데 SERIALIZABLE 기본값과 만나면 일별 매출 같은 전역 집계 행에 모든 결제가 몰린다. 키만 선언하고 본문에서 아무 키로나 upsert할 수 있으면 이 규칙을 우회할 수 있으므로, 대상과 키를 선언으로 올렸다.
-- 이 규칙은 명백한 경우만 거른다. `store_id`·인기 상품 ID처럼 엔티티 ID도 뜨거울 수 있으므로 프로젝션별 재시도율 메트릭을 항상 둔다.
+- 이 규칙은 명백한 경우만 거른다. `store_id`·인기 상품 ID처럼 엔티티 ID도 뜨거울 수 있으므로 각 시도가 자기 프로젝션과 거부된 프로젝션을 보고한다(§10.10).
 
 **이벤트의 집계와 순서**
 - 결정: `@event(aggregate=lambda: E.order_id)`로 어느 집계의 이벤트인지만 선언하고, 순서 번호(집계 버전, 트랜잭션 안 순번)는 엔진이 커밋 때 채운다. 집합 변경의 `emit_each`는 `UPDATE … RETURNING id, version` 결과로 채운다.
 - 근거: 이벤트에 `order_version=order.version + 1`을 손으로 쓰게 한 이전 안은 실수할 장소였다. chain에서 두 단계가 각각 이벤트를 내면 번호가 어긋나고(UPDATE는 한 번이라 DB는 +1), 집계 행을 안 고치고 이벤트만 내면 틀린 번호가 나간다.
-- 집계 행을 고치지 않고 이벤트만 낼 때는 **버전을 올리는 것이 기본값**이다. 순서를 보장하려면 그 집계 행이 직렬화 지점이 돼야 하기 때문이다. 이 경우 집계는 자기 모듈의 엔티티여야 한다(다른 모듈의 행은 쓸 수 없으므로). 순서가 필요 없는 알림성 이벤트나 다른 모듈의 ID를 집계로 삼는 이벤트는 `ordered=False`로 선언한다.
+- 집계 행을 고치지 않고 이벤트만 낼 때는 **버전을 올리는 것이 기본값**이다. 순서를 보장하려면 그 집계 행이 직렬화 지점이 돼야 하기 때문이다. 이 경우 집계는 자기 모듈의 엔티티여야 한다(다른 모듈의 행은 쓸 수 없으므로). 순서가 필요 없는 알림성 이벤트나 다른 모듈의 ID를 집계로 삼는 이벤트는 `ordered=False`로 선언한다. 이런 이벤트의 버전은 0이고, 행은 쓰지 않는다.
+- 구현된 형태(#23, [ADR-0018](../adr/0018-event-log-and-inline-projections.md)): 집계 버전은 커밋 뒤 루트의 `version`이다. 버전 증가는 이벤트를 추가하는 문장 안에서 한다. 행이 없는 루트는 `NotFound`이고, 삭제된 루트의 마지막 이벤트는 마지막 버전 다음 번호를 갖는다.
 
 **일관성 토큰 API**
 - 결정: `result.token`은 불투명 문자열인 (xid, LSN) 쌍이다. LSN은 커밋 직후 `pg_current_wal_insert_lsn()`으로 얻는다. `query(..., after=token)`은 레플리카의 replay LSN이 토큰 LSN 이상이면 레플리카, 아니면 프라이머리를 쓴다. async 프로젝션 조회는 소비자 워터마크가 토큰 xid를 지났는지로 판단한다. 기본은 기다리지 않고 프라이머리로 폴백, `wait_ms` 옵션으로 대기 가능.
@@ -1448,6 +1462,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 **outbox 로그와 소비자 체크포인트**
 - 결정: outbox는 **추가 전용 이벤트 로그**이고, 처리 상태는 소비자 쪽에 둔다. 각 행에 xid와 시퀀스를 기록하고, 소비자는 `xid < pg_snapshot_xmin(pg_current_snapshot())`인 행, 즉 확실히 끝난 트랜잭션의 이벤트만 읽는다. 로그 읽기는 별도 READ COMMITTED 트랜잭션에서 한다(내부 테이블 규칙).
+- 테이블은 `platina_internal.event_log`이고 키 `(xid, seq)`가 유일한 인덱스이며, 파티션하지 않는다([spike 0014](../spikes/0014-outbox-log-cleanup.md)). `platina expire-events --days 30` 또는 `platina.migrate.expire_events(dsn, older_than=...)`이 오래된 이벤트를 오래된 트랜잭션부터 나눠서 지우고, 연속한 10,000개에 오래된 것이 하나도 없으면 끝낸다(덤프를 다른 클러스터에 복원하면 새 이벤트가 앞에 오므로, 복원한 이벤트는 그 앞에 오래되지 않은 이벤트가 10,000개 있는 동안 남는다. 바쁜 앱이라면 새 클러스터의 트랜잭션 수가 이전 클러스터를 따라잡을 때까지다. 손으로 한 번 지운다). #31부터는 가장 뒤처진 소비자의 위치에서 멈춘다.
 - `(xid, seq)`는 처리 순서일 뿐 의미상 순서가 아니다. 같은 집계 안의 순서가 중요하면 이벤트의 순서 번호를 쓴다.
 - 바로잡은 점: 이전 안은 "INSERT 전용"이라면서 리스 컬럼을 UPDATE했고, 시퀀스 워터마크는 늦게 커밋된 낮은 번호를 건너뛰었다. xid 워터마크는 진행 중인 트랜잭션이 끝나기 전에는 넘어가지 않는다.
 - 트레이드오프: 오래 열린 쓰기 트랜잭션 하나가 xmin을 붙잡으면 모든 소비자가 그만큼 지연된다. 이 지연을 메트릭으로 노출한다.
@@ -1592,7 +1607,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - **Phase 1a - Core execution path**: 순수 유스케이스와 실행 엔진, PostgreSQL 방언, 실행 ID(#9-#22), 그다음 릴리스 파이프라인과 동작하는 0.0.1(#44, #30).
   - 종료 조건: [스파이크 0002](../spikes/0002-use-cases-on-paper.md)의 유스케이스 6(주문 병합, 루트 삭제), 8(계좌 이체, 새 루트 INSERT), 9(프로필 편집)가 PostgreSQL 위 통합 테스트로 로드 배치 1회와 커밋 배치 1회 안에서, 재시도와 실행 ID를 갖춘 SERIALIZABLE로 통과한다.
   - 그것이 막고 있는 구현 이슈보다 먼저: #49와 #51을 위한 타입 스파이크(완료: [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md))와 #9의 비교 결정을 위한 타입 스파이크([스파이크 0008](../spikes/0008-null-comparison-shapes.md)); 결정 #48, #54, #57, #58, #59, #60, #61, #63, #76, #91과 #48, #57, #59, #60의 형태를 위한 별도 타입 스파이크(완료: [스파이크 0007](../spikes/0007-phase-1a-type-shapes.md); 메인테이너가 2026-11-26에 `owns_many`, 새 루트의 owned 자식에 대한 후보 B, `Entity.where`의 필수 술어를 정했다. 첫 번째 후속 ADR인 [ADR-0010](../adr/0010-writes-beyond-set.md)(2026-11-26 수락, `.set` 너머의 쓰기, #57과 #60)은 §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12를 바꾸고 1a 종료 조건의 유스케이스 6, 8, 9를 막고 있다. 두 번째인 [ADR-0011](../adr/0011-row-set-loads.md)(2026-11-26 수락됨, #59)은 §4.7과 §8.2의 의존 로드를 바꾸고, 상수 술어를 쓴 부분 `.where` 로드는 유지한다), 그리고 이 결정들이 요구하는 ADR(그중 하나는 #61의 실행 예산); #65 이후의 ADR-0007; #63이 스키마를 고정하기 전에 실행 ID 테이블의 정리 비용(#72). 이 결정들이 구현 이슈에 더하는 것은 각 결정을 따른다.
-  - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. outbox가 들어오기 전(#23)까지 이벤트를 내는 유스케이스는 조용히 버리지 않고 거부한다. 거부는 실행할 때 한다(#21). seal은 함수가 무엇을 돌려줄지 볼 수 없기 때문이다.
+  - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. (#23 전까지는 이벤트를 내는 유스케이스를 실행할 때 거부했다.)
 - **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27), §9.5 측정(#28), 테스트로서의 문서 예제(#29). 종료 조건: 도입 3단계(§6).
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
@@ -1716,7 +1731,7 @@ forbidden_modules = ["platina.core.planner"]
 # core/engine/commands.py   (`bounded`: 명령 전에 실행의 마감을 적용하는지 여부. ADR-0008)
 @dataclass(frozen=True, slots=True)
 class Pipeline:     statements: tuple[CompiledSQL, ...]; bounded = True   # 로드 단계 하나. 첫 번째는 트랜잭션을 시작하고 예산을 걸고 실행 ID를 선점한다
-class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # 예산·쓰기·호출자 키의 결과·xid·COMMIT·LSN (한 왕복. 프로젝션·outbox는 #23에서)
+class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # 예산·쓰기·호출자 키의 결과·xid·COMMIT·LSN (한 왕복). 행 다음에 프로젝션, 그다음 이벤트
 class Rollback:     statements: tuple[CompiledSQL, ...]; bounded = False  # 응답을 읽지 않는다. 롤백이 실패한 세션은 닫는다
 class ResolveClaim: statements: tuple[CompiledSQL, ...]; bounded = False  # 커밋 도중 끊긴 뒤: BEGIN + claim만. 시도가 아님 (ADR-0008 Decision 6)
 class FreshLsn:     statements: tuple[CompiledSQL, ...]; bounded = False  # 트랜잭션 밖에서 xid와 LSN 조회
@@ -1801,7 +1816,7 @@ return facts(reply)                                           # Completed / Fail
 
 드라이버는 문장 에러에 예외를 던지지 않으므로 실행기에는 `except psycopg.Error`가 없다. `facts`가 각 fault에 `database_error(fault, usecase=...)`로 타입을 붙이고, 마감이 지났는지를 덧붙인다.
 
-- **스케치에 없는 엔진의 결정**(#17). 유스케이스가 낸 `RelationNotLoaded`에는 유스케이스 이름과, 각 파라미터가 그 엔티티에 대해 선언한 로드를 덧붙인다(§4.13). 취소된 실행은 제너레이터를 닫고, 엔진은 더 요청하지 않는다. 세션을 반납할 때 롤백된다. `Now`, 새 ID, 지터는 실행기가 넘기는 함수 세 개(`Sources`)에서 온다. 발행된 이벤트는 #23이 저장하기 전까지 `UsageError`로 거부한다.
+- **스케치에 없는 엔진의 결정**(#17). 유스케이스가 낸 `RelationNotLoaded`에는 유스케이스 이름과, 각 파라미터가 그 엔티티에 대해 선언한 로드를 덧붙인다(§4.13). 취소된 실행은 제너레이터를 닫고, 엔진은 더 요청하지 않는다. 세션을 반납할 때 롤백된다. `Now`, 새 ID, 지터는 실행기가 넘기는 함수 세 개(`Sources`)에서 온다. inline 프로젝션의 본문은 유스케이스 바로 다음에 엔진 안에서 실행된다(`engine/projections.py`, #23).
 - **결과 자체를 알아낼 수 없을 때**(#17; ADR-0008 Decision 6): `ResolveClaim`을 최대 8번 시도한다. 사이의 대기는 100ms에서 시작해 두 배씩, 5초까지 늘고 full jitter를 쓰며 마감을 적용하지 않는다. 한 번도 답을 얻지 못하면 실행 ID를 담은 `OutcomeUnknown`으로 끝난다. 그 실행은 한 번 반영됐거나 전혀 반영되지 않았고, 새 ID로 다시 실행하면 중복될 수 있다. `FreshLsn`의 실패는 에러가 아니다. 실행은 이미 커밋됐기 때문이다. 토큰의 위치가 `None`이 되고, 그런 토큰을 받은 조회는 primary에서 읽는다.
 - **작업 ID의 커밋이 끊겼을 때**도 claim이 선점돼 있으면 `already_done`이다. 다른 워커가 그 claim을 기다리고 있었을 수 있으므로, 이 실행의 이벤트가 커밋됐다고 하지 않는다.
 - **sync/async 의미가 100% 같다.** 둘 다 같은 엔진 제너레이터를 돌린다. 다른 건 루프의 `await`와 shield뿐이다.
@@ -1903,6 +1918,8 @@ ChangeSet
 | `ChangesTransformer` | 커밋 직전 ChangeSet을 다른 ChangeSet으로 변환 (순수) | soft delete(DELETE → `deleted_at` UPDATE), 감사 행 추가 |
 | `QueryTransformer` | 로드·조회 AST에 조건 추가 (순수) | soft delete 필터, 테넌트 필터 |
 | `Observer` | 실행 결과 관찰 (읽기 전용, 부수효과 허용) | 메트릭, 로그, 트레이싱 |
+
+지금까지 구현한 것은 `Observer`다(#23). `run_ended(report: RunReport)`는 `app.run`마다 끝난 뒤 한 번 호출되며, 취소된 실행도 마찬가지다. 잘못된 호출이라 거부된 것은 실행이 아니다. 보고에는 유스케이스, 걸린 초, 에러, 그리고 트랜잭션을 시도할 때마다 `Attempt`가 있다. `Attempt`는 `outcome`(`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`. `unknown`은 응답을 잃었고 반영됐는지 알아내지 못한 커밋이다), `sqlstate`, 쓰려던 `projections`, 문장이 실패한 `refused`를 담는다. `COMMIT`에서야 드러난 충돌은 어느 문장의 것도 아니다. 관찰자가 던진 예외는 로그로 남기고, 실행에는 영향을 주지 않는다.
 
 변환 플러그인도 순수 함수라 등록 순서대로 결정적으로 적용되고, 단위 테스트할 수 있다.
 

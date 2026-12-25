@@ -1,10 +1,13 @@
 """Sample records of the sealed entity map (``platina.core.schema.entities``, #9 part E2), built
 by hand so the schema tests do not depend on seal."""
 
+from uuid import UUID
+
 from platina.core.schema.entities import (
     ColumnInfo,
     EntityInfo,
     EntityMap,
+    EventField,
     EventInfo,
     RelationInfo,
 )
@@ -53,7 +56,13 @@ ENTITY = EntityInfo(
     root=None,
 )
 
-EVENT = EventInfo(cls=Sample, aggregate=Sample, aggregate_field="sample_id")
+EVENT = EventInfo(
+    cls=Sample,
+    name="tests.Sample",
+    aggregate=Sample,
+    aggregate_field="sample_id",
+    fields=(EventField("sample_id", UUID, ColumnType("uuid")),),
+)
 
 EMPTY = EntityMap(entities=(), events=())
 

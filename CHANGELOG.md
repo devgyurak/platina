@@ -537,7 +537,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   I/O. New exceptions `RunTimeout` (ADR-0008) and `OutcomeUnknown`, which carries the run ID when
   nobody could tell whether the run committed (ADR-0008 Decision 6 amended). A `RelationNotLoaded`
   shows what the use case declared. Caller keys come with
-  #22, and a use case that emits an event is refused until #23.
+  #22.
 - The runners (#19): `drive_async` and `drive_sync` send the engine's commands through a driver,
   keep the run's deadline and hold a cancellation back while a commit or a rollback runs. The sync
   runner and the sync psycopg driver are generated from their async sources by
@@ -589,6 +589,17 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   start each time, a million rows take five times as long beside an old snapshot. #31 has to keep the
   cleanup behind its consumers, and to say what happens to their positions after a restore into another
   cluster.
+- The event log (#23, ADR-0018 Proposed): a run stores its events in `platina_internal.event_log` with
+  its other writes. Each has the `version` its aggregate root has after the commit; a root that the
+  run does not write is bumped, and one that does not exist is a `NotFound`.
+  `@event(..., ordered=False)` does neither. An ordered event needs a root with a
+  `version_column()`. The internal schema is at version 2: run `platina internal-schema apply`.
+  `platina expire-events --days N` and `platina.migrate.expire_events` remove old events.
+- Inline projections (#23, ADR-0018 Proposed): `@projection(on=, into=, key=)` writes a row of a read
+  model, declared `pk(generated="projection")`, in the transaction of the event. `Ops[E]` is what
+  its body returns. A key that is no entity ID needs `allow_hot_key="reason"`.
+- `App(plugins=[...])` takes an `Observer` (#23): `run_ended(RunReport)` gets each run with its
+  attempts, a cancelled one included, and which projections met a conflict.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

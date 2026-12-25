@@ -5,7 +5,7 @@ The rest is the optional extra ``platina[migrate]``: the sealed entity map -> SQ
 A103), and never from this module.
 """
 
-from platina.migrate.expiry import expire_runs
+from platina.migrate.expiry import expire_events, expire_runs
 from platina.migrate.internal import apply_internal_schema, internal_schema_version
 
-__all__ = ["apply_internal_schema", "expire_runs", "internal_schema_version"]
+__all__ = ["apply_internal_schema", "expire_events", "expire_runs", "internal_schema_version"]

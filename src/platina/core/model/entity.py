@@ -249,12 +249,13 @@ def _reject_second_version(
 
 
 def _reject_key_generation(cls: type[object], name: str, spec: FieldSpec) -> None:
-    if spec.generated not in ("uuid7", "identity"):
+    if spec.generated not in ("uuid7", "identity", "projection"):
         raise UsageError(
             f"{cls.__qualname__}.{name} has pk(generated={spec.generated!r})",
             entity=cls,
             field=name,
-            hint='generated= is "uuid7" (client-side, the default) or "identity" (the database)',
+            hint='generated= is "uuid7" (client-side, the default), "identity" (the database) or '
+            '"projection" (a read model)',
         )
 
 

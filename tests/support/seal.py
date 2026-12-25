@@ -138,6 +138,7 @@ class Counter(Entity, table="counters"):
 
 class Root(Entity, table="roots", aggregate_root=True):
     id: Col[Id[Root]] = pk()
+    version: Col[int] = version_column()
 {root}
 """
 """Declared before every ``Thing``: enums with and without a column type, a generic ``Box``, a
@@ -504,6 +505,7 @@ class Note(Entity, table="notes"):
 _INSIDE = """
 class Home(Entity, table="homes", aggregate_root=True):
     id: Col[Id[Home]] = pk()
+    version: Col[int] = version_column()
 
 
 class Thing(Entity, table="things"):

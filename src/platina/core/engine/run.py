@@ -9,11 +9,13 @@ it in a generator). A generator that is closed (the runner was cancelled) asks f
 the runner's session ends the transaction.
 """
 
+import re
 from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import count
-from typing import Final, Literal, cast
+from types import MappingProxyType
+from typing import ClassVar, Final, Literal, cast
 
 from platina.core.changes.changes import StepResult, record_of
 from platina.core.changes.record import Record
@@ -35,6 +37,8 @@ from platina.core.engine.commands import (
 )
 from platina.core.engine.dialect import CompiledSQL, Dialect
 from platina.core.engine.fingerprint import fingerprint
+from platina.core.engine.journal import Attempt, Journal, Outcome
+from platina.core.engine.projections import read_model_rows
 from platina.core.engine.result import (
     ConsistencyToken,
     CreatedKeys,
@@ -45,6 +49,7 @@ from platina.core.engine.stored import restored, stored
 from platina.core.errors import (
     DatabaseError,
     IdempotencyKeyReuse,
+    NotFound,
     OutcomeUnknown,
     RetryExhausted,
     RunTimeout,
@@ -52,12 +57,17 @@ from platina.core.errors import (
 )
 from platina.core.plan.declared import declarations_shown
 from platina.core.plan.options import Isolation, Retry
+from platina.core.plan.projections import Projections
 from platina.core.plan.selects import stage_selects
 from platina.core.plan.snapshots import LoadedRows, Table, named_rows, stage_values
 from platina.core.plan.usecases import UsecaseRecord
 from platina.core.planner.commit import InsertRows, plan_commit
+from platina.core.planner.events import AppendEvents, plan_events
+from platina.core.planner.upserts import UpsertRows, plan_upserts
 from platina.core.schema.entities import EntityMap
 from platina.core.snapshot.ids import IdSource, installed
+
+NO_PROJECTIONS: Final[Projections] = MappingProxyType({})
 
 RESOLVE_TRIES: Final = 8
 RESOLVE_WAIT: Final = Retry(base_ms=100, cap_ms=5_000)
@@ -117,9 +127,23 @@ def run_usecase(
     entities: EntityMap,
     dialect: Dialect,
     /,
+    *,
+    projections: Projections = NO_PROJECTIONS,
+    journal: Journal | None = None,
 ) -> Generator[Command, Reply, RunResult]:
-    """Run ``record`` with the bound ``arguments`` until it commits or fails."""
-    return _Run(record, arguments, run_id, settings, sources, entities, dialect).drive()
+    """Run ``record`` with the bound ``arguments`` until it commits or fails. Each attempt is
+    added to ``journal`` when it ends."""
+    return _Run(
+        record,
+        arguments,
+        run_id,
+        settings,
+        sources,
+        entities,
+        dialect,
+        projections,
+        [] if journal is None else journal,
+    ).drive()
 
 
 # --------------------------------------------------------------------------- how an attempt ends
@@ -128,9 +152,13 @@ def run_usecase(
 class _Ended(Exception):
     """An attempt ended without its result."""
 
+    outcome: ClassVar[Outcome]
+
 
 class _Conflict(_Ended):
     """Rolled back; the same run may succeed from the start."""
+
+    outcome = "conflict"
 
     def __init__(self, error: DatabaseError) -> None:
         super().__init__(error)
@@ -138,6 +166,8 @@ class _Conflict(_Ended):
 
 
 class _Deadline(_Ended):
+    outcome = "deadline"
+
     def __init__(self, error: DatabaseError | None = None) -> None:
         super().__init__(error)
         self.error = error
@@ -146,6 +176,8 @@ class _Deadline(_Ended):
 class _Claimed(_Ended):
     """The run ID is taken: a run with it committed."""
 
+    outcome = "claimed"
+
     def __init__(self, error: DatabaseError) -> None:
         super().__init__(error)
         self.error = error
@@ -153,6 +185,8 @@ class _Claimed(_Ended):
 
 class _Unknown(_Ended):
     """The connection was lost before the result of ``COMMIT`` arrived."""
+
+    outcome = "unknown"
 
     def __init__(self, error: DatabaseError, changes: Record, created: CreatedKeys | None) -> None:
         super().__init__(error)
@@ -171,6 +205,8 @@ class _Run:
         sources: Sources,
         entities: EntityMap,
         dialect: Dialect,
+        projections: Projections,
+        journal: Journal,
     ) -> None:
         self._record = record
         self._arguments = arguments
@@ -180,21 +216,38 @@ class _Run:
         self._sources = sources
         self._entities = entities
         self._dialect = dialect
+        self._projections = projections
+        self._journal = journal
         self._stage: Literal["load", "commit"] = "load"
         self._open = False
         """Whether the session may have a transaction to roll back."""
         self._result_at: int | None = None
         """Where the commit batch stores the result, for the error of a missing table."""
+        self._events_at: int | None = None
+        """Which statement of the commit batch appends the events."""
+        self._upserts: tuple[UpsertRows, ...] = ()
+        self._upserts_at = 0
+        """Where the statements of the projections begin in the commit batch."""
+        self._refused: tuple[str, ...] = ()
+        """The projections whose statement failed."""
 
     def drive(self) -> Generator[Command, Reply, RunResult]:
         for attempt in count(1):
             try:
-                return (yield from self._attempt())
+                result = yield from self._attempt()
             except _Ended as end:
                 ended = end
-            except Exception:
+                self._note(end.outcome, end.args[0] if end.args else None)
+            except GeneratorExit:  # the runner closes the engine of a run that is cancelled
+                self._note("cancelled", None)
+                raise
+            except Exception as raised:
+                self._note("failed", raised)
                 yield from self._rollback()
                 raise
+            else:
+                self._note("committed", None)
+                return result
             # Outside the ``except``: what is yielded or raised here has its own cause.
             yield from self._rollback()
             match ended:
@@ -209,10 +262,12 @@ class _Run:
                 case _Unknown(error=error, changes=changes, created=created):
                     if (yield from self._committed_after_all(error)):
                         if self._run_id.kind == "auto":
+                            self._found("committed")
                             token = yield from self._fresh_token(None)
                             return self._result(changes, token, created)
                         # Perhaps by another run, which waited for this one's claim.
                         if (done := (yield from self._done_before(error))) is not None:
+                            self._found("claimed")
                             return done
                     self._require_attempts(attempt, error)
                 case _Conflict(error=error):
@@ -226,8 +281,18 @@ class _Run:
 
     # ------------------------------------------------------------------- an attempt
 
+    def _note(self, outcome: Outcome, error: Exception | None) -> None:
+        names = (name for statement in self._upserts for name in statement.projections)
+        state = error.sqlstate if isinstance(error, DatabaseError) else None
+        self._journal.append(Attempt(outcome, state, tuple(dict.fromkeys(names)), self._refused))
+
+    def _found(self, outcome: Outcome) -> None:
+        """What became of the last attempt, whose outcome was not known when it ended."""
+        self._journal[-1] = replace(self._journal[-1], outcome=outcome)
+
     def _attempt(self) -> Generator[Command, Reply, RunResult]:
-        self._stage, self._result_at = "load", None
+        self._stage, self._result_at, self._events_at = "load", None, None
+        self._upserts, self._refused = (), ()
         values = yield from self._load()
         returned = self._invoke(values)
         self._stage = "commit"
@@ -264,14 +329,6 @@ class _Run:
 
     def _commit(self, returned: StepResult) -> Generator[Command, Reply, RunResult]:
         changes = record_of(returned)
-        if changes.events:
-            # Until #23 stores them. An event that is lost silently would be worse.
-            raise UsageError(
-                "the use case emitted an event, and this version does not store events yet",
-                usecase=self._record.name,
-                location=self._record.location,
-                hint="return the changes without `emit(...)`",
-            )
         self._refuse_strangers(changes)
         plan = plan_commit(changes, self._entities)
         making = {
@@ -289,11 +346,17 @@ class _Run:
             self._dialect.write(statement, keep_keys=kept.get(at))
             for at, statement in enumerate(plan.statements)
         ]
+        events = self._events(changes)  # checked before a projection reads their fields
+        self._upserts = plan_upserts(read_model_rows(changes.events, self._projections))
         created: CreatedKeys | None = ()
         head = self._budget()
+        self._upserts_at = len(head) + len(writes)
+        self._events_at = self._upserts_at + len(self._upserts) if events else None
         before = (
             *head,
             *writes,
+            *(self._dialect.write(statement) for statement in self._upserts),
+            *(self._dialect.append_events(statement) for statement in events),
             *self._result_row(changes, tuple(making.values())),
             self._dialect.transaction_id(),
         )
@@ -323,6 +386,19 @@ class _Run:
             token = yield from self._fresh_token(xid)
         return self._result(changes, token, created)
 
+    def _events(self, changes: Record) -> tuple[AppendEvents, ...]:
+        try:
+            return plan_events(changes, self._entities)
+        except UsageError as error:
+            raise UsageError(
+                f"an event cannot be stored: {error.args[0]}",
+                usecase=self._record.name,
+                entity=error.entity,
+                field=error.field,
+                location=self._record.location,
+                hint=error.hint,
+            ) from None
+
     def _result(
         self, changes: Record, token: ConsistencyToken, created: CreatedKeys | None
     ) -> RunResult:
@@ -339,12 +415,15 @@ class _Run:
 
     def _refuse_strangers(self, changes: Record) -> None:
         """A class outside the app's modules has no checked table (ADR-0014)."""
-        known = {info.cls for info in self._entities.entities}
-        for write in changes.writes:
-            entity = type(write.row)
+        known = {info.cls for info in self._entities.entities} | {
+            info.cls for info in self._entities.events
+        }
+        written = [("entity", type(write.row)) for write in changes.writes]
+        emitted = [("event", type(event)) for event in changes.events]
+        for kind, entity in (*written, *emitted):
             if entity not in known:
                 raise UsageError(
-                    f"{entity.__qualname__} is not an entity of this app",
+                    f"{entity.__qualname__} is not an {kind} of this app",
                     usecase=self._record.name,
                     entity=entity,
                     location=self._record.location,
@@ -366,13 +445,30 @@ class _Run:
             case StatementFailed(error=error):
                 self._open = True
                 state = error.sqlstate
+                if self._events_at is not None and self._stage == "commit":
+                    at = reply.at - self._upserts_at
+                    self._refused = (
+                        self._upserts[at].projections if at in range(len(self._upserts)) else ()
+                    )
                 if state == "23505" and reply.at == claim_at:
                     raise _Claimed(error)
                 if state in _CONFLICTS or (state == "23505" and self._settings.retry.on_unique):
                     raise _Conflict(error)
                 if state == "57014" and reply.deadline_passed and self._settings.budget:
                     raise _Deadline(error)
-                if reply.at in (claim_at, self._result_at) and state in _NO_INTERNAL_TABLE:
+                if state == "23502" and reply.at == self._events_at:
+                    raise NotFound(
+                        "an event belongs to an aggregate that has no row",
+                        usecase=self._record.name,
+                        location=self._record.location,
+                        hint="emit an event for a row that the use case loads or inserts, or "
+                        "declare it `@event(..., ordered=False)`",
+                    ) from error
+                # The statement that appends the events also writes the roots, the user's tables.
+                if state in _NO_INTERNAL_TABLE and (
+                    reply.at in (claim_at, self._result_at)
+                    or (reply.at == self._events_at and _names_the_log(error))
+                ):
                     raise _no_internal_table(error, self._record.name) from error
                 raise error
 
@@ -548,6 +644,11 @@ def _backoff(retry: Retry, attempt: int, jitter: float) -> float:
     # The exponent is limited: the cap is reached long before a float would overflow.
     limit: int = min(retry.cap_ms, retry.base_ms * 2 ** min(attempt - 1, 32))
     return jitter * limit / 1000
+
+
+def _names_the_log(error: DatabaseError) -> bool:
+    """PostgreSQL names the table only in the text, with its schema or without."""
+    return re.search(r"\b(platina_internal|event_log)\b", str(error.args[0])) is not None
 
 
 def _no_internal_table(error: DatabaseError, usecase: str) -> DatabaseError:

@@ -72,7 +72,8 @@ def column(
 
 
 def pk[T](*, generated: Generated = "uuid7", init: Literal[False] = False) -> Col[T]:  # pyright: ignore[reportInvalidTypeVarUse]  # T comes from the annotation (spike 0001 L1)
-    """The primary key, generated: client-side UUIDv7 by default, or a database identity."""
+    """The primary key, generated: client-side UUIDv7 by default, a database identity, or
+    ``"projection"`` for a read model, whose rows only a ``@projection`` adds."""
     del init
     return Col(FieldSpec("pk", generated=generated))
 

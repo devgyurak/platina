@@ -7,16 +7,18 @@ constraints ``Check``, ``Index`` and ``@invariant`` (design section 4.2, ADR-000
 ADR-0010) - and #13's changes: ``insert``, ``emit``, ``Changes``, ``@step`` and ``chain`` (design
 sections 4.4 and 4.6) - and #94's use cases: ``@usecase`` with its options, ``bind``, ``Now`` and
 ``INJECTED`` (design section 4.5) - and #14's load declarations ``Load`` and ``Profile`` (design
-section 4.7) - and #21's ``App``. The rest of the surface is sketched in docs/design/design.md
+section 4.7) - and #21's ``App`` - and #23's ``@projection`` with ``Observer`` (design sections
+4.10 and 10.10). The rest of the surface is sketched in docs/design/design.md
 section 4 and lands item by item through the feature loop.
 """
 
-from platina.app import App, Pool, SealedRegistry, TxDefaults
+from platina.app import App, Observer, Pool, RunReport, SealedRegistry, TxDefaults
 from platina.core.changes.bound import Bound
 from platina.core.changes.chain import chain
 from platina.core.changes.changes import Changes, StepResult
 from platina.core.changes.types import SetOp
 from platina.core.changes.writes import emit, insert
+from platina.core.engine.journal import Attempt
 from platina.core.engine.result import ConsistencyToken, RunResult
 from platina.core.errors import (
     ChainClosed,
@@ -50,6 +52,7 @@ from platina.core.model.entity import Entity
 from platina.core.model.event import event
 from platina.core.model.fields import Col, Column
 from platina.core.model.loads import Load, Profile
+from platina.core.model.projections import Ops, Projection, projection
 from platina.core.model.relations import Owned, OwnedRelation, Rel, Relation, RelColumn
 from platina.core.model.repository import Finder, Repository
 from platina.core.model.specifiers import (
@@ -75,6 +78,7 @@ __all__ = [
     "REPEATABLE_READ",
     "SERIALIZABLE",
     "App",
+    "Attempt",
     "Bound",
     "ChainClosed",
     "Changes",
@@ -101,12 +105,15 @@ __all__ = [
     "MovedSnapshotAccess",
     "NotFound",
     "Now",
+    "Observer",
+    "Ops",
     "OutcomeUnknown",
     "Owned",
     "OwnedRelation",
     "PlatinaError",
     "Pool",
     "Profile",
+    "Projection",
     "Rel",
     "RelColumn",
     "Relation",
@@ -114,6 +121,7 @@ __all__ = [
     "Repository",
     "Retry",
     "RetryExhausted",
+    "RunReport",
     "RunResult",
     "RunTimeout",
     "SealError",
@@ -140,6 +148,7 @@ __all__ = [
     "owns_many",
     "parent_fk",
     "pk",
+    "projection",
     "server_now",
     "step",
     "usecase",

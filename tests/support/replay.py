@@ -8,6 +8,7 @@ test gives them, one list for each read of an attempt.
 
 import itertools
 import json
+import re
 import types
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -29,13 +30,16 @@ from platina.core.engine.commands import (
     StoredResult,
 )
 from platina.core.engine.dialect import CompiledSQL
+from platina.core.engine.journal import Attempt, Journal
 from platina.core.engine.result import RunResult
 from platina.core.engine.run import RunId, RunSettings, Sources, run_usecase
 from platina.core.errors import DatabaseError, UniqueViolation
 from platina.core.model.registry import collect
 from platina.core.model.seal import seal_entities
+from platina.core.model.seal_projections import seal_projections
 from platina.core.model.seal_usecases import seal_usecases
 from platina.core.plan.options import SERIALIZABLE, Retry
+from platina.core.plan.projections import ProjectionRecord, Projections
 from platina.core.plan.usecases import UsecaseRecord
 from platina.core.schema.entities import EntityMap
 from platina.core.snapshot.ids import active_source
@@ -74,9 +78,16 @@ class Prepared:
     """What the use case noted: ``CALLS.append(...)``."""
     others: Mapping[str, UsecaseRecord] = field(default_factory=dict[str, UsecaseRecord])
     """The other use cases of the module, by function name."""
+    projections: Projections = field(
+        default_factory=dict[type[object], tuple[ProjectionRecord, ...]]
+    )
 
     def engine(
-        self, run_id: RunId = RUN, settings: RunSettings = SETTINGS, jitter: float = 1.0
+        self,
+        run_id: RunId = RUN,
+        settings: RunSettings = SETTINGS,
+        jitter: float = 1.0,
+        journal: Journal | None = None,
     ) -> Generator[Command, Reply, RunResult]:
         ids, minutes = itertools.count(1), itertools.count()
         sources = Sources(
@@ -86,7 +97,15 @@ class Prepared:
         )
         compiler = PostgresCompiler(self.entities)
         return run_usecase(
-            self.record, self.arguments, run_id, settings, sources, self.entities, compiler
+            self.record,
+            self.arguments,
+            run_id,
+            settings,
+            sources,
+            self.entities,
+            compiler,
+            projections=self.projections,
+            journal=journal,
         )
 
 
@@ -102,8 +121,16 @@ def prepared(source: str, bind: str, rows: Rows = ()) -> Prepared:
     assert name == f"{MODULE}.run_act"
     records = seal_usecases(registry, entities)
     others = {full.rpartition(".")[2]: one for full, one in records.items() if full != name}
+    projections = seal_projections(registry, entities)
     return Prepared(
-        module, records[name], entities, bound_arguments(bound), rows, module.CALLS, others
+        module,
+        records[name],
+        entities,
+        bound_arguments(bound),
+        rows,
+        module.CALLS,
+        others,
+        projections,
     )
 
 
@@ -132,6 +159,91 @@ def act(
         "order=Order.ref(key(11))",
         [[ORDER_ROW], [WALLET_ROW]],
     )
+
+
+def noting(note: str = "'x'") -> Prepared:
+    """An event that needs no order, and nothing else."""
+    return prepared(
+        "from platina import emit, event\n"
+        "@event(aggregate=lambda: Noted.order_id, ordered=False)\n"
+        "class Noted:\n    order_id: Col[Id[Order]]\n    note: Col[str]\n"
+        f"@usecase\ndef act() -> Changes:\n    return emit(Noted(order_id=key(1), note={note}))\n",
+        "",
+    )
+
+
+EVENTFUL: Final = """
+from platina import column, emit, event, projection
+
+
+@event(aggregate=lambda: Counted.order_id, ordered=False)
+class Counted:
+    order_id: Col[Id[Order]]
+
+
+class Counts(Entity, table="counts"):
+    order_id: Col[Id[Order]] = pk(generated="projection")
+    n: Col[int]
+
+
+class Alls(Entity, table="alls"):
+    name: Col[str] = pk(generated="projection")
+    n: Col[int]
+
+
+@projection(on=Counted, into=Counts, key=Counted.order_id)
+def counts(event):
+    return (Counts.n.add(1),)
+
+
+@projection(on=Counted, into=Alls, key=lambda event: "all", allow_hot_key="a test")
+def alls(event):
+    return (Alls.n.add(1),)
+
+
+@usecase
+def act(order: Order) -> Changes:
+    return order.set(Order.count.add(1)) + emit(Counted(order_id=order.id))
+"""
+
+
+MORE: Final = """
+from platina import insert, version_column
+
+
+class Tick(Entity, table="ticks"):
+    id: Col[int] = pk(generated="identity")
+    count: Col[int]
+
+
+class Board(Entity, table="boards", aggregate_root=True):
+    id: Col[Id[Board]] = pk()
+    version: Col[int] = version_column()
+
+
+@event(aggregate=lambda: Posted.board_id)
+class Posted:
+    board_id: Col[Id[Board]]
+
+
+@usecase
+def act(order: Order) -> Changes:
+    counted, posted = Counted(order_id=order.id), Posted(board_id=key(5))
+    return order.set(Order.count.add(1)) + insert(Tick(count=1)) + emit(counted) + emit(posted)
+"""
+
+
+def eventful(*, order: str = "order.id") -> Prepared:
+    """An updated row, two projections and an event of ``order``."""
+    source = EVENTFUL.replace("order_id=order.id", f"order_id={order}")
+    return prepared(source, "order=Order.ref(key(11))", [[ORDER_ROW]])
+
+
+def eventful_and_more() -> Prepared:
+    """The same, with an event that has a place in the order of its aggregate, and a new row whose
+    key the database makes."""
+    source = EVENTFUL.partition("@usecase")[0] + MORE
+    return prepared(source, "order=Order.ref(key(11))", [[ORDER_ROW]])
 
 
 TICKS: Final = """
@@ -203,6 +315,7 @@ class Fails:
     sqlstate: str
     at: int = 0
     deadline_passed: bool = False
+    message: str = "scripted"
 
 
 @dataclass(frozen=True)
@@ -242,10 +355,17 @@ class Trace:
     commands: list[Command] = field(default_factory=list[Command])
     result: RunResult | None = None
     error: Exception | None = None
+    journal: Journal = field(default_factory=list[Attempt])
     committed: bool = False
     """Whether a transaction of the run took effect."""
     open: bool = False
     """Whether a transaction was left open."""
+
+    @property
+    def last_batch(self) -> list[str]:
+        """The statements of the last commit batch."""
+        batches = [one for one in self.commands if isinstance(one, CommitBatch)]
+        return [statement.sql for statement in batches[-1].statements]
 
     @property
     def names(self) -> list[str]:
@@ -295,7 +415,7 @@ def replay(
     ID committed before, and ``stored`` is its row of ``run_result``."""
     trace = Trace()
     server = _Script(given.rows, trace, taken=claimed, stored=stored)
-    engine = given.engine(run_id, settings, jitter)
+    engine = given.engine(run_id, settings, jitter, trace.journal)
     reply: Reply | None = None
     while True:
         try:
@@ -336,7 +456,7 @@ class _Script:
             if number == at and isinstance(fault, Fails):
                 if statement.sql in ("COMMIT", "ROLLBACK"):  # over, or the session is closed
                     self._trace.open = False
-                failed = error_of(fault.sqlstate)
+                failed = error_of(fault.sqlstate, fault.message)
                 return StatementFailed(tuple(results), failed, fault.deadline_passed)
             if _is_claim(statement) and (self._taken or self._trace.committed):
                 return StatementFailed(tuple(results), error_of("23505"))
@@ -404,10 +524,10 @@ class _Script:
         return Result(f"SELECT {len(rows)}", rows)
 
 
-def error_of(sqlstate: str) -> DatabaseError:
+def error_of(sqlstate: str, message: str = "scripted") -> DatabaseError:
     if sqlstate == "23505":
-        return UniqueViolation("scripted")
-    return DatabaseError("scripted", sqlstate=sqlstate)
+        return UniqueViolation(message)
+    return DatabaseError(message, sqlstate=sqlstate)
 
 
 def statements_of(command: Command) -> tuple[CompiledSQL, ...]:
@@ -433,6 +553,11 @@ def points(
     return [(number, at) for number, one in enumerate(commands) for at in range(_size(one))]
 
 
+def points_of(settings: RunSettings, run_id: RunId, *given: Prepared) -> list[Any]:
+    """The points of each of ``given``, which comes first."""
+    return [(one, *point) for one in given for point in points(settings, run_id, one)]
+
+
 def _size(command: Command) -> int:
     return len(statements_of(command))
 
@@ -453,13 +578,22 @@ def closed_at_every_command(given: Prepared) -> list[str]:
 
 
 def _closed_at(given: Prepared, number: int) -> str:
-    server = _Script(given.rows, Trace(), taken=False)
-    engine = given.engine()
-    command = next(engine)
-    for _ in range(number):
-        command = engine.send(server.answer(command, None))
-    engine.close()  # a RuntimeError when the generator yields again
+    journal_when_closed(given, number)
     return "closed" if active_source() is None else "source left installed"
+
+
+def journal_when_closed(
+    given: Prepared, number: int, faults: Mapping[int, Fault] | None = None
+) -> Journal:
+    """What a run has noted that is closed while its command ``number`` runs."""
+    trace = Trace()
+    server = _Script(given.rows, trace, taken=False)
+    engine = given.engine(journal=trace.journal)
+    command = next(engine)
+    for at in range(number):
+        command = engine.send(server.answer(command, (faults or {}).get(at)))
+    engine.close()  # a RuntimeError when the generator yields again
+    return trace.journal
 
 
 def result_of(trace: Trace) -> tuple[object, ...]:
@@ -493,3 +627,12 @@ def got(given: Prepared) -> Any:
 def numbers_of(rows: Any) -> list[int]:
     """The keys of snapshots as their numbers."""
     return [row.id.int & 0xFFFF for row in rows]
+
+
+def first_words(sql: str) -> str:
+    """What a statement does to which table; the whole text of one without a table's columns."""
+    return re.split(r" AS | \(", sql)[0]
+
+
+def outcome_of(attempt: Attempt) -> str:
+    return attempt.outcome

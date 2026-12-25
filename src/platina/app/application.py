@@ -6,6 +6,7 @@ import weakref
 from collections.abc import Callable, Generator, Sequence
 from datetime import timedelta
 from functools import partial
+from inspect import iscoroutinefunction
 from types import TracebackType
 from typing import Final, NamedTuple, Self, cast
 from uuid import uuid7
@@ -15,9 +16,11 @@ import anyio.to_thread
 from anyio.lowlevel import EventLoopToken, current_token
 
 from platina.app.config import Pool, TxDefaults, settings_of
+from platina.app.observe import Observer, observed
 from platina.app.registry import SealedRegistry, seal_modules
 from platina.core.changes.bound import Bound, bound_arguments, bound_usecase
 from platina.core.engine.commands import Command, Reply
+from platina.core.engine.journal import Journal
 from platina.core.engine.result import RunResult
 from platina.core.engine.run import RunId, run_usecase
 from platina.core.errors import SealError, UsageError
@@ -43,6 +46,7 @@ class _Run(NamedTuple):
     usecase: str
     constraints: Constraints
     budget: timedelta | None
+    journal: Journal
 
 
 _LONGEST_KEY: Final = 255
@@ -69,6 +73,7 @@ class App:
         modules: list[str] | tuple[str, ...],
         pool: Pool = _POOL,
         defaults: TxDefaults = _DEFAULTS,
+        plugins: Sequence[Observer] = (),
     ) -> None:
         self._modules: Final = _module_names(modules)
         if not is_dsn(dsn):  # what was given may hold a password, so no message repeats it
@@ -77,6 +82,7 @@ class App:
                 hint='`dsn="postgresql://user:password@host/database"`, or `"host=... dbname=..."`',
             ) from None
         self._defaults: Final = _instance("defaults", defaults, TxDefaults)
+        self._observers: Final = _observers(plugins)
         self._pools: Final = _Pools(dsn, _instance("pool", pool, Pool))
         self._sealing: Final = threading.Lock()
         self._sealer: int | None = None
@@ -128,17 +134,21 @@ class App:
         """Run a use case in one transaction and return once it has committed. A second run with
         the same ``idempotency_key`` changes nothing and gets the result of the first.
         ``timeout`` replaces the use case's own budget for this run."""
-        engine, usecase, known, budget = self._prepared(bound, idempotency_key, timeout)
-        source = await self._pools.for_async()
-        return await drive_async(engine, source, usecase=usecase, constraints=known, budget=budget)
+        engine, usecase, known, budget, journal = self._prepared(bound, idempotency_key, timeout)
+        with observed(self._observers, usecase, journal):
+            source = await self._pools.for_async()
+            return await drive_async(
+                engine, source, usecase=usecase, constraints=known, budget=budget
+            )
 
     def run_sync(
         self, bound: Bound, /, *, idempotency_key: str | None = None, timeout: str | None = None
     ) -> RunResult:
         """:meth:`run` for a caller without an event loop."""
-        engine, usecase, known, budget = self._prepared(bound, idempotency_key, timeout)
-        source = self._pools.for_sync()
-        return drive_sync(engine, source, usecase=usecase, constraints=known, budget=budget)
+        engine, usecase, known, budget, journal = self._prepared(bound, idempotency_key, timeout)
+        with observed(self._observers, usecase, journal):
+            source = self._pools.for_sync()
+            return drive_sync(engine, source, usecase=usecase, constraints=known, budget=budget)
 
     def _prepared(self, bound: Bound, key: str | None, timeout: str | None) -> _Run:
         name = _usecase_of(bound)
@@ -155,6 +165,7 @@ class App:
                 hint="list its module, or a package above it, in `App(modules=[...])`",
             )
         settings = settings_of(self._defaults, record.options, timeout)
+        journal: Journal = []
         engine = run_usecase(
             record,
             bound_arguments(bound),
@@ -163,8 +174,10 @@ class App:
             real_sources(),
             registry.entities,
             compiler,
+            projections=registry.projections,
+            journal=journal,
         )
-        return _Run(engine, name, known, settings.budget)
+        return _Run(engine, name, known, settings.budget, journal)
 
     # ------------------------------------------------------------------- the connections
 
@@ -336,6 +349,22 @@ def _module_names(given: object) -> tuple[str, ...]:
             hint='`modules=["shop.billing", "shop.catalog"]`: packages or modules',
         )
     return found
+
+
+def _observers(given: Sequence[Observer]) -> tuple[Observer, ...]:
+    if not isinstance(given, Sequence):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise UsageError("App(plugins=...) is not a list", hint="`plugins=[TracingPlugin()]`")
+    for one in given:
+        method: object = getattr(one, "run_ended", None)
+        called = getattr(type(method), "__call__", None)  # noqa: B004 - of an object as a method
+        waits = iscoroutinefunction(method) or iscoroutinefunction(called)
+        if not callable(method) or isinstance(one, type) or waits:
+            raise UsageError(
+                f"App(plugins=...) lists {type(one).__qualname__}, which is not an Observer",
+                hint="give an object with a method `run_ended(self, report: RunReport) -> None`, "
+                "which is not `async`",
+            )
+    return tuple(given)
 
 
 def _checked(key: object, usecase: str) -> str:

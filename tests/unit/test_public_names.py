@@ -87,9 +87,19 @@ USECASE_NAMES = [
     ("usecase", "platina.core.model.usecases"),
 ]
 
+# #23: projections.
+PROJECTION_NAMES = [
+    ("Ops", "platina.core.model.projections"),
+    ("Projection", "platina.core.model.projections"),
+    ("projection", "platina.core.model.projections"),
+]
+
 # #21: the app and what its runs return.
 APP_NAMES = [
     ("App", "platina.app.application"),
+    ("Attempt", "platina.core.engine.journal"),
+    ("Observer", "platina.app.observe"),
+    ("RunReport", "platina.app.observe"),
     ("ConsistencyToken", "platina.core.engine.result"),
     ("Pool", "platina.app.config"),
     ("RunResult", "platina.core.engine.result"),
@@ -108,7 +118,8 @@ APP_NAMES = [
     + CHANGE_NAMES
     + USECASE_NAMES
     + LOAD_NAMES
-    + APP_NAMES,
+    + APP_NAMES
+    + PROJECTION_NAMES,
 )
 def test_platina_public_name_is_the_core_object(name, module):
     # given
@@ -131,6 +142,7 @@ def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
         | set(dict(USECASE_NAMES))
         | set(dict(LOAD_NAMES))
         | set(dict(APP_NAMES))
+        | set(dict(PROJECTION_NAMES))
     )
     # when
     public = set(platina.__all__)

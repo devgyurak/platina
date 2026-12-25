@@ -249,3 +249,18 @@ def test_seal_event_field_of_a_mapped_type_or_a_value_seals(line):
     sealed = seal_modules(module)
     # then
     assert sealed.event(module.Shipped).aggregate is module.Root
+
+
+def test_seal_ordered_event_of_a_root_without_a_version_raises_seal_error():
+    # given
+    module = event_module(
+        "Shipped.late_id",
+        "late_id: Col[Id[Late]]",
+        after="\n\nclass Late(Entity, table='lates', aggregate_root=True):\n"
+        "    id: Col[Id[Late]] = pk()\n",
+    )
+    # when / then
+    with pytest.raises(SealError, match="Late has no version_column") as raised:
+        seal_modules(module)
+    assert (raised.value.entity, raised.value.field) == (module.Shipped, "late_id")
+    assert "ordered=False" in str(raised.value.hint)

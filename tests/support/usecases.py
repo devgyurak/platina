@@ -155,6 +155,7 @@ from typing import Annotated, Literal
 
 from platina import (
     INJECTED, REPEATABLE_READ, Changes, Col, Entity, Id, Now, Retry, event, pk, usecase, value,
+    version_column,
 )
 
 
@@ -165,6 +166,7 @@ class Money:
 
 class Order(Entity, table="orders", aggregate_root=True):
     id: Col[Id[Order]] = pk()
+    version: Col[int] = version_column()
 
 
 @event(aggregate=lambda: Paid.order_id)

@@ -137,17 +137,20 @@ def test_only_runs_older_than_the_given_age_are_removed(market, days, removed):
 
 @pytest.mark.parametrize("expire", [expire_automatic, expire_keys])
 def test_a_cleanup_is_not_serializable_whatever_the_database_says(expire):
+    # given
+    expiry = expire(datetime.now(UTC))
     # when
-    begin, _, _ = expire(datetime.now(UTC))
+    begin, _, _ = expiry.batch(expiry.start)
     # then: a SERIALIZABLE delete would conflict with every run (design 8.3)
     assert begin.sql == "BEGIN ISOLATION LEVEL READ COMMITTED"
 
 
-@pytest.mark.parametrize("batch", [expire_automatic, expire_keys])
-def test_a_batch_does_not_read_the_whole_table(market, batch):
+@pytest.mark.parametrize("expire", [expire_automatic, expire_keys])
+def test_a_batch_does_not_read_the_whole_table(market, expire):
     # given: enough rows that reading them all is the worse plan
     market.aged_runs(automatic=60_000, keys=60_000, jobs=0)
-    _, delete, _ = batch(datetime.now(UTC) - MONTH)
+    expiry = expire(datetime.now(UTC) - MONTH)
+    _, delete, _ = expiry.batch(expiry.start)
     # when / then
     assert market.tables_read_whole(delete) == []
 

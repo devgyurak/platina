@@ -8,12 +8,14 @@ import pytest
 
 from platina.core.engine.commands import Rollback
 from platina.core.engine.fingerprint import fingerprint
+from platina.core.engine.journal import Attempt
 from platina.core.engine.result import ConsistencyToken, RunResult, entity_name
 from platina.core.engine.run import RESOLVE_TRIES, RunId
 from platina.core.errors import (
     CheckViolation,
     DatabaseError,
     IdempotencyKeyReuse,
+    NotFound,
     OutcomeUnknown,
     RelationNotLoaded,
     RetryExhausted,
@@ -40,7 +42,13 @@ from tests.support.replay import (
     Lost,
     Result,
     closed_at_every_command,
+    eventful,
+    eventful_and_more,
+    first_words,
+    journal_when_closed,
     load_only,
+    noting,
+    outcome_of,
     pay,
     prepared,
     replay,
@@ -259,20 +267,93 @@ def test_a_stop_iteration_of_the_use_case_is_an_error_and_not_a_result():
     assert trace.names == ["Pipeline", "Rollback"]
 
 
-def test_an_event_is_refused_until_events_are_stored():
-    # given
-    given = prepared(
-        "from platina import emit, event\n@event(aggregate=lambda: Paid.order_id)\n"
-        "class Paid:\n    order_id: Col[Id[Order]]\n"
-        "@usecase\ndef act() -> Changes:\n    return emit(Paid(order_id=key(1)))\n",
-        "",
-    )
+def test_an_event_is_the_last_write_of_the_commit_batch():
     # when
-    trace = replay(given)
+    trace = replay(noting())
+    # then
+    assert trace.names == ["Pipeline", "CommitBatch"]
+    assert "event_log" in trace.last_batch[0]
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "error", "message"),
+    [
+        ("23502", NotFound, "an aggregate that has no row"),
+        ("42P01", DatabaseError, "tables are missing from this database, or older"),
+        ("42501", DatabaseError, "this role may not use"),
+    ],
+)
+def test_a_refused_event_says_what_is_missing(sqlstate, error, message):
+    # when
+    trace = replay(noting(), {1: Fails(sqlstate, message="no platina_internal.event_log")})
+    # then
+    assert type(trace.error) is error
+    assert message in str(trace.error)
+
+
+@pytest.mark.parametrize("sqlstate", ["42P01", "42703", "42501"])
+def test_a_root_s_table_that_the_event_cannot_write_is_not_one_of_platina_s(sqlstate):
+    # when
+    trace = replay(noting(), {1: Fails(sqlstate, message='no relation "orders"')})
+    # then
+    assert str(trace.error).startswith('no relation "orders"')
+
+
+def test_a_table_with_a_name_like_the_log_is_the_user_s():
+    # when
+    trace = replay(noting(), {1: Fails("42P01", message='relation "event_logs" does not exist')})
+    # then
+    assert str(trace.error).startswith('relation "event_logs"')
+
+
+def test_a_projection_never_sees_an_event_that_cannot_be_stored():
+    # when
+    trace = replay(eventful(order="None"))
     # then
     assert isinstance(trace.error, UsageError)
-    assert "does not store events yet" in str(trace.error)
+    assert trace.error.field == "order_id"
+
+
+def test_a_missing_aggregate_is_found_behind_every_other_statement():
+    # given: a budget, a key of the caller, a key the database makes, projections, an ordered event
+    given = eventful_and_more()
+    # when
+    whole = replay(given, settings=BUDGETED, run_id=CALLER)
+    trace = replay(given, {1: Fails("23502", 5)}, settings=BUDGETED, run_id=CALLER)
+    conflict = replay(given, {1: Fails("40001", 3)}, settings=BUDGETED, run_id=CALLER)
+    # then
+    assert [*map(first_words, whole.last_batch)][3:6] == [
+        'INSERT INTO "alls"',
+        'INSERT INTO "counts"',
+        "WITH b0",
+    ]
+    assert type(trace.error) is NotFound
+    assert conflict.journal[0].refused == BOTH[:1]
+
+
+def test_a_row_without_a_required_value_is_no_missing_aggregate():
+    # when
+    trace = replay(eventful(), {1: Fails("23502")})
+    # then
+    assert type(trace.error) is DatabaseError
+
+
+def test_an_event_that_cannot_be_stored_names_its_field_and_the_use_case():
+    # when
+    trace = replay(noting("None"))
+    # then
+    assert isinstance(trace.error, UsageError)
+    assert (trace.error.field, trace.error.usecase) == ("note", "shop.usecases.run_act")
     assert trace.names == ["Pipeline", "Rollback"]
+
+
+def test_an_event_of_a_class_outside_the_app_is_refused():
+    # given
+    given = noting()
+    # when
+    trace = replay(replace(given, entities=replace(given.entities, events=())))
+    # then
+    assert "Noted is not an event of this app" in str(trace.error)
 
 
 def test_a_row_of_an_entity_outside_the_app_is_refused():
@@ -821,3 +902,86 @@ def test_a_relation_that_was_not_loaded_shows_what_was_declared(parameters, rows
     assert trace.error.usecase == "shop.usecases.run_act"
     assert trace.error.details == (("Actual load declaration", declared),)
     assert trace.names == ["Pipeline", "Rollback"]
+
+
+# --------------------------------------------------------------------------- projections
+
+
+def test_projections_are_written_between_the_rows_and_the_event():
+    # when
+    trace = replay(eventful())
+    # then
+    assert [*map(first_words, trace.last_batch)] == [
+        'UPDATE "orders"',
+        'INSERT INTO "alls"',
+        'INSERT INTO "counts"',
+        "INSERT INTO platina_internal.event_log",
+        "SELECT pg_current_xact_id()::text",
+        "COMMIT",
+        "SELECT pg_current_wal_insert_lsn()::text",
+    ]
+
+
+BOTH = ("shop.usecases.alls", "shop.usecases.counts")
+
+
+@pytest.mark.parametrize(
+    ("at", "refused"),
+    [(0, ()), (1, BOTH[:1]), (2, BOTH[1:]), (3, ()), (5, ())],
+    ids=["the row", "the first projection", "the second", "the event", "the commit"],
+)
+def test_an_attempt_says_which_projection_met_the_conflict(at, refused):
+    # when
+    trace = replay(eventful(), {1: Fails("40001", at)})
+    # then
+    assert trace.journal == [
+        Attempt("conflict", "40001", BOTH, refused),
+        Attempt("committed", None, BOTH),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("faults", "outcomes"),
+    [
+        ({0: Fails("40001"), 3: Fails("23514")}, ["conflict", "failed"]),
+        ({2: Lost(at=4, committed=True)}, ["committed"]),
+        ({2: Lost(at=4)}, ["unknown", "committed"]),
+        ({1: Late()}, ["deadline"]),
+    ],
+)
+def test_the_journal_has_every_attempt(faults, outcomes):
+    # when
+    trace = replay(pay(), faults, settings=BUDGETED)
+    # then
+    assert [*map(outcome_of, trace.journal)] == outcomes
+
+
+def test_a_lost_answer_to_the_commit_of_a_key_ends_as_claimed():
+    # when
+    trace = replay(eventful(), {1: Lost(at=-2, committed=True)}, run_id=CALLER)
+    # then
+    assert [*map(outcome_of, trace.journal)] == ["claimed"]
+
+
+@pytest.mark.parametrize("number", [0, 1])
+def test_a_run_that_is_cancelled_notes_its_attempt(number):
+    # when
+    journal = journal_when_closed(eventful(), number)
+    # then
+    assert [*map(outcome_of, journal)] == ["cancelled"]
+
+
+def test_a_run_that_is_cancelled_between_attempts_notes_nothing_more():
+    # when: the rollback and the wait are commands 1 and 2
+    journal = journal_when_closed(eventful(), 2, {0: Fails("40001")})
+    # then
+    assert [*map(outcome_of, journal)] == ["conflict"]
+
+
+def test_a_repeated_request_ends_its_attempt_as_claimed():
+    # given
+    before = replay(eventful(), run_id=CALLER)
+    # when
+    trace = replay(eventful(), run_id=CALLER, claimed=True, stored=[result_of(before)])
+    # then
+    assert trace.journal == [Attempt("claimed", "23505")]

@@ -8,6 +8,9 @@ from typing import Final
 from platina.core.engine.dialect import CompiledSQL, DialectCapabilities, RemainingMs
 from platina.core.plan.options import Isolation
 from platina.core.planner.commit import DeleteFrom, DeleteRows, InsertRows, UpdateRows
+from platina.core.planner.events import AppendEvents, Bump
+from platina.core.planner.rows import FIRST_VERSION
+from platina.core.planner.upserts import UpsertRows
 from platina.core.schema.entities import ColumnInfo
 from platina.core.schema.mapping import ColumnKind, ColumnType
 from platina.sql.compiler.compiler import Compiler
@@ -104,12 +107,90 @@ class PostgresCompiler(Compiler):
             f"FROM unnest({', '.join(arrays)}) AS v ({names}) WHERE t.{quoted(info.key)} = v.k"
         )
 
+    def upsert(self, statement: UpsertRows, slots: Slots, /) -> str:
+        """A new row takes the values as they are: an increment starts at 0."""
+        info = statement.entity
+        key = info.column(info.key)
+        given = [key, *(column for column, _ in statement.columns), *statement.starts]
+        arrays = ", ".join(self._array(column, slots) for column in given)
+        names = [quoted(column.name) for column in given]
+        sets = [
+            f"{name} = " + (f"t.{name} + EXCLUDED.{name}" if kind == "add" else f"EXCLUDED.{name}")
+            for name, (_, kind) in zip(names[1:], statement.columns, strict=False)
+        ]
+        values = "*"
+        if statement.version is not None:
+            version = quoted(statement.version)
+            names.append(version)
+            values = f"*, {FIRST_VERSION}"
+            sets.append(f"{version} = t.{version} + 1")
+        return (
+            f"INSERT INTO {quoted(info.table)} AS t ({', '.join(names)}) "
+            f"SELECT {values} FROM unnest({arrays}) "
+            f"ON CONFLICT ({quoted(key.name)}) DO UPDATE SET {', '.join(sets)}"
+        )
+
     def delete(self, statement: DeleteRows, slots: Slots, /) -> str:
         *others, last = [self._delete_from(target, slots) for target in statement.targets]
         if not others:
             return last
         parts = ", ".join(f"d{at} AS ({one})" for at, one in enumerate(others))
         return f"WITH {parts} {last}"
+
+    def append_events(self, statement: AppendEvents, /) -> CompiledSQL:
+        """The rows get their ``seq`` in this order: the ``ORDER BY`` runs before the identity
+        column is filled."""
+        rows = statement.rows
+        bumps = [self._bump(at, bump) for at, bump in enumerate(statement.bumps)]
+        bumped = " UNION ALL ".join(
+            f"SELECT {at} AS root, id, version FROM b{at}" for at in range(len(bumps))
+        )
+        roots = {bump.entity.cls: at for at, bump in enumerate(statement.bumps)}
+        waiting = [roots.get(one.info.aggregate) if one.version is None else None for one in rows]
+        columns: list[list[object]] = [
+            [one.info.name for one in rows],
+            [_class_name(one.info.aggregate) for one in rows],
+            [str(one.key) for one in rows],
+            [one.version for one in rows],
+            [one.payload for one in rows],
+        ]
+        version, joined, head = "e.version", "", ""
+        if bumps:
+            columns.append(list(waiting))
+            version = "coalesce(e.version, b.version)"
+            joined = " LEFT JOIN bumped AS b ON b.root = e.root AND b.id = e.aggregate_id"
+            head = f"WITH {', '.join(sql for sql, _ in bumps)}, bumped AS ({bumped}) "
+        names = [
+            "type",
+            "aggregate",
+            "aggregate_id",
+            "version",
+            "payload",
+            *(["root"] * bool(bumps)),
+        ]
+        kinds = ["text", "text", "text", "bigint", "text", "integer"]
+        arrays = ", ".join(f"%s::{kind}[]" for kind, _ in zip(kinds, columns, strict=False))
+        return CompiledSQL(
+            f"{head}INSERT INTO {INTERNAL}.event_log "
+            "(type, aggregate, aggregate_id, aggregate_version, position, payload) "
+            f"SELECT e.type, e.aggregate, e.aggregate_id, {version}, e.n - 1, e.payload::jsonb "
+            f"FROM unnest({arrays}) WITH ORDINALITY AS e ({', '.join(names)}, n){joined} "
+            "ORDER BY e.n",
+            (*(keys for _, keys in bumps), *columns),
+        )
+
+    def _bump(self, at: int, bump: Bump) -> tuple[str, list[object]]:
+        info = bump.entity
+        key = info.column(info.key)
+        if info.version is None:
+            raise TypeError(f"{info.cls.__qualname__} has no version to write")
+        version = quoted(info.version)
+        return (
+            f"b{at} AS (UPDATE {quoted(info.table)} SET {version} = {version} + 1 "
+            f"WHERE {quoted(key.name)} = ANY(%s::{self.type_name(key.type)}[]) "
+            f"RETURNING {quoted(key.name)}::text AS id, {version} AS version)",
+            bound_all(key.type.kind, bump.keys),
+        )
 
     # ------------------------------------------------------------------- the transaction
 
@@ -166,6 +247,10 @@ class PostgresCompiler(Compiler):
     def _array(self, column: ColumnInfo, slots: Slots) -> str:
         slot = slots.take(partial(bound_all, column.type.kind))
         return f"{slot}::{self.type_name(column.type)}[]"
+
+
+def _class_name(cls: type[object]) -> str:
+    return f"{cls.__module__}.{cls.__qualname__}"
 
 
 def _same(value: object) -> object:

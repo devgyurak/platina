@@ -12,10 +12,20 @@ an event holds its aggregate root and the field holding the root's key. ``Entity
 ``.event`` find a class's entry, and a ``KeyError`` for a class not in the map.
 """
 
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
 import pytest
 
 from platina.core.expr.nodes import ServerNow
-from platina.core.schema.entities import ColumnInfo, EntityInfo, EventInfo, RelationInfo
+from platina.core.schema.entities import (
+    ColumnInfo,
+    EntityInfo,
+    EventField,
+    EventInfo,
+    RelationInfo,
+)
 from platina.core.schema.mapping import ColumnType
 from tests.support.seal import entity_classes, seal_modules, shop_module, table_shapes
 
@@ -290,7 +300,26 @@ def test_seal_maps_the_event_to_its_aggregate_root():
     sealed = seal_modules(shop)
     # then
     assert sealed.events == (
-        EventInfo(cls=shop.OrderPaid, aggregate=shop.Order, aggregate_field="order_id"),
+        EventInfo(
+            cls=shop.OrderPaid,
+            name=f"{shop.__name__}.OrderPaid",
+            aggregate=shop.Order,
+            aggregate_field="order_id",
+            fields=(
+                EventField("order_id", UUID, ColumnType("uuid")),
+                EventField("user_id", UUID, ColumnType("uuid")),
+                EventField(
+                    "total",
+                    shop.Money,
+                    None,
+                    parts=(
+                        EventField("amount", Decimal, ColumnType("numeric")),
+                        EventField("currency", str, ColumnType("text")),
+                    ),
+                ),
+                EventField("paid_at", datetime, ColumnType("timestamptz")),
+            ),
+        ),
     )
 
 
