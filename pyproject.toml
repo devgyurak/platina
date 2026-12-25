@@ -34,6 +34,7 @@ dev = [
     # <0.11: tools/freethreaded.py reads the parallel_threads(1) marker this version adds to the
     # tests it runs on one thread; check that before allowing a newer version.
     "pytest-run-parallel>=0.10,<0.11",
+    "pytest-xdist>=3.8",
 ]
 # libpq for development and CI (ADR-0013). Its own group, not `dev`: psycopg-binary has no
 # free-threaded wheel, so `make test-unit-ft` installs the defaults with `--no-group binary`.

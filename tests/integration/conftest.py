@@ -1,7 +1,7 @@
 """Integration fixtures: a database per test on the shared PostgreSQL server, the drivers.
 
-Every test under ``tests/integration`` is marked ``integration``. The template database and
-xdist (design section 11.5) come with #20; until then each test starts from an empty database.
+Every test under ``tests/integration`` is marked ``integration``. A test starts from an empty
+database (``database_dsn``) or from a copy of a filled one (``templates``, design section 11.5).
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from platina.drivers.interface import SessionSource
-from tests.support.database import fresh_database, server_dsn
+from tests.support.database import Templates, fresh_database, server_dsn
 from tests.support.drivers import Drivers, Variant, open_drivers
 
 _HERE = Path(__file__).parent
@@ -29,6 +29,13 @@ def database_dsn() -> Iterator[str]:
     """The conninfo of a fresh, empty database of this test's own; dropped afterwards."""
     with fresh_database(server_dsn()) as dsn:
         yield dsn
+
+
+@pytest.fixture(scope="session")
+def templates() -> Iterator[Templates]:
+    """The databases that several tests get copies of; dropped when the session ends."""
+    with Templates(server_dsn()) as opened:
+        yield opened
 
 
 @pytest.fixture(params=["sync", "async"])

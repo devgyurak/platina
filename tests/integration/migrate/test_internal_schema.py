@@ -17,7 +17,7 @@ from tests.support.internal import (
     role,
     run_script,
 )
-from tests.support.market import Market, moving
+from tests.support.market import Market, fill_market, moving
 
 
 def test_a_new_database_gets_every_step(database_dsn):
@@ -99,6 +99,7 @@ def test_a_version_table_that_lost_its_row_is_named(database_dsn, ask):
 
 def test_a_missing_table_of_the_app_is_not_taken_for_one_of_platina_s(database_dsn):
     # given
+    fill_market(database_dsn)
     market = Market(database_dsn)
     execute(database_dsn, "ALTER TABLE accounts RENAME TO gone")
     # when
@@ -110,6 +111,7 @@ def test_a_missing_table_of_the_app_is_not_taken_for_one_of_platina_s(database_d
 
 def test_a_run_without_the_tables_names_the_command(database_dsn):
     # given
+    fill_market(database_dsn)
     market = Market(database_dsn)
     execute(database_dsn, "DROP SCHEMA platina_internal CASCADE")
     # when
@@ -122,6 +124,7 @@ def test_a_run_without_the_tables_names_the_command(database_dsn):
 
 def test_a_role_without_the_grants_is_told_and_with_them_runs(database_dsn):
     # given
+    fill_market(database_dsn)
     market = Market(database_dsn)
     # when
     with role(database_dsn, name="platina 5%") as (name, dsn):

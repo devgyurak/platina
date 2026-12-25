@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=e8fb0215b863 translation-sha256=0be3f42b98a8 -->
+<!-- i18n: source=docs/design/design.md source-sha256=2322cc58d6eb translation-sha256=a1fbcce8e9e3 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -2073,7 +2073,8 @@ def test_commit_unknown_is_resolved_by_rerun_with_same_run_id(committed):
 ### 11.5 통합 테스트: 실제 PostgreSQL
 
 - docker compose로 PostgreSQL을 띄우고(`make db-up`, 측정은 내구성 프로필 `make db-up-durable`), 테스트 스키마를 적용한 **템플릿 DB**를 한 번 만든다. 각 테스트는 `CREATE DATABASE … TEMPLATE`으로 복제한 DB를 받는다. 트랜잭션 롤백 방식의 격리는 쓰지 않는다. 우리 실행기가 트랜잭션 경계를 직접 소유하기 때문이다.
-- pytest-xdist 워커마다 템플릿을 따로 가져서 병렬 실행한다.
+- pytest-xdist 워커마다 템플릿을 따로 가져서 병렬 실행한다(`make test-int`, 워커 4개. `INT_WORKERS=0`이면 한 프로세스로 돈다). 템플릿은 처음 필요로 하는 테스트가 있을 때 만든다. 빈 데이터베이스나 자기만의 스키마가 필요한 테스트는 그것을 받는다(#20).
+- **동시성 테스트는 자기가 기대는 실행 계획을 밝힌다**([스파이크 0003](../spikes/0003-ssi-internal-tables.md)). 복제본은 템플릿의 통계를 물려받는데, 통계가 있는 작은 테이블은 순차 스캔으로 읽히고 그러면 무관한 쓰기끼리 충돌한다. 이런 테스트는 충분한 행을 넣고 직접 ANALYZE한다.
 - 컴파일러 스냅샷에 저장된 모든 SQL은 통합 단계에서 실제로 `PREPARE`해 문법 오류가 없는지 한 번 더 확인한다.
 - 매트릭스: PR에서는 최신 PostgreSQL 하나, nightly에서는 PG 14~18 전체.
 

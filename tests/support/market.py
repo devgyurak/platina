@@ -49,10 +49,37 @@ ADDRESS: Final = {"user_id": key(1), "city": "Seoul"}
 NAME: Final = {"first_name": "Ada", "last_name": "L"}
 
 
-class Market:
+def fill_market(dsn: str) -> None:
     """The market's tables with a user (1) who has the addresses 11 and 12 and lives at 11, the
     order 21 with items 31 (tea, 1) and 32 (jam, 2), the order 22 with items 33 (tea, 3) and
-    34 (rye, 1), and the accounts 41 (100), 42 (0) and 43 (0, may overdraw).
+    34 (rye, 1), and the accounts 41 (100), 42 (0) and 43 (0, may overdraw)."""
+    with Market(dsn) as market:
+        entities = market.entities
+    create_tables(dsn, entities)
+    apply_internal_schema(dsn)
+    store(
+        dsn,
+        entities,
+        {
+            User: _rows({"id": key(1), **NAME, "default_address_id": key(11), "version": 1}),
+            Address: _rows(
+                {"id": key(11), **ADDRESS, "line1": "1 Main"},
+                {"id": key(12), **ADDRESS, "line1": "2 Side"},
+            ),
+            Order: _rows({"id": key(21), **ORDER}, {"id": key(22), **ORDER}),
+            Item: _rows(
+                _item(31, 21, "tea", 1, 10, 0),
+                _item(32, 21, "jam", 2, 5, 1),
+                _item(33, 22, "tea", 3, 12, 0),
+                _item(34, 22, "rye", 1, 7, 1),
+            ),
+            Account: _rows(_account(41, 100), _account(42, 0), _account(43, 0, overdraft=True)),
+        },
+    )
+
+
+class Market:
+    """The app on a database that ``fill_market`` filled.
 
     Leaving it closes every app it made: a pool that is only collected ends its threads whenever
     that happens, and so in another test."""
@@ -62,27 +89,6 @@ class Market:
         self._made: list[App] = []
         self.app = self.another_app()
         self.entities = self.app.seal().entities
-        create_tables(dsn, self.entities)
-        apply_internal_schema(dsn)
-        store(
-            dsn,
-            self.entities,
-            {
-                User: _rows({"id": key(1), **NAME, "default_address_id": key(11), "version": 1}),
-                Address: _rows(
-                    {"id": key(11), **ADDRESS, "line1": "1 Main"},
-                    {"id": key(12), **ADDRESS, "line1": "2 Side"},
-                ),
-                Order: _rows({"id": key(21), **ORDER}, {"id": key(22), **ORDER}),
-                Item: _rows(
-                    _item(31, 21, "tea", 1, 10, 0),
-                    _item(32, 21, "jam", 2, 5, 1),
-                    _item(33, 22, "tea", 3, 12, 0),
-                    _item(34, 22, "rye", 1, 7, 1),
-                ),
-                Account: _rows(_account(41, 100), _account(42, 0), _account(43, 0, overdraft=True)),
-            },
-        )
 
     def __enter__(self) -> Self:
         return self
@@ -137,7 +143,7 @@ class Market:
     def connected_as(self, dsn: str) -> Market:
         """The same database through another conninfo."""
         other = copy(self)
-        other.app = App(dsn=dsn, modules=["tests.market"])
+        other.app = self.made(App(dsn=dsn, modules=["tests.market"]))
         other.app.seal()
         return other
 

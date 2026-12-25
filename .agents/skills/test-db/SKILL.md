@@ -22,16 +22,17 @@ make db-up-durable   # durable profile
 make db-down      # stop both (the fast one is wiped; the durable volume is kept)
 make db-reset     # down + up
 make db-psql      # psql shell
-make test-int     # integration tests
+make test-int     # integration tests, 4 processes (INT_WORKERS=0: one, for a debugger)
 ```
 
 Integration tests (`tests/integration/`, the `integration` marker applied by its `conftest.py`)
 connect with `PLATINA_TEST_DSN` (default: the fast profile,
-`postgresql://platina:platina@localhost:26432/platina`) and get one empty database per test
-(`CREATE DATABASE`, dropped `WITH (FORCE)` afterwards); each test creates its own tables. The
-server is shared, so tests never touch other databases. Still to come (#20): a migrated template
-cloned per test (`CREATE DATABASE ... TEMPLATE`, design section 11.5), a template per
-pytest-xdist worker, and the nightly PostgreSQL 14-18 matrix.
+`postgresql://platina:platina@localhost:26432/platina`) and get one database per test,
+dropped `WITH (FORCE)` afterwards: an empty one (`database_dsn`), or a copy of a template that is
+filled once per pytest-xdist worker (`templates.copy(fill)`, `CREATE DATABASE ... TEMPLATE`,
+design section 11.5). The server is shared, so tests never touch other databases. A run that was interrupted or
+killed can leave `platina_test_*` databases behind; `make db-reset` clears them. Still to come: the
+nightly PostgreSQL 14-18 matrix (#38).
 
 ## Troubleshooting
 - `connection refused` -> `docker compose ps`; port clash -> stop the other service or change the

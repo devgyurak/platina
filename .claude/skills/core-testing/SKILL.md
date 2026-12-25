@@ -18,6 +18,7 @@ State the property, generate the inputs, assert it holds. Examples the design na
   an FK or unique constraint.
 Strategies go in `tests/support/strategies.py` (create it with the first law): keep them small,
 bounded and deterministic in shape. Re-run a failure with `--hypothesis-seed=<seed>`.
+`tests/conftest.py` turns the deadline of an example off: a busy machine is no counterexample.
 
 ## Engine replay with fault injection
 The engine is a generator `Generator[Command, Reply, RunResult]`. A replay helper in

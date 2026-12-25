@@ -2074,7 +2074,8 @@ def test_commit_unknown_is_resolved_by_rerun_with_same_run_id(committed):
 ### 11.5 Integration tests: real PostgreSQL
 
 - Start PostgreSQL with docker compose (`make db-up`; measurements on the durable profile, `make db-up-durable`) and create a **template DB** with the test schema applied, once. Each test gets a DB cloned with `CREATE DATABASE … TEMPLATE`. Isolation by transaction rollback is not used, because our runner owns the transaction boundaries itself.
-- Each pytest-xdist worker has its own template, for parallel execution.
+- Each pytest-xdist worker has its own template, for parallel execution (`make test-int`, 4 workers; `INT_WORKERS=0` runs in one process). A template is made when the first test asks for it, so a test that needs an empty database, or a schema of its own, gets that instead (#20).
+- **A concurrency test states the plan it relies on** ([spike 0003](../spikes/0003-ssi-internal-tables.md)): a copy inherits the template's statistics, and a small analyzed table is read by a sequential scan, which makes unrelated writes conflict. Such a test loads enough rows and analyzes them itself.
 - Every SQL statement stored in the compiler snapshots is actually `PREPARE`d in the integration stage to double-check that there are no syntax errors.
 - Matrix: one latest PostgreSQL on PRs, all of PG 14 to 18 nightly.
 
