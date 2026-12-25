@@ -66,6 +66,16 @@ class Drivers(Protocol):
 
 
 @contextmanager
+def collecting_nothing() -> Iterator[None]:
+    """No garbage collection in the block, which would close connections that nobody closed."""
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
+@contextmanager
 def open_drivers(variant: Variant) -> Iterator[Drivers]:
     """A ``Drivers`` of ``variant``; every driver it opened is closed on exit."""
     with ExitStack() as stack:
