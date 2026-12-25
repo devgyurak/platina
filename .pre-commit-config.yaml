@@ -25,6 +25,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^src/
+      - id: syncgen
+        name: generated sync modules up to date
+        entry: uv run python -m tools.syncgen --check
+        language: system
+        pass_filenames: false
+        files: ^(src/platina/.*/(async|sync)_\.py|tools/syncgen\.py)$
       - id: agentsync
         name: agent config in sync with .agents/
         entry: uv run python -m tools.agentsync --check

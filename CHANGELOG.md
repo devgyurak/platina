@@ -536,8 +536,14 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   batch - and decides retries, the `timeout=` budget and whether a lost commit took effect, without
   I/O. New exceptions `RunTimeout` (ADR-0008) and `OutcomeUnknown`, which carries the run ID when
   nobody could tell whether the run committed (ADR-0008 Decision 6 amended). A `RelationNotLoaded`
-  shows what the use case declared. No runner drives the engine yet (#19); caller keys come with
+  shows what the use case declared. Caller keys come with
   #22, and a use case that emits an event is refused until #23.
+- The runners (#19): `drive_async` and `drive_sync` send the engine's commands through a driver,
+  keep the run's deadline and hold a cancellation back while a commit or a rollback runs. The sync
+  runner and the sync psycopg driver are generated from their async sources by
+  `tools/syncgen.py` (`make sync-gen`, `make sync-check`). `session()` of a driver takes
+  `max_wait`, a lost connection makes the pool replace its idle ones, and a cancelled load ends on
+  the server too. New runtime dependency: anyio.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

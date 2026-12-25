@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=0289b05ba2fe translation-sha256=dfa6e138fdec -->
+<!-- i18n: source=docs/workflow.md source-sha256=71519485e3cc translation-sha256=33e193fc76ca -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -112,6 +112,7 @@ free-threaded 3.14t의 단위 테스트(`make test-unit-ft`), 통합 테스트. 
 | 테스트 규칙: GWT, 제어 흐름 금지 (T1xx-T3xx) | `tools/guards` | 위와 같음 |
 | 언어: 영어 + 번역, 양방향 낡음 감지 (L1xx/L2xx) | `tools/guards` | 위와 같음 |
 | `main` / `develop` 푸시 금지 | `tools/hooks/pre_push.py` (git pre-push, `make hooks-install`) | 훅을 설치한 클론의 모든 푸시 |
+| 생성된 동기 모듈(실행기와 psycopg 드라이버의 `sync_.py`)이 낡음 | `tools/syncgen.py --check` | `make sync-check`, pre-commit, CI |
 | 에이전트 설정 어긋남 | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
 | DB 의미 | 실제 PostgreSQL 위의 pytest | `make test-int`, CI |
 | free-threaded CPython에서의 스레드 안전성: 3.14t에서 단위 테스트를 테스트마다 8개 스레드로 실행(pytest-run-parallel), 실행 전후에 GIL이 켜져 있거나, `thread_unsafe(reason=...)` 없이 한 스레드로 돈 테스트가 있거나, 경고가 기록됐거나, ADR-0002의 카운터 테스트가 통과하지 않았거나, 안전하지 않은 `n += 1` 대조 카운터에서 경합이 보이지 않으면 실패 | `tools/freethreaded.py` | `make test-unit-ft`, CI |

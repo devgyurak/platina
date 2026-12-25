@@ -600,7 +600,7 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | An `@invariant` of a written row returns `False` when the step returns ([ADR-0016](../adr/0016-when-an-invariant-runs.md)) | `InvariantViolation`, not retried; an exception the method raises passes through |
 | 23503 / 23001 foreign-key violation (a row still references a deleted one, or a hand-passed key points at no row) | `ForeignKeyViolation`, a `DatabaseError`, not retried ([ADR-0010](../adr/0010-writes-beyond-set.md)) |
 | Overlap between a set change and a row change in the same use case (not the cascade of a delete, which the planner resolves, [ADR-0010](../adr/0010-writes-beyond-set.md)) | `IntraUsecaseConflict` |
-| Cancellation (client disconnect, an outer cancel scope) | Rollback if loading or computing. The commit batch is shielded and runs to completion |
+| Cancellation (client disconnect, an outer cancel scope) | Rollback if loading or computing; a statement that is running is ended on the server too. The commit batch is shielded and runs to completion |
 
 #### Spring/JPA mapping
 
@@ -932,10 +932,10 @@ Every message has the same layout ([ADR-0006](../adr/0006-exception-fields-and-r
 
 ```python
 async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
-    run_id = RunId.caller(idempotency_key) if idempotency_key else RunId.auto()
-    async with driver.session() as session:                # a pooled autocommit connection (ADR-0013)
-        return await drive_async(run_usecase(bound, run_id, policy, PG), session)
-    # the engine (§10.5) issues commands, and drive_async shields the commit batch and rollback sections
+    engine = run_usecase(record, arguments, run_id, settings, real_sources(), entities, dialect)
+    return await drive_async(engine, driver, usecase=record.name, budget=settings.budget)
+    # the engine (§10.5) issues commands; drive_async lends itself a pooled autocommit connection
+    # (ADR-0013) and shields the commit batch and rollback
 ```
 
 ### Resolving the function color problem
@@ -1489,7 +1489,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 
 **Driver: psycopg 3.3+ only**
 - Rationale: it provides both sync and async interfaces (required to keep the sync runner first-class) and supports pipeline mode, COPY and t-strings. asyncpg is fast but async-only, so a sync runner cannot be built on it.
-- Dependency: `psycopg[pool]>=3.3`, without a bundled libpq: an application installs `psycopg[binary]` or a system libpq 14+ ([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
+- Dependency: `psycopg[pool]>=3.3`, without a bundled libpq: an application installs `psycopg[binary]` or a system libpq 14+ ([ADR-0013](../adr/0013-psycopg-driver-replies.md)). The runners add `anyio` (#19).
 
 **MySQL: support planned, timing undecided**
 - Decision: we plan to add a MySQL (and MariaDB) dialect on top of the compiler's dialect layer. The timing will be decided after the PostgreSQL implementation stabilizes.
@@ -1753,30 +1753,37 @@ def attempt_once():
 
 ```python
 # runners/async_.py  (shell: the loop that turns commands into IO; it reports facts, it decides nothing)
-async def drive_async(gen, session, deadline):
-    reply = None
-    while True:
-        try:
-            cmd = gen.send(reply)
-        except StopIteration as stop:
-            return stop.value
-        if cmd.bounded and deadline.reached(by=cmd_end(cmd)):  # the Command says whether; Sleep ends at now + seconds
-            reply = DeadlineReached()
-            continue
-        if isinstance(cmd, (CommitBatch, Rollback)):
-            with anyio.CancelScope(shield=True):              # commit batch and rollback cannot be cut off by cancellation
-                reply = await execute(session, cmd, deadline.remaining_ms())   # binds the set_config slot
-        elif isinstance(cmd, Sleep):
-            reply = await anyio.sleep(cmd.seconds)
-        else:
-            reply = await execute(session, cmd, deadline.remaining_ms())
-        # execute() gets the driver's reply (Completed / Failed / Lost, ADR-0013) and passes facts only,
-        # the engine classifies them: a Failed becomes StatementFailed(results=...,
-        # error=database_error(reply.fault, usecase=...), deadline_passed=deadline.passed());
-        # a Lost becomes the connection-lost fact (CommitUnknown in the commit batch)
+async def drive_async(engine, source, *, usecase, budget=None):
+    held = _AsyncHeldSession(source, usecase, Deadline(budget))   # the budget counts from here
+    try:
+        command = next(engine)
+        while True:
+            reply = await held.answer(command)
+            try:
+                command = engine.send(reply)
+            except StopIteration as stop:
+                return stop.value
+    finally:
+        engine.close()
+        await held.release()                                  # shielded too; the driver rolls back what is still open
+
+# held.answer(command)
+if deadline.stops(command):                                   # the Command says whether a deadline applies; a Sleep ends at now + seconds
+    return DeadlineReached()
+if isinstance(command, Sleep):
+    await sleep(command.seconds)
+    return Ran()
+session = ...                                                 # the one of the run, or a new one after a lost connection; no connection to be had is ConnectionLost
+statements = deadline.bind(command.statements)                # the remaining milliseconds
+if isinstance(command, (CommitBatch, Rollback)):
+    with shielded():                                          # an anyio cancellation arrives after it
+        reply = await session.pipeline(statements)
+else:
+    reply = await session.pipeline(statements)
+return facts(reply)                                           # Completed / Failed / Lost (ADR-0013) -> Ran / StatementFailed / ConnectionLost
 ```
 
-In the runner sketch, `execute` stands for the translation from the driver's reply (ADR-0013) to the engine's facts: the driver never raises for a statement error, so the runner has no `except psycopg.Error`; the replies above are #17's, and #19 writes both loops.
+The driver never raises for a statement error, so the runner has no `except psycopg.Error`; `facts` types each fault with `database_error(fault, usecase=...)` and adds whether the deadline had passed.
 
 - **What the engine decides beyond the sketch** (#17). A `RelationNotLoaded` the use case raises gets the use case and what each parameter declared for that entity (§4.13). A run that is cancelled closes the generator, which asks for nothing more: the session's release rolls back. `Now`, new IDs and the jitter come from three functions the runner passes (`Sources`). An emitted event is refused with a `UsageError` until #23 stores events.
 - **When the outcome itself cannot be read** (#17; ADR-0008 Decision 6): `ResolveClaim` is tried up to 8 times, with waits of up to 100 ms doubling to 5 s and full jitter, not bounded by the deadline. If none is answered the run ends with `OutcomeUnknown`, which carries the run ID: it took effect once or not at all, and a retry under a new ID could repeat it. A `FreshLsn` that fails is no error, because the run is committed: the token's position is `None`, and a query that is given such a token reads from the primary.
@@ -1785,7 +1792,10 @@ In the runner sketch, `execute` stands for the translation from the driver's rep
 - **The runner never catches a driver exception.** The driver (`platina.drivers`) returns one reply per round trip: every statement ran, statement *i* failed (the ones before it ran, the ones after it did not), or the connection was lost or left unclean and is closed (a present result proves its statement ran, a missing one proves nothing). The engine reads the commit outcome off it, checking the `COMMIT` result's tag (`COMMIT` in an aborted transaction answers `ROLLBACK`). Errors are mapped by `platina.drivers.errors.database_error`, to which the runner passes the use case ([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - **Cancellation points are explicit.** Only the places where the engine yields can be cancelled.
 - **The engine can be tested without a DB.** Just `send` prepared replies (§11.4).
-- The runner code itself, in the same way as psycopg, keeps `async_.py` as the source and generates `sync_.py` by AST transformation. Humans do not maintain two copies.
+- The runner code itself, in the same way as psycopg, keeps `async_.py` as the source and generates `sync_.py`; the psycopg driver's two variants too. Humans do not maintain two copies. `tools/syncgen.py` works on tokens instead of the AST, which would lose the comments (#19); `make sync-gen` writes the modules and `make check` fails when one is out of date.
+- **The shield holds back anyio's cancellation only** (#19). A native `task.cancel()` interrupts the commit batch: psycopg cancels the statement, and the transaction still commits as a whole or not at all, which the caller of a cancelled run cannot tell either way.
+- **A cancelled load ends on the server too** (#19). A cancelled anyio scope interrupts every `await` in it, so psycopg's own clean-up would be cut off as well, and the statement would run on in its open transaction. From the moment psycopg starts to clean up, the driver shields the rest of the round trip, for at most 2 seconds: after them the connection is closed, because a network that does not answer must not hold the caller. A native `task.cancel()` in the middle of the clean-up is not held back: it closes the connection, and the statement runs until it ends, or until the `statement_timeout` of a run with a budget.
+- **A lost connection makes the pool replace its idle ones** (#19): after a failover they are usually gone too, and each would cost the engine one of its tries to find out whether a commit took effect. They are dropped without being asked, since asking takes as long as the network does. Losses of connections that were lent before that do not repeat it.
 
 ### 10.6 SQL compiler: immutable AST + dialect capabilities
 

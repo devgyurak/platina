@@ -16,20 +16,26 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import time
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal, LiteralString
 
+import anyio
 import psycopg
 from psycopg.rows import TupleRow
 
 from platina.drivers.interface import AsyncSession, Reply, SessionUnavailable
 from platina.drivers.psycopg import AsyncPsycopgDriver
+from platina.drivers.psycopg._interrupt import InterruptibleConnection, interruptible
+from tests.support.network import Network, network_to
 from tests.support.statements import BACKEND_PID, SQL, first_value
 
 _BOUND: Final = 10.0  # seconds; a bound against hanging, never a timing assertion
 _TAKE_LOCK: Final = SQL("SELECT pg_advisory_lock(1)")
-_WAITING: Final = (
-    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND pid = %s"
+_WAITING: Final = "SELECT count(*) FROM pg_locks WHERE NOT granted AND pid = %s"
+_IDLE_IN_TRANSACTION: Final = (
+    "SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction' AND pid = %s"
 )
 
 
@@ -46,24 +52,45 @@ class CancelledPipeline:
     next_reply: Reply
 
 
-def cancel_pipeline_waiting_on_lock(dsn: str) -> CancelledPipeline:
+type How = Literal["task", "scope"]
+"""``task.cancel()``, once; or an anyio scope, which cancels every ``await`` inside it."""
+
+
+def cancel_pipeline_waiting_on_lock(dsn: str, how: How) -> CancelledPipeline:
     """Cancel a pipeline blocked on an advisory lock; then open the next session."""
     with psycopg.connect(dsn, autocommit=True) as holder:
         holder.execute("SELECT pg_advisory_lock(1)")
-        return asyncio.run(_scenario(dsn))
+        return asyncio.run(_scenario(dsn, how, _take_lock, _until_waiting))
 
 
-async def _scenario(dsn: str) -> CancelledPipeline:
+def cancel_copy_waiting_on_lock(dsn: str, how: How) -> CancelledPipeline:
+    """The same with a COPY into the table ``items``, which is locked."""
+    with psycopg.connect(dsn) as holder:
+        holder.execute("LOCK TABLE items")
+        return asyncio.run(_scenario(dsn, how, _copy_items, _until_waiting))
+
+
+def cancel_while_computing(dsn: str, how: How) -> CancelledPipeline:
+    """The same with a session that runs nothing, in an open transaction."""
+    return asyncio.run(_scenario(dsn, how, _begin_and_compute, _until_in_transaction))
+
+
+type _Work = Callable[[AsyncSession], Awaitable[Reply]]
+type _Until = Callable[[psycopg.AsyncConnection[TupleRow], int], Awaitable[None]]
+
+
+async def _scenario(dsn: str, how: How, work: _Work, until: _Until) -> CancelledPipeline:
     async with (
         AsyncPsycopgDriver(dsn, max_size=1, timeout=_BOUND) as driver,
         await psycopg.AsyncConnection.connect(dsn, autocommit=True) as observer,
     ):
         started: asyncio.Future[int] = asyncio.get_running_loop().create_future()
-        task = asyncio.create_task(_take_lock(driver, started))
+        scope = anyio.CancelScope()
+        task = asyncio.create_task(_in_session(driver, started, scope, work))
         async with asyncio.timeout(_BOUND):
             cancelled_pid = await started
-            await _until_waiting(observer, cancelled_pid)
-        task.cancel()
+            await until(observer, cancelled_pid)
+        _CANCEL[how](task, scope)
         outcome = await _outcome(task)
         async with asyncio.timeout(_BOUND), driver.session() as session:
             next_pid = await _pid(session)
@@ -71,15 +98,52 @@ async def _scenario(dsn: str) -> CancelledPipeline:
     return CancelledPipeline(outcome, cancelled_pid, next_pid, next_reply)
 
 
-async def _take_lock(driver: AsyncPsycopgDriver, started: asyncio.Future[int]) -> Reply:
-    async with driver.session() as session:
-        started.set_result(await _pid(session))
-        return await session.pipeline([_TAKE_LOCK])
+_CANCEL: Final[Mapping[How, Callable[[asyncio.Task[Reply], anyio.CancelScope], object]]] = {
+    "task": lambda task, _: task.cancel(),
+    "scope": lambda _, scope: scope.cancel(),
+}
+
+
+async def _take_lock(session: AsyncSession) -> Reply:
+    return await session.pipeline([_TAKE_LOCK])
+
+
+async def _copy_items(session: AsyncSession) -> Reply:
+    return await session.copy_in(SQL("COPY items (id, qty) FROM STDIN"), [(2, 1)])
+
+
+async def _begin_and_compute(session: AsyncSession) -> Reply:
+    reply = await session.pipeline([SQL("BEGIN"), SQL("SELECT 1")])
+    await anyio.sleep(60)
+    return reply
+
+
+async def _in_session(
+    driver: AsyncPsycopgDriver,
+    started: asyncio.Future[int],
+    scope: anyio.CancelScope,
+    work: _Work,
+) -> Reply:
+    with scope:
+        async with driver.session() as session:
+            started.set_result(await _pid(session))
+            return await work(session)
+    raise asyncio.CancelledError  # what ``scope`` caught
 
 
 async def _until_waiting(observer: psycopg.AsyncConnection[TupleRow], pid: int) -> None:
+    await _until(observer, _WAITING, pid)
+
+
+async def _until_in_transaction(observer: psycopg.AsyncConnection[TupleRow], pid: int) -> None:
+    await _until(observer, _IDLE_IN_TRANSACTION, pid)
+
+
+async def _until(
+    observer: psycopg.AsyncConnection[TupleRow], query: LiteralString, pid: int
+) -> None:
     while True:
-        cursor = await observer.execute(_WAITING, (pid,))
+        cursor = await observer.execute(query, (pid,))
         row = await cursor.fetchone()
         if row is not None and row[0] > 0:
             return
@@ -112,6 +176,25 @@ class CancelledOpen:
         """The driver exception behind a ``SessionUnavailable`` from ``session()``."""
         assert isinstance(self.session_error, SessionUnavailable), repr(self.session_error)
         return self.session_error.fault.cause
+
+
+def outlast_the_grace() -> BaseException | Reply:
+    """A round trip whose own deadline passes, as it does when a cancelled one is not answered in
+    time and anyio takes the cancellation for one of that deadline."""
+
+    async def scenario() -> BaseException | Reply:
+        conn = object.__new__(InterruptibleConnection)
+
+        async def round_trip() -> Reply:
+            scope = conn.round_trip
+            assert scope is not None
+            scope.deadline = anyio.current_time()
+            await anyio.sleep(60)
+            raise AssertionError("the deadline had passed")
+
+        return await _outcome(asyncio.ensure_future(interruptible(conn, round_trip)))
+
+    return asyncio.run(scenario())
 
 
 def cancel_driver_open() -> CancelledOpen:
@@ -160,3 +243,26 @@ async def _session_error(driver: AsyncPsycopgDriver) -> BaseException | None:
             return None
     except (TimeoutError, SessionUnavailable) as error:
         return error
+
+
+def cancel_on_a_network_that_does_not_answer(dsn: str, how: How) -> tuple[bool, float]:
+    """Cancel a pipeline whose server cannot be reached any more: whether the cancellation
+    arrived, and after how many seconds."""
+    with network_to(dsn) as network:
+        return asyncio.run(_unanswered(network, how))
+
+
+async def _unanswered(network: Network, how: How) -> tuple[bool, float]:
+    async with AsyncPsycopgDriver(network.dsn, timeout=_BOUND) as driver:
+        started: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        scope = anyio.CancelScope()
+        task = asyncio.create_task(_in_session(driver, started, scope, _take_lock))
+        await started
+        network.stop_answering()
+        await asyncio.sleep(0.05)  # the statement is on its way
+        began = time.monotonic()
+        _CANCEL[how](task, scope)
+        outcome = await _outcome(task)
+        seconds = time.monotonic() - began
+        network.close()  # so that the pool need not wait for it either
+        return isinstance(outcome, asyncio.CancelledError), seconds

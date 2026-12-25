@@ -37,8 +37,9 @@ been wrong on paper (design section 9), so prefer a measurement over an argument
    READ COMMITTED transaction. Outside SERIALIZABLE, consumer checkpoints (REPEATABLE READ) and job
    leases (READ COMMITTED) are updated as design section 8.4 describes; `run_claim`, `run_result`
    and the outbox log are never updated.
-4. **Cancellation.** The commit batch and rollback run under `anyio.CancelScope(shield=True)` in
-   the runner. Cancellation during load or computation rolls back. Never swallow the cancellation
+4. **Cancellation.** The commit batch, the rollback and the return of a connection run under
+   `platina.drivers.shield.shielded()`. Cancellation during load or computation rolls back, and
+   the driver ends the running statement on the server (`drivers/psycopg/_interrupt.py`). Never swallow the cancellation
    exception; every acquired connection is released on every path.
 5. **Pipeline semantics.** A load stage is one pipeline round trip; the commit batch (writes,
    inline projections, outbox, run result, `pg_current_xact_id()`, `COMMIT`,

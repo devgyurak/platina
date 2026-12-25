@@ -117,6 +117,7 @@ repository files.
 | Test rules: GWT, zero control flow (T1xx-T3xx) | `tools/guards` | same |
 | Language: English + translations, stale in either direction (L1xx/L2xx) | `tools/guards` | same |
 | No push to `main` / `develop` | `tools/hooks/pre_push.py` (git pre-push, `make hooks-install`) | every push from a clone with the hooks installed |
+| Generated sync modules (`sync_.py` of the runners and the psycopg driver) out of date | `tools/syncgen.py --check` | `make sync-check`, pre-commit, CI |
 | Agent config drift | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
 | Database semantics | pytest on real PostgreSQL | `make test-int`, CI |
 | Thread safety on free-threaded CPython: unit tests on 3.14t, each on 8 threads (pytest-run-parallel), failing when the GIL is on before or after the run, a test ran on one thread without `thread_unsafe(reason=...)`, a warning was recorded, ADR-0002's counter test did not pass, or an unsafe `n += 1` control counter showed no race | `tools/freethreaded.py` | `make test-unit-ft`, CI |
