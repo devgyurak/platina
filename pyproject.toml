@@ -23,6 +23,9 @@ dependencies = ["anyio>=4.8", "psycopg[pool]>=3.3"]
 # `platina migrate` and the drift check (design section 8.5). 1.19.2 is the first Alembic whose
 # autogenerate can compare the names of CHECK constraints (ADR-0017).
 migrate = ["alembic>=1.19.2", "sqlalchemy>=2.0.44"]
+# `platina.testing.plugin` and `.strategies` (design section 11.11); the plugin creates the tables
+# with the schema tooling.
+testing = ["platina[migrate]", "pytest>=9.0", "hypothesis>=6.170"]
 
 [project.scripts]
 platina = "platina.cli:main"

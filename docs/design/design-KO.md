@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=4adacc955fab translation-sha256=b81dbc0685ae -->
+<!-- i18n: source=docs/design/design.md source-sha256=bcc3d7e0fbc8 translation-sha256=a672aaf6756c -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -888,7 +888,7 @@ def test_alias_of_moved_snapshot_is_rejected():
 
 # Repository 테스트: 생성 SQL 스냅샷 (DB 없음)
 def test_summaries_sql(snapshot):
-    assert orders.summaries(user_id=uid).compile() == snapshot
+    assert compiled(app, orders.summaries(user_id=uid)).sql == snapshot
 
 # 통합 테스트: 실제 PostgreSQL + 왕복 예산
 async def test_pay_roundtrips(app_with_db):
@@ -896,7 +896,9 @@ async def test_pay_roundtrips(app_with_db):
         await app_with_db.run(pay.bind(order=..., wallet=...))
 ```
 
-- `r.updated(entity)`는 컬럼으로 - 임베디드 값의 일부라면 경로로 - 인덱싱하고, 컬럼을 키로 하는 dict와 비교하지 않는다: `Column`은 해시할 수 없다(§8.2). 그 실제 형태는 #27에서 정한다.
+- `r.updated(entity)`는 컬럼으로 - 임베디드 값의 일부라면 경로로 - 인덱싱하고, 컬럼을 키로 하는 dict와 비교하지 않는다: `Column`은 해시할 수 없다(§8.2). 증가분은 `Add(amount)`로 읽힌다. 통째로 쓴 값의 일부는 그 값에서 읽는다. 단계가 쓰지 않은 컬럼은 무엇을 썼는지 나열하는 `UsageError`다(`Order.status in r.updated(order)`는 오류 없이 묻는다). `r.updated(order).operations == [...]`는 한 행의 모든 쓰기를 비교하고, `r.written`은 단계가 쓰는 모든 행이므로 `r.written == [order]`는 다른 것이 바뀌지 않았다는 뜻이다(#27).
+- `r.updated(row)`와 `r.removed(row)`는 로드한 행을 클래스와 키로 찾으므로, 넘겨준 stub으로 물으면 된다. `r.inserted(Item)`은 새 행들을 루트의 키와 함께 준다.
+- `contents(order)`는 행을 로드된 관계까지 담은 `dict`로 준다. `==`가 하지 않는 깊은 비교다(ADR-0003). `compiled(app, query)`는 쿼리나 행 집합의 SQL을 DB 없이 준다. 둘 다 `Add`와 함께 `platina.testing`에 있다.
 
 ### 4.13 에러 메시지 예시
 
@@ -1054,7 +1056,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - 바로잡은 점: 이전 근거("SQLAlchemy의 Session·identity map과 충돌")는 틀렸다. Session은 ORM 계층의 것이고 Core에는 없다. 리뷰에서 이 점이 지적돼 근거를 다시 세웠고, 그 과정에서 스키마 도구를 Core에 맡기는 혼합안으로 결정이 바뀌었다.
 
 **이름: Platina**
-- 결정: 패키지·import 이름 `platina`, CLI도 `platina`. 선택 extra는 `platina[migrate]`, 공식 플러그인은 `platina-pydantic`, `platina-saga`.
+- 결정: 패키지·import 이름 `platina`, CLI도 `platina`. 선택 extra는 `platina[migrate]`와 `platina[testing]`(#27), 공식 플러그인은 `platina-pydantic`, `platina-saga`.
 - 근거: platina는 백금이 처음 유럽에 알려질 때의 스페인어 이름("작은 은")이다. 백금의 성질 세 가지가 설계와 겹친다.
   - **반응하지 않는 귀금속**: 산에도 잘 녹지 않고 녹슬지 않는다. 도메인 코드는 DB와 반응하지 않는다(순수 함수).
   - **촉매**: 반응을 일으키지만 자신은 소모되거나 변하지 않는다. ORM이 트랜잭션을 돌려도 도메인은 그대로 남는다.
@@ -1258,7 +1260,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - 엔티티는 타입 수준에서 해시 가능하다(`frozen_default=True`. 이것이 없으면 `{order}`에 대해 pyright와 mypy의 판단이 갈린다).
   - 규칙: 런타임 규칙(스파이크 9.4의 데이터를 바탕으로 #54에서 결정, ADR-0003 Decision 4): 동등성은 엔티티 타입과 컬럼 값만 비교한다(임베디드 값 포함. 관계와 로드 상태는 비교하지 않으므로, 같은 값을 가진 stub과 로드된 스냅샷은 같고, 한 행을 두 경로로 로드한 두 스냅샷도 같다). 아직 값이 없는 컬럼(새 엔티티의 서버 기본값, `version`, `identity` 키, 생성한 owned 자식의 부모 키)은 양쪽 모두 값이 없을 때만 같다. 해시는 엔티티 타입과 기본 키다(owned 자식의 부모 키는 결코 그 일부가 아니다: #76). ref는 `UnloadedReference`를 내고, `identity` 키를 가진 새 엔티티는 커밋 전에 해시가 없으며(`UsageError`), chain 뷰는 최신 상태를 비교하고, 이동된 별칭은 `MovedSnapshotAccess`를 낸다. `version`은 컬럼이고 owned 자식이 바뀌면 루트의 버전이 올라가므로, 한 행의 커밋 전과 후의 두 스냅샷은 다르다.
   - 이유: 정체성 동등성(타입과 키, Django와 Rails)은 기각했다. 변경 뒤에도 `assert before == after`가 통과해 버린다.
-  - 규칙: `==`는 자식을 비교하지 않는다. 집계 전체의 비교는 테스트 키트 헬퍼다(#27).
+  - 규칙: `==`는 자식을 비교하지 않는다. 집계 전체의 비교는 테스트 키트 헬퍼다(`platina.testing.contents`, #27).
   - 대가: 남는 대가: `identity` 키 새 엔티티는 커밋 전에 set 원소나 dict 키가 될 수 없고, 값이 같은 두 새 엔티티는 같다고 비교되므로, 엔진과 플래너는 새 행을 `==`가 아니라 객체 정체성으로 구별한다.
 - **owned 자식의 키는 부모가 채운다**(#49): 자식은 이 키를 자신의 필드 지정자 `parent_fk(lambda: Order)`(최종 이름, #9)로 선언하고, 이 키는 생성자 파라미터가 아니며, 부모가 `Order.items.add(Item(...))`로 공급한다. owned가 아닌 관계의 자식은 평범한 필수 파라미터인 `fk(lambda: Order)`를 그대로 쓴다. `fk`에 플래그를 다는 방식(`fk(..., parent=True)`)은 기각했다: 지정자 하나가 두 가지를 뜻하게 되므로 이름을 달리한다("설정으로 의미를 바꾸지 않는다"). 근거: 스파이크 0002에서 모든 owned 자식이 부모 키를 손으로 넘겼고, 한 부모에 다른 부모의 키를 가진 자식을 추가해도 두 체커가 모두 받아들였다. 파라미터가 없으면 새 자식을 다른 부모의 키로 만들 수 없다("감지보다 제거"). [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)이 두 체커에서 확인했다.
 - 새 루트의 owned 자식은 `insert(t, Transfer.legs.add(...), ...)`로 쓰고, owned가 아닌 관계에는 `add`가 없다(#60에서 결정, [ADR-0010](../adr/0010-writes-beyond-set.md)). seal은 `owns_many`, `parent_fk`, `aggregate_root=True`를 서로 대조해 검사한다([ADR-0010](../adr/0010-writes-beyond-set.md)).
@@ -1619,7 +1621,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
   - 종료 조건: [스파이크 0002](../spikes/0002-use-cases-on-paper.md)의 유스케이스 6(주문 병합, 루트 삭제), 8(계좌 이체, 새 루트 INSERT), 9(프로필 편집)가 PostgreSQL 위 통합 테스트로 로드 배치 1회와 커밋 배치 1회 안에서, 재시도와 실행 ID를 갖춘 SERIALIZABLE로 통과한다.
   - 그것이 막고 있는 구현 이슈보다 먼저: #49와 #51을 위한 타입 스파이크(완료: [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md))와 #9의 비교 결정을 위한 타입 스파이크([스파이크 0008](../spikes/0008-null-comparison-shapes.md)); 결정 #48, #54, #57, #58, #59, #60, #61, #63, #76, #91과 #48, #57, #59, #60의 형태를 위한 별도 타입 스파이크(완료: [스파이크 0007](../spikes/0007-phase-1a-type-shapes.md); 메인테이너가 2026-11-26에 `owns_many`, 새 루트의 owned 자식에 대한 후보 B, `Entity.where`의 필수 술어를 정했다. 첫 번째 후속 ADR인 [ADR-0010](../adr/0010-writes-beyond-set.md)(2026-11-26 수락, `.set` 너머의 쓰기, #57과 #60)은 §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12를 바꾸고 1a 종료 조건의 유스케이스 6, 8, 9를 막고 있다. 두 번째인 [ADR-0011](../adr/0011-row-set-loads.md)(2026-11-26 수락됨, #59)은 §4.7과 §8.2의 의존 로드를 바꾸고, 상수 술어를 쓴 부분 `.where` 로드는 유지한다), 그리고 이 결정들이 요구하는 ADR(그중 하나는 #61의 실행 예산); #65 이후의 ADR-0007; #63이 스키마를 고정하기 전에 실행 ID 테이블의 정리 비용(#72). 이 결정들이 구현 이슈에 더하는 것은 각 결정을 따른다.
   - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. (#23 전까지는 이벤트를 내는 유스케이스를 실행할 때 거부했다.)
-- **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27), §9.5 측정(#28), 테스트로서의 문서 예제(#29). 종료 조건: 도입 3단계(§6).
+- **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27, 완료), §9.5 측정(#28), 테스트로서의 문서 예제(#29). 종료 조건: 도입 3단계(§6).
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름. 완료: 스파이크 0002의 유스케이스 3과 5가 PostgreSQL에서 통과한다), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
   - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24, `--existing`).
@@ -2011,7 +2013,8 @@ ChangeSet과 플래너는 "법칙"으로 테스트한다. 예제 몇 개가 아�
 
 ```python
 from hypothesis import given, strategies as st
-from platina.testing.strategies import snapshots, steps, changesets, fk_schemas, load_plans
+from platina.testing.strategies import snapshots
+from tests.support.strategies import steps, changesets, fk_schemas, load_plans
 from tests.support.laws import (
     apply_sequentially, executed_stage_counts, read_through_moved_alias,
     replay_on_reference, run_chain,
@@ -2119,10 +2122,10 @@ def test_commit_unknown_is_resolved_by_rerun_with_same_run_id(committed):
 async def test_write_skew_is_prevented(app_with_db):
     """당직 의사가 최소 1명은 남아야 한다는 규칙. 두 명이 동시에 빠지려 할 때."""
     # given
-    both_loaded = Barrier(2)
+    both_loaded = asyncio.Barrier(2)
 
     async def go_off(doctor_id):
-        async with app_with_db.pause_after_load(barrier=both_loaded):   # 로드 후 대기 지점
+        with app_with_db.pause_after_load(both_loaded):            # 로드 후 대기 지점
             return await app_with_db.run(go_off_call.bind(doctor=Doctor.ref(doctor_id), shift=SHIFT))
 
     # when
@@ -2219,12 +2222,23 @@ SQLAlchemy의 방식처럼, 방언과 무관한 공통 테스트를 `platina.tes
 |---|---|
 | `Entity.stub(...)` | DB 없는 유스케이스 단위 테스트용 스냅샷 |
 | `Entity.ref(...)`, Finder 호출 | `bind` 인자로 넘길 자리표시자 (통합 테스트) |
-| `changes.updated()`, `.inserted()`, `.events` | ChangeSet 단언 |
-| `freeze_now(...)` | `Now` 주입값 고정 |
+| `r.updated()`, `.inserted()`, `.removed()`, `.written`, `.events`, `Add` | 단계의 변경에 대한 단언(§4.12) |
+| `contents(row)`, `compiled(app, query)` | 집계 전체의 비교, DB 없는 SQL 스냅샷 |
 | pytest 플러그인: `pg_database`, `app_with_db` | 템플릿 DB 복제 기반 통합 테스트 픽스처 |
+| `app.freeze_now(at)` | `Now` 주입값 고정 |
 | `app.expect_roundtrips(max=N)` | 왕복 예산 단언 (N+1 회귀 방지) |
-| `app.pause_after_load(...)` | 동시성 시나리오 재현 |
-| `strategies` (Hypothesis) | 사용자 엔티티용 스냅샷·ChangeSet 생성기 |
+| `app.pause_after_load(meeting)` | 동시성 시나리오 재현 |
+| `app.stats` | 실행이 몇 번, 왜 재시도됐는지 |
+| `strategies` (Hypothesis) | 사용자 엔티티용 스냅샷과 `.set` 연산 생성기 |
+
+구현 방식(#27):
+
+- 위의 `app`은 `TestApp(app, dsn)`이다. 사용자의 `App`(선언, 기본값, observer)을 다른 데이터베이스에서 실행한다. 실행마다 자기 연결을 쓰므로 몇 개의 실행이든 서로를 기다릴 수 있고 테스트가 끝나면 열린 것이 남지 않는다. 풀은 시험 대상이 아니다.
+- `freeze_now`, `expect_roundtrips`, `pause_after_load`는 `with` 블록이고, 그 안에서 시작한 실행에 적용된다. 같은 태스크나 블록 안에서 시작한 태스크가 해당한다. 스레드는 자기 블록을 연다. 블록 없이 스레드가 실행한 것은 세지도 않고 시각을 고정하지도 않는다. 새 스레드가 기본으로 컨텍스트를 물려받는 free-threaded Python에서만(§10.8) 스레드가 자신을 시작한 블록 안에 있다.
+- `pause_after_load`는 실행마다 한 번, 마지막 로드 뒤와 커밋 배치 앞에서(유스케이스가 거부했으면 롤백 앞에서) 기다린다. 재시도한 시도는 기다리지 않는다. 그때는 상대가 이미 끝났기 때문이다. 아무도 보내 주지 않는 실행은 `timeout`(10초) 뒤에 실패한다.
+- 플러그인은 설치만으로 켜지지 않고 `pytest_plugins = ["platina.testing.plugin"]`로 이름을 적어 켠다. 앱과 마이그레이션은 `[tool.platina]`에서, 서버는 `PLATINA_TEST_DSN`이나 libpq 환경 변수에서 가져온다. 템플릿에는 프로젝트의 마이그레이션을 적용하고, 없으면 선언된 테이블을 만든다. 다른 도구가 스키마를 만들면 `platina_schema` 픽스처를 바꾼다.
+- `snapshots(Order, count=st.integers(1, 9))`는 컬럼의 타입이 허용하는 모든 값을 뽑는다. `Check`와 `@invariant`는 읽지 않으므로 그런 컬럼에는 테스트가 전략을 준다. 관계는 줄 때만 로드되고, 그 행들은 이 행의 키를 받는다. 한 번에 뽑은 모든 행의 키는, 전략으로 준 키가 아니면 서로 다르다. `operations(Order)`는 컬럼과 임베디드 값 전체에는 `.to`를, 숫자에는 `.add`도 뽑는다. 외래 키와 관계의 쓰기는 테스트가 직접 만든다.
+- 선택 extra `platina[testing]`이 pytest, Hypothesis, 스키마 도구를 가져온다. `Entity.stub`과 `r.updated`를 쓰는 단위 테스트에는 아무것도 필요 없다.
 
 우리가 쓰는 테스트 도구를 그대로 사용자에게도 준다. 인메모리 가짜 DB는 제공하지 않는다. 순수 유스케이스는 DB가 필요 없고, DB가 필요한 테스트는 진짜 PostgreSQL이 맞다.
 

@@ -618,6 +618,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   a `Load.after` function declared `-> RowSet[E]` (exported) loads them in its stage, by key and
   perhaps none, with the relations of `Load.after(fn).load(...)`. The parameter is declared
   `Sequence[E]`. Use cases 3 (coupon) and 5 (seat reservation) of spike 0002 run on PostgreSQL.
+- The test kit (#27). On the result of a step: `r.updated(row)[Column]`, `.inserted(cls)`,
+  `.removed(row)` and `.written`. `platina.testing`: `Add`, `contents` (a row with its relations as
+  a `dict`), `compiled` (SQL without a database) and `TestApp`, an app on another database with
+  `freeze_now`, `expect_roundtrips`, `pause_after_load` and `stats`. `platina.testing.plugin`: the
+  pytest fixtures `pg_database` and `app_with_db`, a copy of a migrated template per test.
+  `platina.testing.strategies`: `snapshots` and `operations` for Hypothesis. The new extra
+  `platina[testing]` brings pytest, Hypothesis and the schema tooling.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

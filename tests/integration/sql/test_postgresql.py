@@ -7,6 +7,7 @@ import pytest
 from hypothesis import HealthCheck, assume, given, settings
 
 from platina.drivers.interface import Completed, SessionSource
+from platina.migrate.tables import create_tables
 from tests.support.commits import (
     SEALED,
     Badge,
@@ -17,7 +18,7 @@ from tests.support.commits import (
     planned_or_none,
 )
 from tests.support.database import fetch_plain
-from tests.support.schema import create_tables, store, stored
+from tests.support.schema import store, stored
 from tests.support.shop_rows import numbers, odd_insert, shop_rows
 from tests.support.sql import (
     ODD,

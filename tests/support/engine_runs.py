@@ -13,11 +13,12 @@ from platina.core.plan.options import Retry
 from platina.drivers.interface import SessionSource
 from platina.drivers.psycopg import SyncPsycopgDriver
 from platina.migrate import apply_internal_schema
+from platina.migrate.tables import create_tables
 from platina.runners import drive_sync
 from tests.support.commits import key
 from tests.support.database import execute, fetch_plain
 from tests.support.replay import SETTINGS, START, Prepared, prepared
-from tests.support.schema import create_tables, store
+from tests.support.schema import store
 from tests.support.shop_rows import shop_rows
 
 

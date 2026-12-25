@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from datetime import timedelta
-from typing import Annotated, Protocol
+from typing import Annotated
 
 from platina import (
     INJECTED,
@@ -100,10 +100,6 @@ def checkout(
     return c.changes
 
 
-class Meeting(Protocol):
-    def wait(self) -> object: ...
-
-
 def redemptions_of(coupon: Coupon, customer_id: Id[Customer]) -> RowSet[Redemption]:
     return Redemption.where(
         Redemption.coupon_id == coupon.id, Redemption.customer_id == customer_id
@@ -117,12 +113,9 @@ redemptions_load = Load.after(redemptions_of)
 def redeem(
     coupon: Coupon,
     customer_id: Id[Customer],
-    meeting: Meeting,
     redeemed: Annotated[Sequence[Redemption], redemptions_load] = INJECTED,
 ) -> Changes:
-    """R3.3 alone: two runs write no row that both write. It is not pure: the test decides at
-    ``meeting`` that both have read before one of them writes."""
-    meeting.wait()
+    """R3.3 alone: two runs write no row that both write."""
     if redeemed:
         raise CouponNotApplicable(coupon.id)
     return insert(Redemption(coupon_id=coupon.id, customer_id=customer_id))

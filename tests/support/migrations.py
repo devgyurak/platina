@@ -17,8 +17,8 @@ from platina.migrate import apply_internal_schema
 from platina.migrate.commands import Migrations
 from platina.migrate.drift import Drift, compare_schema
 from platina.migrate.metadata import metadata
+from platina.migrate.tables import create_tables
 from platina.sql.dialects.postgresql import ddl
-from tests.support.schema import create_tables
 from tests.support.seal import build_module
 
 SHOP: Final = """

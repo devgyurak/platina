@@ -3,7 +3,7 @@
 import pytest
 
 from platina import UsageError
-from platina.cli.project import Project, project
+from platina.app.project import Project, project
 
 
 def test_a_project_names_its_app_and_the_folder_of_its_migrations(tmp_path):

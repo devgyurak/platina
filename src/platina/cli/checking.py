@@ -2,8 +2,8 @@
 
 from types import ModuleType
 
+from platina.app.project import Project
 from platina.cli.needs import needs
-from platina.cli.project import Project
 from platina.codegen import check, placeholders
 from platina.codegen.packages import GENERATED, MODULE
 from platina.core.errors import DatabaseError, PlatinaError, UsageError

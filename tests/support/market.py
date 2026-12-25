@@ -29,12 +29,13 @@ from platina import App, Bound, Id, Observer, Pool, RunReport, RunResult, TxDefa
 from platina.core.engine.dialect import CompiledSQL
 from platina.drivers.psycopg import async_, sync_
 from platina.migrate import apply_internal_schema
+from platina.migrate.tables import create_tables
 from tests.market.models import Account, Address, Item, Money, Order, User
 from tests.market.usecases import AddressInput, transfer
 from tests.support.commits import key
 from tests.support.drivers import collecting_nothing
 from tests.support.real_runs import blocked_backend
-from tests.support.schema import create_tables, store, stored
+from tests.support.schema import store, stored
 
 type Variant = Literal["run", "run_sync"]
 type Leaving = Literal["with", "close"]
