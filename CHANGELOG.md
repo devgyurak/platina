@@ -522,6 +522,15 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   entity built outside a run, is a `UsageError` ("a test-only ID reached a commit"). Internal:
   nothing executes a plan yet, and `IntraUsecaseConflict` comes with set changes (#33). Design 10.7 states the UPDATE edges and what a deleted root's
   unloaded rows mean for a cycle.
+- The SQL compiler (#16): `platina.sql` compiles the stages of a load plan and the statements of a
+  commit plan to PostgreSQL. One statement per parameter and relation, a relation's rows found
+  through the condition on its parent, so a stage stays one round trip at any depth; one array per
+  column for writes, so the text never depends on the number of rows. Text is cached under the
+  statement without its values. `DialectCapabilities` and the dialect port sit in
+  `platina.core.engine` (ADR-0012, amended). `Load.recursive` needs no `CYCLE` clause (design 8.2).
+  A constructor value of another type than its column's is a `UsageError` at the commit, not cast.
+  Integration tests run generated commits against PostgreSQL. Internal: nothing executes a plan
+  yet.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

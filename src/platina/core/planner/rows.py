@@ -8,7 +8,7 @@ operation of its own (design 10.7).
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from platina.core.changes.fold import applied
@@ -25,10 +25,12 @@ from platina.core.changes.types import Op, OpKind
 from platina.core.errors import UsageError
 from platina.core.expr.refs import ColumnRef
 from platina.core.schema.entities import ColumnInfo, EntityInfo, EntityMap
+from platina.core.schema.mapping import accepts, class_of, mismatch_hint, mismatch_message
 from platina.core.snapshot.ids import is_fallback_id
 from platina.core.snapshot.shape import shape_of
 from platina.core.snapshot.storage import UNSET, LoadedRow, NewRow, state_of
 
+_NOT_GIVEN: Final = object()
 FIRST_VERSION = 1
 """The ``version`` of a new row; every write of the row adds one."""
 
@@ -143,7 +145,7 @@ def _insert(info: EntityInfo, values: tuple[object, ...]) -> InsertRow:
     if version is not None:
         row[version] = FIRST_VERSION
     given = {name: value for name, value in row.items() if value is not UNSET}
-    _reject_fallback(info, given)
+    _check(info, given)
     return InsertRow(info, given)
 
 
@@ -155,9 +157,7 @@ def _update(info: EntityInfo, values: tuple[object, ...], ops: Sequence[Op[Any]]
     writes = tuple(
         write for column in info.columns for write in found if write.column.name == column.name
     )
-    _reject_fallback(
-        info, {info.key: old[info.key], **{write.column.name: write.value for write in writes}}
-    )
+    _check(info, {info.key: old[info.key], **{write.column.name: write.value for write in writes}})
     return UpdateRow(info, old[info.key], writes, _version(info), old, new)
 
 
@@ -165,7 +165,7 @@ def _delete(
     info: EntityInfo, values: tuple[object, ...], owned: tuple[OwnedTable, ...]
 ) -> DeleteRow:
     old = _columns(info, values)
-    _reject_fallback(info, {info.key: old[info.key]})
+    _check(info, {info.key: old[info.key]})
     return DeleteRow(info, old[info.key], old, owned)
 
 
@@ -176,6 +176,11 @@ def _version(info: EntityInfo) -> str | None:
 def _columns(info: EntityInfo, values: tuple[object, ...]) -> dict[str, object]:
     """The value of every column, an embedded value split into its parts."""
     fields = dict(zip(shape_of(info.cls).names, values, strict=True))
+    for column in info.columns:
+        value = fields[column.path[0]]
+        if column.embedded is None or value is UNSET or isinstance(value, column.embedded):
+            continue
+        raise _refused(info, column.path[:1], column.embedded, value)
     return {column.name: _part(fields[column.path[0]], column.path[1:]) for column in info.columns}
 
 
@@ -199,15 +204,36 @@ def _path(ref: ColumnRef) -> tuple[str, ...]:
     return (ref.name,) if ref.part is None else (ref.name, *_path(ref.part))
 
 
-def _reject_fallback(info: EntityInfo, values: Mapping[str, object]) -> None:
-    """A fallback ID is for tests: written to a database it could meet one of another process
-    (ADR-0002)."""
-    for name, value in values.items():
+def _check(info: EntityInfo, values: Mapping[str, object]) -> None:
+    """Refuse a value no commit may write.
+
+    A fallback ID is for tests: written to a database it could meet one of another process
+    (ADR-0002). And a constructor takes any value at run time, so one the type checkers did not
+    stop is found here: the statement's casts would store ``1.9`` or ``True`` as an ``int``. A
+    missing value (``None``) is left to the column's ``NOT NULL``.
+    """
+    for column in info.columns:
+        value = values.get(column.name, _NOT_GIVEN)
+        if value is None or value is _NOT_GIVEN:
+            continue
         if value is UNSET or (isinstance(value, UUID) and is_fallback_id(value)):
             raise UsageError(
-                f"a test-only ID reached a commit: {info.cls.__qualname__}.{name}",
+                f"a test-only ID reached a commit: {info.cls.__qualname__}.{'.'.join(column.path)}",
                 entity=info.cls,
-                field=name,
+                field=".".join(column.path),
                 hint="a stub, and an entity built outside a run, are for tests: load the row, or "
                 "build the entity inside the use case",
             )
+        cls = class_of(column.type)
+        if not accepts(cls, value):
+            raise _refused(info, column.path, cls, value)
+
+
+def _refused(info: EntityInfo, path: tuple[str, ...], cls: type, value: object) -> UsageError:
+    field = ".".join(path)
+    return UsageError(
+        f"{info.cls.__qualname__}.{field} {mismatch_message(cls, value)}",
+        entity=info.cls,
+        field=field,
+        hint=mismatch_hint(cls, value),
+    )

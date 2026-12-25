@@ -129,7 +129,7 @@ These priorities are used in real decisions. Example: making SERIALIZABLE the de
 - **Load plan**: based on `Annotated` signature declarations, fixed and validated at seal time. Warning for relations that are declared but not used
 - **Dependent loads**: `Load.when` (column expression, folded into a subquery, no extra round trip) / `Load.after` (typed pure function, adds one load stage). The function returns one ref, a list of refs (batch-loaded at once) or a row set (`Entity.where(...)`, the rows that match); what is known when the declaration is written (a partial load with a constant predicate, `Load.when`) folds into the stage of the row it continues instead (stage 1 under a parameter's own declaration) ([ADR-0011](../adr/0011-row-set-loads.md)). No generators; the number of round-trip stages is fixed at seal
 - **Call**: `app.run(uc.bind(...))`. `bind` has the same signature as the use case, so it is type-checked with ParamSpec alone
-- **Recursive loads**: `Load.recursive(...)` → `WITH RECURSIVE` (depth limit required, cycle detection)
+- **Recursive loads**: `Load.recursive(...)` → `WITH RECURSIVE` (depth limit required, ends on cycles)
 - **ChangeSet**: row-level changes / condition-based changes / chunk streams are all the same type
 - **Concurrency control**: SERIALIZABLE by default + automatic retry. `version` is used for optimistic locking across requests (`expected_version`), event ordering, overlap detection within a use case, and coexistence with other ORMs. Changes to owned children bump the root version
 - **Run ID**: every run gets an ID, claimed by INSERT without a lookup. A repeated request with the same key gets the stored result; connection loss or failover during COMMIT is handled by rerunning with the same ID
@@ -688,7 +688,7 @@ type RoleTree = Annotated[Sequence[Role], Load.recursive(start=User.roles, via=R
   The function runs again on every attempt, from that attempt's snapshots. If it raises, the attempt ends like the body (no retry). Its load arguments go on the result, `Load.after(fn).load(...)`, as on a relation; they add no stage (`Load.when` takes none). The function returns one entity type and every load argument starts at it (seal: a declared type on the result or a union return would widen it past the types, spike 0007 round 6). The parameter's declared type must match the function's result (exactly `Sequence[E]` for a list or a row set, whatever subtype the function returns; checked at seal, types cannot relate the two). An argument that is a row must have the entity of the parameter it binds to, and take `None` when that may be `None`. A list keeps one row per ref, in the function's order, also for a ref that occurs twice (#14).
 - **`None` and `NotFound` are distinguished.** If the condition is false or the function returns `None`, the result is `None`; if the condition is true but the row is missing, it is `NotFound` (so is a ref of a list that has no row). If absence is acceptable, write `missing="none"` - on `Load.when` and on the one-ref form of `Load.after` only (a type error on the other forms), and only for an optional parameter (seal).
 - Different forms can load the same rows: a constant partial load and a row set with the same predicate; `Load.when` and a one-ref `Load.after`; a `Load.after` returning refs of a foreign key and a nested path through its many-to-one; a one-ref `Load.after` without `missing="none"` over unloaded parameters only and a ref parameter the caller binds; and a filter in Python over a whole loaded relation and a partial load. The rule above decides between them; seal cannot, because a function body is opaque to it - "one way per operation" is kept here by a documented rule, and the date check detects its most likely mistake (ADR-0011).
-- **Which types load** (#14): a parameter is one row (`Order`, `Order | None`), or `Sequence[Order]` filled by a dependent load. Another type that holds rows (`list[Order]`, `Order | User`), a `Sequence[Order]` the caller would bind, a second load declaration and one inside the type (`tuple[Annotated[Order, Load(...)], int]`) are `SealError`s: the caller passes keys, and a `Load.after` loads the rows. `Load.recursive` gives each row once; a row more than `max_depth` steps away is an error, never left out.
+- **Which types load** (#14): a parameter is one row (`Order`, `Order | None`), or `Sequence[Order]` filled by a dependent load. Another type that holds rows (`list[Order]`, `Order | User`), a `Sequence[Order]` the caller would bind, a second load declaration and one inside the type (`tuple[Annotated[Order, Load(...)], int]`) are `SealError`s: the caller passes keys, and a `Load.after` loads the rows. `Load.recursive` gives each row once; a row more than `max_depth` steps away is an error, never left out. The rows of `start` are 0 steps away, and a row reached in several ways counts its fewest steps, so data with a cycle ends.
 - A row-set predicate does not run in a unit test, which passes the loaded rows by hand (§4.12); a wrong predicate is caught by an integration test.
 - Logic that "follows data without end" and cannot be expressed even this way cannot fit into a single use case (§7.1).
 
@@ -949,7 +949,7 @@ Because the load plan is fixed before execution, psycopg pipeline mode sends eac
 
 ### Runtime
 - **Python 3.14.1+** ([ADR-0015](../adr/0015-python-3-14-1-floor.md)): t-strings (PEP 750), deferred evaluation of annotations (PEP 649/749), official free-threaded support
-- **PostgreSQL 14+**: pipeline mode requires client libpq 14 or later. The server is also 14+ for `WITH RECURSIVE … CYCLE` and similar
+- **PostgreSQL 14+**: pipeline mode requires client libpq 14 or later. The server is also 14+
 
 ### Coexistence with existing ORMs (as a standalone ORM)
 - No adapters are built. Instead, only **coexistence on the same DB** is supported
@@ -1098,7 +1098,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
     - At run time: `==`, `.to()` and `in_` with a naive value are `UsageError`s whose hint names an aware value.
   - **An enum column stores its members' values** (maintainer, 2026-12-01)
     - Rule: `enum_as` defaults to `"text"` and stores each member's value, so every member value must be a `str`: an `IntEnum` and a plain `Enum` with `int` values have no row, so the operators reject such a column, and so does seal (#9 part E2). `enum_as="native"` needs a type name, whose naming is #25's; seal rejects it until then. An `IntEnum` member on an `int` column stays a value (part D).
-    - Why: psycopg's default dumper sends a plain `Enum` member's name, not its value (spike 0012); the dumper that sends values is #103's, and nothing writes an enum column before #103.
+    - Why: psycopg's default dumper sends a plain `Enum` member's name, not its value (spike 0012); the compiler sends the value (#16, §10.6).
     - At run time: the hint says why - an enum column stores its members' values, so use a `StrEnum` or declare the column with the values' type (`Col[int]`).
   - **`Literal[...]` and generic types have no column type in Phase 1a** (maintainer, 2026-12-01)
     - Rule: `Literal[...]`, a generic alias (`list[str]`), `object`, `Any` and a union other than `X | None` have no row; a closed set of values is an `Enum` (one way). Allowing one later is compatible.
@@ -1252,7 +1252,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 - Cost: traversal of unknown depth cannot be expressed (§7.1).
 
 **Recursive loads**
-- Decision: `Load.recursive(...)` → `WITH RECURSIVE`. `max_depth` is required; cycle detection with the `CYCLE` clause of PostgreSQL 14.
+- Decision: `Load.recursive(...)` → `WITH RECURSIVE`. `max_depth` is required; `UNION` and the step limit end it on data with a cycle (#16: no `CYCLE` clause - a cycle is not an error, each row comes once, and the clause would keep a path per row).
 - It folds into the stage of the one row its `start` relation belongs to. Each row comes once, and a row more than `max_depth` steps away is an error, because a tree cut short would look complete (#14).
 
 **Scope of external effects**
@@ -1502,7 +1502,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 | Sending the load plan at once | libpq pipeline | Sequential execution (or multi-statement, depending on the driver) |
 | Consistency token | WAL LSN | GTID |
 | SERIALIZABLE by default | SSI (optimistic, 40001 retry) | InnoDB is lock-based and behaves differently → MySQL default decided separately |
-| Recursive loads | `WITH RECURSIVE … CYCLE` | `WITH RECURSIVE` (8.0+), cycle detection done manually with a path column |
+| Recursive loads | `WITH RECURSIVE … UNION` with a step limit | the same (8.0+) |
 
 - Not yet decided: the MySQL driver (both sync and async are needed), the default isolation level on MySQL, and whether MariaDB is grouped into the same dialect as MySQL or kept separate.
 
@@ -1631,8 +1631,7 @@ platina/
 ├── sql/                     # ── no IO ──
 │   ├── compiler/            # shared AST → SQL parts, compilation cache
 │   └── dialects/
-│       ├── base.py          # strategy selection; the dialect port (Dialect, CompiledSQL, DialectCapabilities) is in the core (ADR-0012, #16)
-│       └── postgresql/      # PG dialect (MySQL later goes here as a sibling)
+│       └── postgresql/      # capabilities, PostgresCompiler; PG dialect (MySQL later goes here as a sibling)
 ├── app/                     # ── shell ── App, seal orchestration, run/query (ADR-0001)
 ├── runners/                 # ── shell ──
 │   ├── async_.py            # anyio + a driver AsyncSession (source)
@@ -1647,7 +1646,7 @@ platina/
 └── cli/                     # platina check / gen / migrate / pull / contracts
 ```
 
-The order in which the core's subpackages import each other is [ADR-0012](../adr/0012-layering-inside-the-core.md) (#9): the declarations (`model`) and the engine are independent siblings on top, the values in the middle, the frozen metadata (`schema`) and the AST (`expr`) below. The `SealedRegistry` of 10.9 lives in `app`, which builds it, so the packages below `app` receive its core parts (the entity map of `schema`, the sealed use-case records of `plan`). The dialect port that `plan` and `planner` both use sits in `changes` or lower; #16 fixes its package when it sets `Dialect`'s signature.
+The order in which the core's subpackages import each other is [ADR-0012](../adr/0012-layering-inside-the-core.md) (#9): the declarations (`model`) and the engine are independent siblings on top, the values in the middle, the frozen metadata (`schema`) and the AST (`expr`) below. The `SealedRegistry` of 10.9 lives in `app`, which builds it, so the packages below `app` receive its core parts (the entity map of `schema`, the sealed use-case records of `plan`). The dialect port (`Dialect`, `CompiledSQL`, `DialectCapabilities`) sits in `engine`, its only caller: the load plan and the commit planner give data and name no dialect (#16).
 
 ### 10.4 Layer rules
 
@@ -1721,12 +1720,12 @@ def run_usecase(uc: Usecase, args: Bound, policy: RetryPolicy, d: Dialect
             snapshots = {}
             for i, stage in enumerate(uc.plan.stages):        # number of stages fixed at seal
                 head = (begin(uc.isolation), budget(), claim(run_id)) if i == 0 else (budget(),)
-                rows = yield Pipeline(head + stage.compile(d, args, snapshots))   # round trip 1: BEGIN + budget + run ID claim + load
+                rows = yield Pipeline(head + reads(d, stage, args, snapshots))   # round trip 1: BEGIN + budget + run ID claim + load
                 snapshots |= stage.materialize(rows)          # Load.after functions also run here (pure)
             changes = uc.invoke(snapshots)                    # user use case (pure); a deadline passed here is reported at the commit batch
             pending = RunResult.from_changes(changes)
             stage_kind = "commit"
-            reply = yield CommitBatch(commit_plan(changes, d, run_id, fp))   # round trip 2: budget, writes … COMMIT, LSN
+            reply = yield CommitBatch(writes(d, plan_commit(changes), run_id, fp))   # round trip 2: budget, writes … COMMIT, LSN
             return pending.committed(reply)                   # COMMIT's tag is COMMIT; an error after it still means committed
         except StatementFailed as f:                        # a fact from the runner: which statement failed, its SQLSTATE
             fault = classify(f, stage_kind)                   # (typed by drivers), whether the deadline had passed - the engine
@@ -1814,7 +1813,11 @@ In the runner sketch, `execute` stands for the translation from the driver's rep
   - **What the compiler must keep** (#16): the text depends on the key only, so on nothing about a bound value - not its type (equal keys may bind an `int` and a `float`), not its size. A cast comes from the column's type, so a value without a column beside it needs one of its own. The values come from the node in hand, in field order, depth first; the compiled entry keeps an index into them for each placeholder, so text may name them in another order or twice.
   - **`in_` binds one array** (a list: psycopg binds a tuple as a composite). The number of values, zero included, is not part of the key; an empty array matches no row.
   - **Boolean logic**: `where(a, b)` and `.where(a, b)` are combined with AND (`And`). The nodes `Or` and `Not` exist, but no public syntax builds one yet; it comes with the query surface (#52). `server_now()` is a server default only, never an operand: a predicate reads the time from the `Now` parameter, which a test can pin.
-- **Compilation is per-dialect `match` dispatch.** `PostgresCompiler` inherits the shared `Compiler` and overrides only the nodes that differ.
+- **Compilation is per-dialect `match` dispatch.** `PostgresCompiler` inherits the shared `Compiler` and overrides only the nodes that differ. A compiler belongs to one app: it takes the sealed entity map and keeps the compile cache.
+- **What a load stage reads** (#16): one statement per parameter and per relation, sent together. A relation's rows are found through the condition on its parent's rows (`WHERE order_id IN (SELECT id FROM orders WHERE number = $1)`; when the parent is named by the very column the relation points to, `WHERE order_id = $1`), never through keys Python has seen, so nesting adds no round trip and no JSON (a parent named by a Finder's column may not exist and its relation still find a row, which is attached to nothing): each column arrives in its own type. The statements of a stage see one snapshot. Rows of a collection are ordered by `order_by=`, then by key, so every attempt reads the same order. `Load.when` is a `LEFT JOIN` from its source row: no row is a false condition, a row of `NULL`s a missing one.
+- **What a commit statement binds** (#16): one array per column (`INSERT ... SELECT * FROM unnest($1::uuid[], $2::text[])`, `UPDATE ... FROM unnest(...)`, `DELETE ... = ANY($1)`), so the text does not depend on the number of rows, nor meets the limit of 65,535 parameters.
+- **Values are bound as the plain class of their column** (#16): an enum member as its value, an `int` in a `float` column as a `float`, a subclass of `str` or `int` as the class itself; the driver needs no adapter for them, and an array holds one class. Every parameter has a cast from its column's type; a `varchar(n)` column casts to `text`, because a cast to `varchar(n)` cuts a longer value silently where storing it is an error (PostgreSQL drops only spaces past the end). An entity's constructor checks no value at run time, so the commit does: a value the value check of §8.2 refuses is a `UsageError` that names the field, also inside an embedded value; the casts would store `1.9` or `True` in an `int` column. `None` is left to the column's `NOT NULL`.
+- **Every identifier is quoted**, always (`"Users"` and `"users"` are two tables), with `"` doubled and `%` written `%%`.
 - **Dialect differences are strategies, not if statements.**
 
 ```python
@@ -1824,7 +1827,6 @@ class DialectCapabilities:
     data_modifying_cte: bool        # PG ✓, MySQL ✗
     pipeline: bool                  # PG(libpq 14+) ✓
     copy: bool
-    recursive_cycle_clause: bool    # PG 14+ ✓
     ssi: bool                       # optimistic SERIALIZABLE
 
 # the planner picks a strategy by looking at the capabilities
@@ -1861,7 +1863,7 @@ ChangeSet
 - If a cycle occurs, a `CommitCycle` error reports which rows and constraints caused it and points to `DEFERRABLE INITIALLY DEFERRED` constraints. DELETEs that wait only for each other are not a cycle: they run in one statement. Two tables that point at each other (`users.default_address_id` and `addresses.user_id`) are not one either: the edges are between rows, and a column that did not change orders nothing.
 - The planner knows the rows the changes name, not the owned rows of a deleted root. Where such a row could hold a unique value or an FK target, the edge is there; so a `CommitCycle` through a deleted root can be reported although the data at hand would have allowed an order. The answer depends on the changes, never on rows nobody loaded. When a change names the child, its root stays, so it waits for no delete of a root. The message marks a wait that is only possible. Two new rows that point at each other are a cycle too, although one INSERT could write both: nothing merges inserts for it.
 - A write of an owned child increments its root's `version` with an UPDATE of the root, planned with the others; a new root starts at `version` 1. No statement compares `version`: SERIALIZABLE does that work, and `expected_version` was checked at load.
-- An ID from the fallback space (a stub's, or that of an entity built outside a run) in a key or a written column is a `UsageError`: "a test-only ID reached a commit" ([ADR-0002](../adr/0002-injected-id-source.md)).
+- An ID from the fallback space (a stub's, or that of an entity built outside a run) in a key or a written column is a `UsageError`: "a test-only ID reached a commit" ([ADR-0002](../adr/0002-injected-id-source.md)). So is a value of another type than its column's (§10.6).
 - `LinkAdd` / `LinkRemove` come with `many_to_many`, set changes with #33.
 - `insert(root, *children)` is an Insert of the root and one per child, ordered by the FK edge. `root.delete()` is one `AggregateDelete` per root table, batched over the deleted roots (`WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), c2 AS (DELETE FROM tickets WHERE order_id = ANY($1)) DELETE FROM orders WHERE id = ANY($1)`); a root's FK into its own owned table and FKs between owned tables need no order inside it, because NO ACTION FKs are checked after the whole statement. RowOps on owned children of a deleted root that come from earlier chain steps (an Update, a Delete from `remove`, an Insert from `add`) are dropped: the statement covers them (no operation changes a child's `parent_fk`: `.to()` on that column is a `UsageError` at the call, #9); within one step such a pair is an error, never dropped ([ADR-0010](../adr/0010-writes-beyond-set.md)).
 - The planner is a pure function, so it is the main target of property-based tests (§11.3).

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=c9844250a3ff translation-sha256=b058ea9baeec -->
+<!-- i18n: source=docs/design/design.md source-sha256=27cd17d63335 translation-sha256=5388330efad7 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -129,7 +129,7 @@ N+1, `MissingGreenlet`, expire 사고, 흐릿한 레이어 경계, DB 없이 테
 - **로드 계획**: `Annotated` 시그니처 선언 기반, seal 시점에 확정·검증. 선언했지만 안 쓴 관계 경고
 - **의존 로드**: `Load.when`(컬럼 식, 서브쿼리로 접혀 추가 왕복 없음) / `Load.after`(타입 단 순수 함수, 로드 단계 1개 추가). 함수는 ref 하나, ref 목록(한 번에 배치 로드), 또는 행 집합(row set. `Entity.where(...)`, 조건에 맞는 행들)을 돌려준다. 선언을 작성할 때 알 수 있는 것(상수 술어를 쓴 부분 로드, `Load.when`)은 대신 자신이 이어 가는 행의 단계에 접힌다(파라미터 자체의 선언 아래에서는 1단계)([ADR-0011](../adr/0011-row-set-loads.md)). 제너레이터는 없고, 왕복 단계 수는 seal에서 확정
 - **호출**: `app.run(uc.bind(...))`. `bind`는 유스케이스와 시그니처가 같아 ParamSpec만으로 타입 검사
-- **재귀 로드**: `Load.recursive(...)` → `WITH RECURSIVE` (깊이 제한 필수, 순환 감지)
+- **재귀 로드**: `Load.recursive(...)` → `WITH RECURSIVE` (깊이 제한 필수, 순환이 있어도 끝난다)
 - **ChangeSet**: 행 단위 변경 / 조건 기반 변경 / 청크 스트림이 모두 같은 타입
 - **동시성 제어**: 기본 SERIALIZABLE + 자동 재시도. `version`은 요청 사이 낙관적 락(`expected_version`), 이벤트 순서, 유스케이스 안 겹침 감지, 다른 ORM 공존에 쓴다. owned 자식의 변경은 루트 버전을 올린다
 - **실행 ID**: 모든 실행에 ID를 붙여 조회 없이 INSERT로 선점한다. 같은 키의 재요청은 저장된 결과를, COMMIT 중 연결 끊김·페일오버는 같은 ID 재실행으로 처리한다
@@ -688,7 +688,7 @@ type RoleTree = Annotated[Sequence[Role], Load.recursive(start=User.roles, via=R
   함수는 시도마다 그 시도의 스냅샷으로 다시 실행된다. 함수가 예외를 내면 시도는 본문이 예외를 냈을 때처럼 끝난다(재시도 없음). 로드 인자는 관계에서처럼 결과 위에 쓴다, `Load.after(fn).load(...)`. 로드 인자는 단계를 더하지 않는다(`Load.when`은 로드 인자를 받지 않는다). 함수는 엔티티 타입 하나를 돌려주고 모든 로드 인자는 그 타입에서 시작한다(seal: 결과에 선언한 타입이나 합집합 반환은 타입이 잡지 못하게 그것을 넓힐 수 있다, 스파이크 0007 라운드 6). 파라미터의 선언 타입은 함수의 결과와 맞아야 한다(목록이나 행 집합이면 함수가 어떤 하위 타입을 돌려주든 정확히 `Sequence[E]`. 타입으로는 둘을 연결할 수 없어 seal에서 검사한다). 행인 인자는 바인딩되는 파라미터와 엔티티가 같아야 하고, 그 파라미터가 `None`일 수 있으면 `None`도 받아야 한다. 목록은 함수의 순서대로 ref마다 행 하나를 가지며, 두 번 나온 ref도 그렇다(#14).
 - **`None`과 `NotFound`를 구분한다.** 조건이 거짓이거나 함수가 `None`을 돌려주면 `None`, 조건은 참인데 행이 없으면 `NotFound`(목록의 ref에 해당하는 행이 없을 때도 마찬가지다). 없어도 되면 `missing="none"`을 쓴다 - `Load.when`과 `Load.after`의 ref 하나 형태에서만(다른 형태에서는 타입 에러), 그리고 `None`을 허용하는 파라미터에서만(seal).
 - 다른 형태가 같은 행을 로드할 수 있다: 상수 부분 로드와 같은 술어의 행 집합, `Load.when`과 ref 하나의 `Load.after`, 외래 키의 ref를 돌려주는 `Load.after`와 그 다대일 관계를 거치는 중첩 경로, 로드되지 않는 파라미터만 쓰고 `missing="none"`이 없는 ref 하나의 `Load.after`와 호출자가 바인딩하는 ref 파라미터, 그리고 전체를 로드한 관계를 Python으로 거르는 것과 부분 로드. 이 중 무엇을 쓸지는 위의 규칙이 정한다. seal은 정할 수 없는데, 함수 본문이 seal에게 불투명하기 때문이다 - 여기서 "방법은 하나만"은 문서화된 규칙으로 지키고, 날짜 검사가 가장 일어나기 쉬운 실수를 감지한다(ADR-0011).
-- **로드할 수 있는 타입**(#14): 파라미터는 행 하나(`Order`, `Order | None`)이거나, 의존 로드가 채우는 `Sequence[Order]`다. 행을 담는 다른 타입(`list[Order]`, `Order | User`), 호출자가 바인딩하는 `Sequence[Order]`, 두 번째 로드 선언, 타입 안쪽에 쓴 로드 선언(`tuple[Annotated[Order, Load(...)], int]`)은 `SealError`다. 호출자는 키를 넘기고 `Load.after`가 행을 로드한다. `Load.recursive`는 각 행을 한 번씩만 준다. `max_depth` 단계보다 먼 행이 있으면 에러이며, 조용히 빠지지 않는다.
+- **로드할 수 있는 타입**(#14): 파라미터는 행 하나(`Order`, `Order | None`)이거나, 의존 로드가 채우는 `Sequence[Order]`다. 행을 담는 다른 타입(`list[Order]`, `Order | User`), 호출자가 바인딩하는 `Sequence[Order]`, 두 번째 로드 선언, 타입 안쪽에 쓴 로드 선언(`tuple[Annotated[Order, Load(...)], int]`)은 `SealError`다. 호출자는 키를 넘기고 `Load.after`가 행을 로드한다. `Load.recursive`는 각 행을 한 번씩만 준다. `max_depth` 단계보다 먼 행이 있으면 에러이며, 조용히 빠지지 않는다. `start`의 행은 0단계이고, 여러 길로 닿는 행은 가장 적은 단계로 센다. 그래서 데이터에 순환이 있어도 끝난다.
 - 행 집합의 술어는 단위 테스트에서 실행되지 않는다. 단위 테스트는 로드된 행을 손으로 넘기기 때문이다(§4.12). 틀린 술어는 통합 테스트가 잡는다.
 - 이걸로도 표현할 수 없는 "데이터를 끝없이 따라가는" 로직은 한 유스케이스에 담을 수 없다(§7.1).
 
@@ -949,7 +949,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 ### 런타임
 - **Python 3.14.1+**([ADR-0015](../adr/0015-python-3-14-1-floor.md)): t-string(PEP 750), 지연 평가 어노테이션(PEP 649/749), free-threaded 공식 지원
-- **PostgreSQL 14+**: 클라이언트 libpq 14 이상이 파이프라인 모드 요건. 서버도 `WITH RECURSIVE … CYCLE` 등을 위해 14+
+- **PostgreSQL 14+**: 클라이언트 libpq 14 이상이 파이프라인 모드 요건. 서버도 14+
 
 ### 기존 ORM과의 공존 (독립 ORM 기준)
 - 어댑터를 만들지 않는다. 대신 **같은 DB를 함께 쓰는 공존**만 지원한다
@@ -1098,7 +1098,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
     - 런타임: naive 값을 쓴 `==`, `.to()`, `in_`은 aware 값을 알려 주는 힌트를 단 `UsageError`다.
   - **enum 컬럼은 멤버의 값을 저장한다**(메인테이너, 2026-12-01)
     - 규칙: `enum_as`의 기본값은 `"text"`이고 각 멤버의 값을 저장하므로, 모든 멤버 값이 `str`이어야 한다. `IntEnum`과 `int` 값을 가진 평범한 `Enum`에는 행이 없으므로, 연산자가 그런 컬럼을 거부하고 seal도 거부한다(#9 부분 E2). `enum_as="native"`에는 타입 이름이 필요하고 그 이름을 짓는 일은 #25의 몫이므로, 그때까지 seal이 거부한다. `int` 컬럼에 주는 `IntEnum` 멤버는 그대로 값이다(D 부분).
-    - 이유: psycopg의 기본 덤퍼는 평범한 `Enum` 멤버의 값이 아니라 이름을 보낸다(스파이크 0012). 값을 보내는 덤퍼는 #103의 몫이고, #103 전에는 enum 컬럼에 쓰는 것이 없다.
+    - 이유: psycopg의 기본 덤퍼는 평범한 `Enum` 멤버의 값이 아니라 이름을 보낸다(스파이크 0012). 값을 보내는 것은 컴파일러가 한다(#16, §10.6).
     - 런타임: 힌트가 원인을 말한다. enum 컬럼은 멤버의 값을 저장하므로 `StrEnum`을 쓰거나, 컬럼을 값의 타입(`Col[int]`)으로 선언하라는 것이다.
   - **Phase 1a에는 `Literal[...]`과 제네릭 타입의 컬럼 타입이 없다**(메인테이너, 2026-12-01)
     - 규칙: `Literal[...]`, 제네릭 별칭(`list[str]`), `object`, `Any`, `X | None`이 아닌 union에는 행이 없다. 닫힌 값 집합은 `Enum`이다(한 가지 방법). 나중에 그중 하나를 허용하는 것은 호환된다.
@@ -1252,7 +1252,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - 대가: 깊이를 알 수 없는 탐색은 표현할 수 없다(§7.1).
 
 **재귀 로드**
-- 결정: `Load.recursive(...)` → `WITH RECURSIVE`. `max_depth` 필수, PostgreSQL 14의 `CYCLE` 절로 순환 감지.
+- 결정: `Load.recursive(...)` → `WITH RECURSIVE`. `max_depth` 필수. `UNION`과 단계 제한으로 데이터의 순환에서도 끝난다(#16. `CYCLE` 절은 필요 없다: 순환은 에러가 아니고, 각 행은 한 번만 나오며, 그 절은 행마다 경로를 저장하게 된다).
 - `start` 관계를 가진 행의 단계에 접힌다. 각 행은 한 번씩만 나오고, `max_depth` 단계보다 먼 행이 있으면 에러다. 중간에 잘린 트리는 온전해 보이기 때문이다(#14).
 
 **외부 이펙트 범위**
@@ -1502,7 +1502,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 | 로드 계획 한 번에 전송 | libpq 파이프라인 | 순차 실행 (또는 multi-statement, 드라이버에 따라) |
 | 일관성 토큰 | WAL LSN | GTID |
 | 기본 SERIALIZABLE | SSI (낙관적, 40001 재시도) | InnoDB는 잠금 기반이라 특성이 다름 → MySQL 기본값은 별도 결정 |
-| 재귀 로드 | `WITH RECURSIVE … CYCLE` | `WITH RECURSIVE` (8.0+), 순환 감지는 경로 컬럼으로 직접 |
+| 재귀 로드 | 단계 제한이 있는 `WITH RECURSIVE … UNION` | 같다 (8.0+) |
 
 - 아직 정하지 않은 것: MySQL 드라이버(sync·async 둘 다 필요), MySQL에서의 기본 격리 수준, MariaDB를 MySQL과 같은 방언으로 묶을지 분리할지.
 
@@ -1631,8 +1631,7 @@ platina/
 ├── sql/                     # ── IO 없음 ──
 │   ├── compiler/            # AST → SQL 공통 부분, 컴파일 캐시
 │   └── dialects/
-│       ├── base.py          # 전략 선택. dialect 포트(Dialect, CompiledSQL, DialectCapabilities)는 코어에 있다(ADR-0012, #16)
-│       └── postgresql/      # PG 방언 (MySQL은 나중에 여기 형제로)
+│       └── postgresql/      # 능력 표, PostgresCompiler; PG 방언 (MySQL은 나중에 여기 형제로)
 ├── app/                     # ── 껍데기 ── App, seal 조립, run/query (ADR-0001)
 ├── runners/                 # ── 껍데기 ──
 │   ├── async_.py            # anyio + 드라이버 AsyncSession (원본)
@@ -1647,7 +1646,7 @@ platina/
 └── cli/                     # platina check / gen / migrate / pull / contracts
 ```
 
-코어의 하위 패키지가 서로를 import하는 순서는 [ADR-0012](../adr/0012-layering-inside-the-core.md)(#9)가 정한다. 선언(`model`)과 엔진은 맨 위에서 서로 독립인 형제이고, 값은 가운데, 고정된 메타데이터(`schema`)와 AST(`expr`)는 아래에 있다. 10.9의 `SealedRegistry`는 그것을 만드는 `app`에 있으므로, `app` 아래의 패키지는 그 코어 부분(`schema`의 엔티티 맵, `plan`의 seal된 유스케이스 기록)을 받는다. `plan`과 `planner`가 함께 쓰는 방언 포트는 `changes`나 그 아래에 둔다. 그 패키지는 #16이 `Dialect`의 시그니처를 정할 때 확정한다.
+코어의 하위 패키지가 서로를 import하는 순서는 [ADR-0012](../adr/0012-layering-inside-the-core.md)(#9)가 정한다. 선언(`model`)과 엔진은 맨 위에서 서로 독립인 형제이고, 값은 가운데, 고정된 메타데이터(`schema`)와 AST(`expr`)는 아래에 있다. 10.9의 `SealedRegistry`는 그것을 만드는 `app`에 있으므로, `app` 아래의 패키지는 그 코어 부분(`schema`의 엔티티 맵, `plan`의 seal된 유스케이스 기록)을 받는다. 방언 포트(`Dialect`, `CompiledSQL`, `DialectCapabilities`)는 유일한 호출자인 `engine`에 있다. 로드 계획과 커밋 플래너는 데이터를 내놓을 뿐 방언을 모른다(#16).
 
 ### 10.4 레이어 규칙
 
@@ -1721,12 +1720,12 @@ def run_usecase(uc: Usecase, args: Bound, policy: RetryPolicy, d: Dialect
             snapshots = {}
             for i, stage in enumerate(uc.plan.stages):        # 단계 수는 seal에서 확정
                 head = (begin(uc.isolation), budget(), claim(run_id)) if i == 0 else (budget(),)
-                rows = yield Pipeline(head + stage.compile(d, args, snapshots))   # 왕복 1: BEGIN + 예산 + 실행 ID 선점 + 로드
+                rows = yield Pipeline(head + reads(d, stage, args, snapshots))   # 왕복 1: BEGIN + 예산 + 실행 ID 선점 + 로드
                 snapshots |= stage.materialize(rows)          # Load.after 함수도 여기서 실행(순수)
             changes = uc.invoke(snapshots)                    # 사용자 유스케이스(순수). 여기서 지난 마감은 커밋 배치에서 보고됨
             pending = RunResult.from_changes(changes)
             stage_kind = "commit"
-            reply = yield CommitBatch(commit_plan(changes, d, run_id, fp))   # 왕복 2: 예산, 쓰기 … COMMIT, LSN
+            reply = yield CommitBatch(writes(d, plan_commit(changes), run_id, fp))   # 왕복 2: 예산, 쓰기 … COMMIT, LSN
             return pending.committed(reply)                   # COMMIT의 태그는 COMMIT. 그 뒤에 난 오류도 커밋된 것
         except StatementFailed as f:                        # 실행기가 준 사실: 어느 문장이 실패했는지, 그 SQLSTATE
             fault = classify(f, stage_kind)                   # (드라이버가 타입으로), 마감이 지났는지. 엔진이 정한다:
@@ -1813,7 +1812,11 @@ async def drive_async(gen, session, deadline):
   - **컴파일러가 지킬 것**(#16): 텍스트는 키에만 의존한다. 즉 바인딩할 값의 어떤 것에도 의존하지 않는다. 타입에도(키가 같은 두 노드가 `int`와 `float`을 바인딩할 수 있다), 크기에도 마찬가지다. 캐스트는 컬럼 타입에서 얻으므로, 곁에 컬럼이 없는 값에는 따로 캐스트가 필요하다. 값은 언제나 지금 손에 있는 노드에서, 필드 순서대로 깊이 우선으로 가져온다. 컴파일 결과는 플레이스홀더마다 그 값의 인덱스를 갖고 있으므로, 텍스트가 값을 다른 순서로 쓰거나 두 번 써도 된다.
   - **`in_`은 배열 하나를 바인딩한다**(리스트로 넘긴다. psycopg는 튜플을 복합 타입으로 바인딩한다). 값의 개수는 0개일 때도 키에 들어가지 않는다. 빈 배열은 어떤 행과도 일치하지 않는다.
   - **불리언 논리**: `where(a, b)`와 `.where(a, b)`는 AND로 묶인다(`And`). `Or`와 `Not` 노드는 있지만 이를 만드는 공개 문법은 아직 없고, 쿼리 문법(#52)과 함께 정한다. `server_now()`는 서버 기본값 전용이며 피연산자가 될 수 없다. 조건식은 시각을 테스트에서 고정할 수 있는 `Now` 파라미터에서 읽는다.
-- **컴파일은 방언별 `match` 디스패치.** `PostgresCompiler`가 공통 `Compiler`를 상속하고, 다른 노드만 재정의한다.
+- **컴파일은 방언별 `match` 디스패치.** `PostgresCompiler`가 공통 `Compiler`를 상속하고, 다른 노드만 재정의한다. 컴파일러는 앱 하나에 속한다. seal된 엔티티 맵을 받고 컴파일 캐시를 갖는다.
+- **로드 스테이지가 읽는 것**(#16): 파라미터마다, 관계마다 문장 하나이고 함께 보낸다. 관계의 행은 부모 행의 조건으로 찾는다(`WHERE order_id IN (SELECT id FROM orders WHERE number = $1)`. 관계가 가리키는 바로 그 컬럼으로 부모를 지정했으면 `WHERE order_id = $1`). Python이 본 키로 찾지 않으므로 중첩해도 왕복이 늘지 않고 JSON도 필요 없다(Finder의 컬럼으로 지정한 부모가 없어도 그 관계의 행은 읽힐 수 있다. 그런 행은 아무 데도 붙지 않는다). 컬럼은 각자의 타입으로 도착한다. 한 스테이지의 문장들은 같은 스냅샷을 본다. 컬렉션의 행은 `order_by=`, 그다음 키로 정렬하므로 시도마다 순서가 같다. `Load.when`은 원본 행에서 시작하는 `LEFT JOIN`이다. 행이 없으면 조건이 거짓이고, `NULL`로 된 행이면 대상 행이 없는 것이다.
+- **커밋 문장이 바인딩하는 것**(#16): 컬럼마다 배열 하나다(`INSERT ... SELECT * FROM unnest($1::uuid[], $2::text[])`, `UPDATE ... FROM unnest(...)`, `DELETE ... = ANY($1)`). 그래서 텍스트가 행 수에 의존하지 않고, 파라미터 65,535개 제한에도 걸리지 않는다.
+- **값은 컬럼의 기본 클래스로 바인딩한다**(#16): enum 멤버는 그 값으로, `float` 컬럼의 `int`는 `float`으로, `str`이나 `int`의 서브클래스는 그 클래스 자체로. 드라이버에 어댑터가 필요 없고, 배열의 값은 모두 한 클래스다. 모든 파라미터에는 컬럼 타입에서 얻은 캐스트가 붙는다. `varchar(n)` 컬럼은 `text`로 캐스트한다. `varchar(n)`으로 캐스트하면 긴 값이 조용히 잘리지만, 그대로 저장하면 에러가 나기 때문이다(PostgreSQL은 끝을 넘는 공백만 잘라 낸다). 엔티티의 생성자는 실행 시점에 값을 확인하지 않으므로 커밋이 확인한다. §8.2의 값 검사가 거부하는 값은 임베디드 값 안에 있어도 그 필드를 밝히는 `UsageError`다. 그러지 않으면 캐스트가 `1.9`나 `True`를 `int` 컬럼에 저장한다. `None`은 컬럼의 `NOT NULL`에 맡긴다.
+- **식별자는 언제나 따옴표로 감싼다**(`"Users"`와 `"users"`는 다른 테이블이다). `"`는 두 번 쓰고 `%`는 `%%`로 쓴다.
 - **방언 차이는 if문이 아니라 전략으로.**
 
 ```python
@@ -1823,7 +1826,6 @@ class DialectCapabilities:
     data_modifying_cte: bool        # PG ✓, MySQL ✗
     pipeline: bool                  # PG(libpq 14+) ✓
     copy: bool
-    recursive_cycle_clause: bool    # PG 14+ ✓
     ssi: bool                       # 낙관적 SERIALIZABLE
 
 # 플래너는 능력을 보고 전략을 고른다
@@ -1859,7 +1861,7 @@ ChangeSet
 - 순환이 생기면 `CommitCycle` 에러로 어떤 행·제약 때문인지 보고하고, `DEFERRABLE INITIALLY DEFERRED` 제약을 안내한다. 서로만 기다리는 DELETE들은 순환이 아니다. 한 문장으로 실행한다. 서로를 가리키는 두 테이블(`users.default_address_id`와 `addresses.user_id`)도 순환이 아니다. 간선은 행 사이에 있고, 바뀌지 않은 컬럼은 순서를 정하지 않는다.
 - 플래너는 변경이 언급한 행만 알고, 삭제되는 루트의 owned 행은 모른다. 그런 행이 유니크 값을 갖거나 FK의 대상일 수 있으면 간선을 둔다. 그래서 삭제되는 루트를 지나는 `CommitCycle`은 실제 데이터로는 순서가 있었더라도 보고될 수 있다. 결과는 변경에만 달려 있고, 아무도 로드하지 않은 행에는 달려 있지 않다. 변경이 자식을 언급하면 그 루트는 남는 것이므로 어떤 루트의 삭제도 기다리지 않는다. 가능성일 뿐인 대기는 메시지에 그렇게 표시한다. 서로를 가리키는 새 행 두 개도 순환이다. INSERT 하나로 둘 다 쓸 수는 있지만, 이를 위해 INSERT를 합치지는 않는다.
 - owned 자식의 쓰기는 루트의 `version`을 루트의 UPDATE로 올리며, 이 UPDATE도 다른 연산과 함께 계획된다. 새 루트의 `version`은 1부터 시작한다. `version`을 비교하는 문장은 없다. 그 일은 SERIALIZABLE이 하고, `expected_version`은 로드할 때 확인했다.
-- 대체 공간의 ID(스텁의 ID나 실행 밖에서 만든 엔티티의 ID)가 키나 쓰는 컬럼에 있으면 `UsageError`다: "a test-only ID reached a commit"([ADR-0002](../adr/0002-injected-id-source.md)).
+- 대체 공간의 ID(스텁의 ID나 실행 밖에서 만든 엔티티의 ID)가 키나 쓰는 컬럼에 있으면 `UsageError`다: "a test-only ID reached a commit"([ADR-0002](../adr/0002-injected-id-source.md)). 컬럼과 다른 타입의 값도 마찬가지다(§10.6).
 - `LinkAdd` / `LinkRemove`는 `many_to_many`와 함께, 집합 변경은 #33에서 들어온다.
 - `insert(root, *children)`는 루트의 Insert와 자식마다 하나씩의 Insert이며, FK 간선으로 순서가 정해진다. `root.delete()`는 루트 테이블마다 하나의 `AggregateDelete`이고, 삭제되는 루트들에 걸쳐 배치로 묶인다(`WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), c2 AS (DELETE FROM tickets WHERE order_id = ANY($1)) DELETE FROM orders WHERE id = ANY($1)`). 루트가 자기 owned 테이블을 가리키는 FK와 owned 테이블 사이의 FK는 그 안에서 순서가 필요 없다. NO ACTION FK는 문장 전체가 끝난 뒤 검사하기 때문이다. 삭제되는 루트의 owned 자식에 대해 chain의 앞 단계에서 온 RowOp(Update, `remove`에서 온 Delete, `add`에서 온 Insert)는 버려진다. 그 문장이 이를 덮기 때문이다(자식의 `parent_fk`를 바꾸는 연산은 없다: 그 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`다, #9). 한 단계 안의 그런 쌍은 에러이고, 결코 버려지지 않는다([ADR-0010](../adr/0010-writes-beyond-set.md)).
 - 플래너는 순수 함수라 속성 기반 테스트의 주 대상이다(§11.3).

@@ -41,6 +41,8 @@ class ColumnInfo:
     """How the primary key of a new row is filled."""
     unique: bool = False
     """Declared ``unique=True``: at most one row has a value, so a Finder can use it."""
+    embedded: _Class | None = None
+    """The ``@value`` class this column is a part of."""
 
 
 @dataclass(frozen=True, slots=True)

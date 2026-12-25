@@ -27,6 +27,7 @@ from platina.core.plan.usecases import UsecaseRecord
 from tests.support.seal import build_module
 
 MODULE: Final = "shop.usecases"
+_NO_TABLES: Final[Mapping[str, str]] = types.MappingProxyType({})
 ACT: Final = f"{MODULE}.act"
 
 HEADER: Final = """
@@ -85,7 +86,9 @@ class Item(Entity, table="items"):
     note: Col[str | None] = column(default=None)
     created_at: Col[datetime]
     price: Col[Money] = embedded(prefix="price_")
-    allocations: Rel[list[Allocation]] = one_to_many(lambda: Allocation.item_id)
+    allocations: Rel[list[Allocation]] = one_to_many(
+        lambda: Allocation.item_id, order_by=lambda: Allocation.at
+    )
 
 
 class Allocation(Entity, table="allocations"):
@@ -121,12 +124,20 @@ def items_of(order: Order) -> list[Item]:
 
 
 def shop(
-    parameters: str, *, before: str = "", repository: str = "pass", file: str = "<string>"
+    parameters: str,
+    *,
+    before: str = "",
+    repository: str = "pass",
+    file: str = "<string>",
+    tables: Mapping[str, str] = _NO_TABLES,
 ) -> types.ModuleType:
     """The shop with ``before``, ``class Orders(Repository[Order]): <repository>`` and
-    ``def act(<parameters>)``, in this order."""
+    ``def act(<parameters>)``, in this order. ``tables`` gives tables of the shop other names."""
+    header = HEADER
+    for name, other in tables.items():
+        header = header.replace(f'table="{name}"', f'table="{other}"')
     return build_module(
-        f"{HEADER}\nclass Orders(Repository[Order]):\n    {repository}\n\norders = Orders()\n"
+        f"{header}\nclass Orders(Repository[Order]):\n    {repository}\n\norders = Orders()\n"
         f"{before}\n\n@usecase\ndef act({parameters}) -> Changes:\n    return Changes()\n",
         name=MODULE,
         file=file,

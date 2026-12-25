@@ -41,6 +41,7 @@ from platina.core.schema.mapping import (
     ColumnKind,
     ColumnType,
     accepts,
+    class_of,
     column_type,
     members,
     mismatch_hint,
@@ -738,6 +739,22 @@ def test_column_type_of_a_scalar_or_key(declared, expected):
     found = column_type(declared)
     # then
     assert found == expected
+
+
+@pytest.mark.parametrize(
+    "declared", [int, float, Decimal, bool, str, date, datetime, UUID, Id[Order], Color]
+)
+def test_the_class_of_a_column_is_the_one_its_operators_check(declared):
+    # given
+    column = column_type(declared)
+    assert column is not None
+    # when / then
+    assert class_of(column) is value_class(declared)
+
+
+def test_the_class_of_a_varchar_is_str():
+    # when / then
+    assert class_of(ColumnType("varchar", length=5)) is str
 
 
 def test_column_type_of_a_str_with_a_length_is_varchar_of_that_length():

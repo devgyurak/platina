@@ -102,6 +102,7 @@ def test_seal_maps_every_column_of_the_order_in_declaration_order():
             role="column",
             references=None,
             generated=None,
+            embedded=shop.Money,
         ),
         ColumnInfo(
             name="total_currency",
@@ -111,6 +112,7 @@ def test_seal_maps_every_column_of_the_order_in_declaration_order():
             role="column",
             references=None,
             generated=None,
+            embedded=shop.Money,
         ),
         ColumnInfo(
             name="user_id",
@@ -184,6 +186,7 @@ def test_seal_maps_the_owned_item_with_its_parent_key_and_embedded_price():
             role="column",
             references=None,
             generated=None,
+            embedded=shop.Money,
         ),
         ColumnInfo(
             name="price_currency",
@@ -193,6 +196,7 @@ def test_seal_maps_the_owned_item_with_its_parent_key_and_embedded_price():
             role="column",
             references=None,
             generated=None,
+            embedded=shop.Money,
         ),
         ColumnInfo(
             name="position",
