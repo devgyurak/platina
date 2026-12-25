@@ -1,0 +1,54 @@
+"""Calling a step: what surrounds the user's function, and what is checked when it returns.
+
+The function runs inside a scope of its own: the move marks of its chains end with it, the entities
+it constructs are collected, and a call with no active ID source - a direct call in a test - gets
+the fallback sequence (ADR-0002 Decision 3). A source that is active is never replaced.
+"""
+
+from collections.abc import Callable
+from contextlib import nullcontext
+
+from platina.core.changes.changes import Changes, StepResult, record_of
+from platina.core.changes.record import inserted_objects
+from platina.core.errors import UsageError
+from platina.core.snapshot.created import Created, tracking
+from platina.core.snapshot.ids import active_source, fallback_id, installed
+from platina.core.snapshot.moves import step_scope
+
+
+def call_step(name: str, body: Callable[[], object], /) -> StepResult:
+    """Run ``body``, the call of the step ``name``, and give its changes."""
+    source = nullcontext() if active_source() is not None else installed(fallback_id)
+    with source, step_scope(), tracking() as created:
+        returned = body()
+    if not isinstance(returned, Changes):
+        raise UsageError(
+            f"{name}(...) returned {type(returned).__qualname__}, not Changes",
+            hint=_returned_hint(returned),
+        )
+    _reject_forgotten(name, returned, created)
+    return StepResult(returned)
+
+
+def _returned_hint(returned: object) -> str:
+    if returned is None:
+        return "return the changes; `Changes()` changes nothing"
+    if isinstance(returned, StepResult):
+        return "run the step in a chain and return `c.changes`"
+    return "return the changes: `return order.set(...) + emit(...)`"
+
+
+def _reject_forgotten(name: str, changes: Changes, created: list[Created]) -> None:
+    """A constructed entity that is not written would silently be lost (ADR-0010)."""
+    inserted = {id(entity) for entity in inserted_objects(record_of(changes))}
+    for made in created:
+        if id(made.entity) in inserted:
+            continue
+        cls = type(made.entity)
+        raise UsageError(
+            f"{name}(...) built a {cls.__qualname__} and did not insert it",
+            entity=cls,
+            location=made.location,
+            hint=f"add `insert({cls.__name__.lower()})` to the returned changes, or `.add(...)` it "
+            "to the root that owns it",
+        )

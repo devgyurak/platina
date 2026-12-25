@@ -2,9 +2,8 @@
 
 ``Entity.set`` / ``delete`` / ``where`` have their final signatures now (#9), so the types they
 name exist. An ``Op`` is built by ``Column.to()`` / ``Column.add()`` (#9) and by nothing public;
-A ``RelOp`` / ``AddOp`` is built by ``OwnedRelation.add`` / ``remove`` / ``update`` (#9). #13
-gives ``Op`` / ``RelOp`` / ``Changes`` their meaning (``.set``, ``+``, the final diff) and #83
-``RowSet``'s. Variance is declared, not inferred (spike 0009), and pinned by type tests: ``Op``
+A ``RelOp`` / ``AddOp`` is built by ``OwnedRelation.add`` / ``remove`` / ``update`` (#9). ``fold``
+and ``writes`` give them their meaning, and #83 ``RowSet``'s. Variance is declared, not inferred (spike 0009), and pinned by type tests: ``Op``
 covariant in its owner (ADR-0004 Decision 3), ``RelOp`` / ``AddOp`` and ``RowSet`` invariant.
 """
 
@@ -28,8 +27,8 @@ class Op(Generic[_O_co]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-
 
     Holds the field's ``ColumnRef`` (nested for a path), never the ``Column`` (ADR-0012 point 4).
     Two ops are equal when their ref, kind and value are, by Python's equality of the value
-    (``1 == 1.0 == Decimal(1)``), and hashable when the value is; what #13's diff needs from that
-    is #13's. Only ``Column.to()`` / ``Column.add()`` build one, through :func:`build_op`, after
+    (``1 == 1.0 == Decimal(1)``), and hashable when the value is. Nothing in the core relies on
+    that: two writes meet when they name the same column, whatever their values (``fold``). Only ``Column.to()`` / ``Column.add()`` build one, through :func:`build_op`, after
     checking what may be written (#9 decisions 3, 4 and 6); ``Op(...)`` is a type error and a
     ``TypeError``.
     """
@@ -66,8 +65,9 @@ class RelOp(Generic[_O]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-
     relation's ``RelationRef``, the child and, for ``update``, the child's column operations.
 
     Equal and hashed by identity (maintainer, 2026-11-30): new rows are identified by identity, two
-    distinct children may be equal by value, and a new child with an ``identity`` key has no hash;
-    the final equality is decided with ``Op``'s in #13. Only ``OwnedRelation`` builds one, through
+    distinct children may be equal by value, and a new child with an ``identity`` key has no hash.
+    The core compares the child a write is about, never the operation, so a copy of an operation
+    is one more write of the same child (``ConflictingWrites``). Only ``OwnedRelation`` builds one, through
     :func:`build_rel_op`; ``RelOp(...)`` is a type error and a ``TypeError``.
     """
 
@@ -121,7 +121,6 @@ class RowSet(Generic[_E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR
     __slots__ = ()
 
 
-class Changes:
-    """What a use case returns: the changes of one step, as data (design 4.4); built from #13 on."""
-
-    __slots__ = ()
+type SetOp[O] = Op[O] | RelOp[O]
+"""What ``.set`` takes: a list that collects both kinds for one ``.set`` is
+``list[SetOp[Order]]`` (ADR-0010 proposal 8; without the annotation mypy infers ``object``)."""

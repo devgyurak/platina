@@ -14,8 +14,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from platina.core.errors import UsageError
-from platina.core.model.event import EVENT_MARKER
-from platina.core.schema.types import ENTITY_MARKER, is_entity_class, is_value_class
+from platina.core.schema.types import (
+    ENTITY_MARKER,
+    is_entity_class,
+    is_event_class,
+    is_value_class,
+)
 
 type _Kind = Literal["entity", "value", "event"]
 
@@ -99,7 +103,7 @@ def _kind(item: object) -> _Kind | None:
         return "entity"
     if is_value_class(cls):
         return "value"
-    if cls.__dict__.get(EVENT_MARKER) is True:
+    if is_event_class(cls):
         return "event"
     return None
 

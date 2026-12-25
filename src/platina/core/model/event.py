@@ -27,8 +27,8 @@ from platina.core.model import declare
 from platina.core.model.constraints import reject_constraints
 from platina.core.model.fields import Column
 from platina.core.model.specifiers import column
+from platina.core.schema.types import EVENT_MARKER, is_event_class
 
-EVENT_MARKER = "__platina_event__"
 AGGREGATE = "__platina_aggregate__"
 
 _GENERATED = (
@@ -50,7 +50,7 @@ def event[C](*, aggregate: Callable[[], Column[Any, Any]]) -> Callable[[type[C]]
 
     def declare_event(cls: type[C], /) -> type[C]:
         declare.reject_entity(cls, "@event")
-        if cls.__dict__.get(EVENT_MARKER) is True:
+        if is_event_class(cls):
             raise UsageError(
                 f"@event is applied to {cls.__qualname__} twice",
                 entity=cls,

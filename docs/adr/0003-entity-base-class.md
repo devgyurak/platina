@@ -86,7 +86,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - Every method name of `Entity` is a reserved field name: `ref`, `where`, `stub`, `set` and
   `delete`. Both checkers reject a field named `set` (spike 0001 F2) or `delete` (spike 0007 F29:
   pyright `reportIncompatibleMethodOverride`, mypy `assignment`); class creation rejects all of
-  them at runtime. #9 declares the five with their final signatures; until #11 / #13 deliver
+  them at runtime. #9 declares the five with their final signatures; until their issues deliver
   them, each raises `NotImplementedError` naming the delivering issue, and a unit test pins the
   list of methods that still raise it (maintainer, 2026-11-30).
 - `Order.stub(...)` keywords are not type-checked (a "same fields, all optional" signature cannot be

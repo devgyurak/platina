@@ -19,6 +19,9 @@ type EnumAs = Literal["text", "native"]
 VALUE_CLASS_MARKER = "__platina_value__"
 """The class attribute ``@value`` sets; read through :func:`is_value_class`."""
 
+EVENT_MARKER = "__platina_event__"
+"""The class attribute ``@event`` sets; read through :func:`is_event_class`."""
+
 ENTITY_MARKER = "__platina_entity__"
 """The attribute ``Entity`` sets on itself; read through :func:`is_entity_class`."""
 
@@ -36,6 +39,11 @@ class Id(UUID, Generic[_E]):  # noqa: UP046 - PEP 695 cannot declare variance (A
 def is_value_class(tp: object) -> bool:
     """Whether ``tp`` was declared with ``@value`` itself (a subclass does not inherit the mark)."""
     return isinstance(tp, type) and tp.__dict__.get(VALUE_CLASS_MARKER) is True
+
+
+def is_event_class(cls: type[object], /) -> bool:
+    """Whether ``cls`` was declared with ``@event`` itself."""
+    return cls.__dict__.get(EVENT_MARKER) is True
 
 
 def is_entity_class(cls: type[object], /) -> bool:

@@ -4,11 +4,16 @@ Public so far: the exception hierarchy (design section 10.12, ADR-0006) and the 
 #9 - ``Entity``, ``@event``, ``@value``, ``Col`` / ``Column``, ``Id``, the column field
 specifiers, the relations ``Rel`` / ``Owned`` with their class access and specifiers, and the
 constraints ``Check``, ``Index`` and ``@invariant`` (design section 4.2, ADR-0003, ADR-0004,
-ADR-0010). The rest of the surface (``App``, ``usecase``,
+ADR-0010) - and #13's changes: ``insert``, ``emit``, ``Changes``, ``@step`` and ``chain`` (design
+sections 4.4 and 4.6). The rest of the surface (``App``, ``usecase``,
 ``Load``, ...) is sketched in docs/design/design.md section 4 and lands item by item
 through the feature loop.
 """
 
+from platina.core.changes.chain import chain
+from platina.core.changes.changes import Changes, StepResult
+from platina.core.changes.types import SetOp
+from platina.core.changes.writes import emit, insert
 from platina.core.errors import (
     ChainClosed,
     CheckViolation,
@@ -49,11 +54,13 @@ from platina.core.model.specifiers import (
     pk,
     version_column,
 )
+from platina.core.model.steps import step
 from platina.core.model.value import value
 from platina.core.schema.types import Id
 
 __all__ = [
     "ChainClosed",
+    "Changes",
     "Check",
     "CheckViolation",
     "Col",
@@ -81,15 +88,20 @@ __all__ = [
     "Repository",
     "RetryExhausted",
     "SealError",
+    "SetOp",
     "SourceLocation",
+    "StepResult",
     "UniqueViolation",
     "UnloadedReference",
     "UsageError",
     "VersionMismatch",
+    "chain",
     "column",
     "embedded",
+    "emit",
     "event",
     "fk",
+    "insert",
     "invariant",
     "many_to_one",
     "one_to_many",
@@ -97,6 +109,7 @@ __all__ = [
     "parent_fk",
     "pk",
     "server_now",
+    "step",
     "value",
     "version_column",
 ]

@@ -17,6 +17,7 @@ from typing import assert_type
 from uuid import UUID
 
 from platina import (
+    Changes,
     Col,
     Column,
     Entity,
@@ -30,7 +31,7 @@ from platina import (
     value,
     version_column,
 )
-from platina.core.changes.types import Changes, Op, RowSet
+from platina.core.changes.types import Op, RowSet
 from platina.core.expr.pred import Pred
 
 
