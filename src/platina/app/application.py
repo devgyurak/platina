@@ -3,32 +3,36 @@
 import os
 import threading
 import weakref
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from functools import partial
 from inspect import iscoroutinefunction
 from types import TracebackType
-from typing import Final, NamedTuple, Self, cast
+from typing import Any, Final, NamedTuple, Self, cast
 from uuid import uuid7
 
 import anyio
 import anyio.to_thread
 from anyio.lowlevel import EventLoopToken, current_token
 
-from platina.app.config import Pool, TxDefaults, settings_of
+from platina.app.config import Pool, TxDefaults, query_budget, settings_of
 from platina.app.observe import Observer, observed
+from platina.app.reading import Consistency, Reader, Reads, SyncReader, prepared
 from platina.app.registry import SealedRegistry, seal_modules
 from platina.core.changes.bound import Bound, bound_arguments, bound_usecase
 from platina.core.engine.commands import Command, Reply
 from platina.core.engine.journal import Journal
+from platina.core.engine.reading import run_query
 from platina.core.engine.result import RunResult
 from platina.core.engine.run import RunId, run_usecase
 from platina.core.errors import SealError, UsageError
+from platina.core.model.queries import Query
 from platina.drivers.errors import Constraints
 from platina.drivers.psycopg import AsyncPsycopgDriver, SyncPsycopgDriver, is_dsn
 from platina.drivers.psycopg.loop_end import close_with_loop, is_over
 from platina.drivers.shield import shielded
-from platina.runners import drive_async, drive_sync, real_sources
+from platina.runners import drive_async, drive_sync, held_async, held_sync, real_sources
 from platina.sql.dialects.postgresql.compiler import PostgresCompiler
 from platina.sql.dialects.postgresql.ddl import constraints
 
@@ -88,6 +92,11 @@ class App:
         self._sealer: int | None = None
         self._importing = ""
         self._sealed: _Sealed | None = None
+
+    @property
+    def modules(self) -> tuple[str, ...]:
+        """The modules and packages the app was given."""
+        return self._modules
 
     def seal(self) -> SealedRegistry:
         """Import the modules and check every declaration; ``SealError`` at the first mistake.
@@ -150,13 +159,75 @@ class App:
             source = self._pools.for_sync()
             return drive_sync(engine, source, usecase=usecase, constraints=known, budget=budget)
 
-    def _prepared(self, bound: Bound, key: str | None, timeout: str | None) -> _Run:
-        name = _usecase_of(bound)
+    async def query[R](
+        self,
+        query: Query[R],
+        /,
+        *,
+        timeout: str | None = None,  # noqa: ASYNC109
+    ) -> list[R]:
+        """The rows of a query, in a transaction of its own that cannot write (READ COMMITTED).
+        ``timeout`` replaces the app's own budget for this query."""
+        engine, name, budget = self._reading(query, timeout)
+        source = await self._pools.for_async()
+        return cast("list[R]", await drive_async(engine, source, usecase=name, budget=budget))
+
+    def query_sync[R](self, query: Query[R], /, *, timeout: str | None = None) -> list[R]:
+        """:meth:`query` for a caller without an event loop."""
+        engine, name, budget = self._reading(query, timeout)
+        source = self._pools.for_sync()
+        return cast("list[R]", drive_sync(engine, source, usecase=name, budget=budget))
+
+    @asynccontextmanager
+    async def read(
+        self,
+        *,
+        consistency: Consistency,
+        timeout: str | None = None,  # noqa: ASYNC109
+    ) -> AsyncGenerator[Reader]:
+        """Queries that all see one moment: ``async with app.read(consistency="snapshot") as r:``
+        and ``await r.query(...)``. It holds a connection until the block ends, and ``timeout``
+        is the budget of the whole block."""
+        budget = query_budget(self._defaults, timeout)
+        reads = Reads(self._ready("app.read").compiler, consistency, budget)
+        async with held_async(await self._pools.for_async(), budget=budget) as held:
+            try:
+                yield Reader(held, reads)
+            finally:
+                reads.end()
+
+    @contextmanager
+    def read_sync(
+        self, *, consistency: Consistency, timeout: str | None = None
+    ) -> Generator[SyncReader]:
+        """:meth:`read` for a caller without an event loop."""
+        budget = query_budget(self._defaults, timeout)
+        reads = Reads(self._ready("app.read").compiler, consistency, budget)
+        with held_sync(self._pools.for_sync(), budget=budget) as held:
+            try:
+                yield SyncReader(held, reads)
+            finally:
+                reads.end()
+
+    def _reading(
+        self, query: Query[Any], timeout: str | None
+    ) -> tuple[Generator[Command, Reply, list[object]], str, timedelta | None]:
+        compiler = self._ready("app.query").compiler
+        ready = prepared(query, compiler)
+        budget = query_budget(self._defaults, timeout)
+        engine = run_query(ready, compiler, begin="statement", commit=True, budget=budget)
+        return engine, ready.name, budget
+
+    def _ready(self, name: str) -> _Sealed:
         if self._sealed is None:
             raise UsageError(
                 "the app is not sealed", usecase=name, hint="call `app.seal()` once, at startup"
             )
-        registry, compiler, known = self._sealed
+        return self._sealed
+
+    def _prepared(self, bound: Bound, key: str | None, timeout: str | None) -> _Run:
+        name = _usecase_of(bound)
+        registry, compiler, known = self._ready(name)
         record = registry.usecases.get(name)
         if record is None:
             raise UsageError(

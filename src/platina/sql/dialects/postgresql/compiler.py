@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Final
 
 from platina.core.engine.dialect import CompiledSQL, DialectCapabilities, RemainingMs
-from platina.core.plan.options import Isolation
+from platina.core.plan.options import Isolation, ReadLevel
 from platina.core.planner.commit import DeleteFrom, DeleteRows, InsertRows, UpdateRows
 from platina.core.planner.events import AppendEvents, Bump
 from platina.core.planner.rows import FIRST_VERSION
@@ -43,6 +43,29 @@ _TYPES: Final[Mapping[ColumnKind, str]] = MappingProxyType(
         "timestamptz": "timestamptz",
         "uuid": "uuid",
         "enum_text": "text",
+    }
+)
+
+
+RESULT_KINDS: Final[Mapping[int, ColumnKind]] = MappingProxyType(
+    {
+        **dict.fromkeys((20, 21, 23), "bigint"),  # int8, int2, int4
+        **dict.fromkeys((700, 701), "double"),
+        1700: "numeric",
+        **dict.fromkeys((25, 1042, 1043, 19), "text"),  # text, bpchar, varchar, name
+        16: "boolean",
+        1082: "date",
+        1184: "timestamptz",
+        2950: "uuid",
+    }
+)
+"""The kind of each built-in type, by its OID, which PostgreSQL never changes."""
+
+_READS: Final[Mapping[ReadLevel, str]] = MappingProxyType(
+    {
+        "statement": "READ COMMITTED READ ONLY",
+        "snapshot": "REPEATABLE READ READ ONLY",
+        "serializable": "SERIALIZABLE READ ONLY DEFERRABLE",
     }
 )
 
@@ -192,14 +215,28 @@ class PostgresCompiler(Compiler):
             bound_all(key.type.kind, bump.keys),
         )
 
+    def result_kind(self, type_id: int, /) -> ColumnKind | None:
+        return RESULT_KINDS.get(type_id)
+
     # ------------------------------------------------------------------- the transaction
 
     def begin(self, isolation: Isolation, /) -> CompiledSQL:
         return CompiledSQL(f"BEGIN ISOLATION LEVEL {isolation.value}")
 
+    def begin_read(self, level: ReadLevel, /) -> CompiledSQL:
+        """``DEFERRABLE`` waits for a moment from which nothing can fail, so a serializable read
+        is never aborted."""
+        return CompiledSQL(f"BEGIN ISOLATION LEVEL {_READS[level]}")
+
     def budget(self) -> CompiledSQL:
         return CompiledSQL(
             "SELECT set_config('statement_timeout', %s, true)", (RemainingMs.REMAINING_MS,)
+        )
+
+    def budget_of_a_wait(self) -> CompiledSQL:
+        """``SELECT set_config(...)`` would itself wait for the snapshot, without a limit yet."""
+        return CompiledSQL(
+            f"SET LOCAL statement_timeout = {RemainingMs.IN_TEXT.value}", (RemainingMs.IN_TEXT,)
         )
 
     def claim(self, run_id: str, /) -> CompiledSQL:

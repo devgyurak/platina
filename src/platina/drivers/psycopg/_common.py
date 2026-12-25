@@ -44,6 +44,13 @@ def unclean_fault() -> DatabaseFault:
     return fault_of(error)
 
 
+def columns_of(
+    cursor: psycopg.Cursor[Any] | psycopg.AsyncCursor[Any],
+) -> tuple[tuple[str, int], ...]:
+    """The name and the type OID of each column of the cursor's result."""
+    return tuple((one.name, one.type_code) for one in cursor.description or ())
+
+
 def query_of(statement: Statement) -> LiteralString:
     """The statement's text as psycopg's query type.
 

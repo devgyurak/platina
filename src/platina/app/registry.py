@@ -10,6 +10,7 @@ from platina.core.errors import PlatinaError, SealError
 from platina.core.model.registry import Registry, collect
 from platina.core.model.seal import seal_entities
 from platina.core.model.seal_projections import seal_projections
+from platina.core.model.seal_queries import seal_queries
 from platina.core.model.seal_usecases import seal_usecases
 from platina.core.plan.projections import Projections
 from platina.core.plan.usecases import UsecaseRecord
@@ -43,6 +44,7 @@ def seal_modules(
             modules.setdefault(module.__name__, module)
     registry = collect(modules.values())
     entities = seal_entities(registry)
+    seal_queries(registry)
     return SealedRegistry(
         registry,
         entities,

@@ -15,12 +15,13 @@ from typing import Any, Literal, cast
 
 from platina.core.errors import UsageError
 from platina.core.model.annotations import is_entity
+from platina.core.model.dto import is_dto
 from platina.core.model.projections import Projection
 from platina.core.model.repository import Repository
 from platina.core.model.usecases import Usecase
 from platina.core.schema.types import is_event_class, is_value_class
 
-type _Kind = Literal["entity", "value", "event", "use case", "projection", "repository"]
+type _Kind = Literal["entity", "value", "event", "use case", "projection", "repository", "dto"]
 
 _ARTICLE: dict[_Kind, str] = {
     "entity": "an entity class",
@@ -29,6 +30,7 @@ _ARTICLE: dict[_Kind, str] = {
     "use case": "a @usecase",
     "projection": "a @projection",
     "repository": "a Repository class",
+    "dto": "a @dto class",
 }
 type _Declaration = type | Usecase[...] | Projection[Any, Any]
 
@@ -39,13 +41,14 @@ _PLURAL: dict[_Kind, str] = {
     "use case": "use cases",
     "projection": "projections",
     "repository": "repositories",
+    "dto": "@dto classes",
 }
 
 
 @dataclass(frozen=True, slots=True)
 class Registry:
-    """Entities, ``@value`` and ``@event`` classes, use cases, Repository classes and projections,
-    each in collection order, no duplicates. A repository is its class: an instance holds nothing."""
+    """Entities, ``@value``, ``@event`` and ``@dto`` classes, use cases, Repository classes and
+    projections, each in collection order, no duplicates. A repository is its class: an instance holds nothing."""
 
     entities: tuple[type, ...] = ()
     values: tuple[type, ...] = ()
@@ -53,6 +56,7 @@ class Registry:
     usecases: tuple[Usecase[...], ...] = ()
     repositories: tuple[type, ...] = ()
     projections: tuple[Projection[Any, Any], ...] = ()
+    dtos: tuple[type, ...] = ()
 
     def __post_init__(self) -> None:
         slots: tuple[tuple[_Kind, tuple[object, ...]], ...] = (
@@ -62,6 +66,7 @@ class Registry:
             ("use case", self.usecases),
             ("repository", self.repositories),
             ("projection", self.projections),
+            ("dto", self.dtos),
         )
         for kind, items in slots:
             for item in items:
@@ -85,7 +90,7 @@ class Registry:
             if _kind(item) is None:
                 raise UsageError(
                     f"{_label(item)} is not a declaration: a registry holds Entity subclasses, "
-                    "@value and @event classes, use cases, projections and Repository classes",
+                    "@value, @event and @dto classes, use cases, projections and Repository classes",
                     hint="pass the classes, the use cases and the projections of the app",
                 )
         return _registry(dict.fromkeys(declarations))
@@ -119,6 +124,7 @@ def _registry(found: Iterable[_Declaration]) -> Registry:
         usecases=tuple(item for item in found if isinstance(item, Usecase)),
         repositories=tuple(item for item in classes if _kind(item) == "repository"),
         projections=tuple(item for item in found if isinstance(item, Projection)),
+        dtos=tuple(item for item in classes if _kind(item) == "dto"),
     )
 
 
@@ -136,6 +142,8 @@ def _kind(item: object) -> _Kind | None:
         return "value"
     if is_event_class(cls):
         return "event"
+    if is_dto(cls):
+        return "dto"
     if issubclass(cls, Repository) and cls is not Repository:
         return "repository"
     return None

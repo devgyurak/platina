@@ -131,7 +131,7 @@ def test_pipeline_after_a_propagated_dumper_error_the_transaction_is_open(databa
         # when
         reply = session.pipeline([SQL(ITEM_IDS), ROLLBACK])
     # then
-    assert reply == Completed((StatementResult("SELECT 2", 2, ((1,), (2,))), ROLLBACK_RESULT))
+    assert reply == Completed((StatementResult("SELECT 2", 2, ((1,), (2,)), ANY), ROLLBACK_RESULT))
 
 
 def test_pipeline_server_error_before_a_dumper_error_is_failed_at_the_server_error(

@@ -49,12 +49,13 @@ class StatementResult:
     error. ``rows`` is empty for a statement without a result set, and ``UnreadableRows`` when the
     statement ran but a value could not be loaded into Python (a ``'infinity'`` date, a loader
     that raises): the status, and so the commit outcome, stays known. ``rowcount`` is ``-1`` where
-    PostgreSQL reports none.
+    PostgreSQL reports none. ``columns`` has the name and the type OID of each column of the rows.
     """
 
     status: str
     rowcount: int
     rows: tuple[tuple[object, ...], ...] | UnreadableRows
+    columns: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,6 +8,7 @@ first, so the pool never has to.
 """
 
 import asyncio
+from unittest.mock import ANY
 
 import psycopg
 import pytest
@@ -71,7 +72,7 @@ def test_session_after_one_left_with_an_open_transaction_starts_outside_it(drive
     # when
     reply = run_in_session(driver, [SQL(ITEM_IDS)])
     # then
-    assert reply == Completed((StatementResult("SELECT 1", 1, ((1,),)),))
+    assert reply == Completed((StatementResult("SELECT 1", 1, ((1,),), ANY),))
 
 
 @pytest.mark.parametrize(
@@ -206,7 +207,7 @@ def test_async_session_after_a_cancelled_pipeline_runs_statements(database_dsn, 
     # when
     scenario = cancel_pipeline_waiting_on_lock(database_dsn, how)
     # then
-    assert scenario.next_reply == Completed((StatementResult("SELECT 1", 1, ((1,),)),))
+    assert scenario.next_reply == Completed((StatementResult("SELECT 1", 1, ((1,),), ANY),))
 
 
 @cancelled_by
@@ -279,7 +280,7 @@ def test_session_uses_the_loaders_registered_on_the_driver_adapters(database_dsn
     # when
     reply = run_in_session(configured, [SELECT_TEXT])
     # then
-    assert reply == Completed((StatementResult("SELECT 1", 1, (("ABC",),)),))
+    assert reply == Completed((StatementResult("SELECT 1", 1, (("ABC",),), ANY),))
 
 
 def test_session_ignores_loaders_registered_after_the_driver_was_built(database_dsn, drivers):
@@ -291,7 +292,7 @@ def test_session_ignores_loaders_registered_after_the_driver_was_built(database_
     # when
     reply = run_in_session(configured, [SELECT_TEXT])
     # then
-    assert reply == Completed((StatementResult("SELECT 1", 1, (("abc",),)),))
+    assert reply == Completed((StatementResult("SELECT 1", 1, (("abc",),), ANY),))
 
 
 def test_session_driver_adapters_leave_the_global_adapters_unchanged(database_dsn, drivers):

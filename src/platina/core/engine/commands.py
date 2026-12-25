@@ -18,7 +18,8 @@ from platina.core.errors import DatabaseError
 
 @dataclass(frozen=True, slots=True)
 class Pipeline:
-    """Load a stage. The first one begins the transaction and claims the run ID."""
+    """Read: a load stage, whose first one begins the transaction and claims the run ID, or a
+    query."""
 
     statements: tuple[CompiledSQL, ...]
     bounded: ClassVar[bool] = True
@@ -85,10 +86,17 @@ def with_budget(
     """``statements`` with the remaining time in place of ``REMAINING_MS``: whole milliseconds,
     rounded up and at least 1, because 0 would switch PostgreSQL's timeout off."""
     ms = max(1, -(-remaining // timedelta(milliseconds=1)))
-    return tuple(
-        replace(one, params=(str(ms),)) if one.params == (RemainingMs.REMAINING_MS,) else one
-        for one in statements
-    )
+    return tuple(_with_ms(one, str(ms)) for one in statements)
+
+
+def _with_ms(statement: CompiledSQL, ms: str) -> CompiledSQL:
+    match statement.params:
+        case (RemainingMs.REMAINING_MS,):
+            return replace(statement, params=(ms,))
+        case (RemainingMs.IN_TEXT,):
+            return CompiledSQL(statement.sql.replace(RemainingMs.IN_TEXT.value, ms))
+        case _:
+            return statement
 
 
 # --------------------------------------------------------------------------- replies
@@ -101,6 +109,8 @@ class Result:
 
     status: str
     rows: Sequence[tuple[object, ...]] | DatabaseError = ()
+    columns: tuple[tuple[str, int], ...] = ()
+    """The name of each column of the rows and the database's ID of its type."""
 
 
 @dataclass(frozen=True, slots=True)

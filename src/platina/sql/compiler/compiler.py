@@ -16,6 +16,7 @@ from typing import Final
 from platina.core.engine.dialect import CompiledSQL, DialectCapabilities
 from platina.core.expr.cache_key import split
 from platina.core.expr.nodes import (
+    Aggregate,
     And,
     Compare,
     CompareOp,
@@ -30,22 +31,29 @@ from platina.core.expr.refs import ColumnRef
 from platina.core.expr.selects import (
     CountRows,
     InSelect,
+    Join,
+    SelectColumns,
     SelectHaving,
     SelectMatch,
     SelectRows,
     SelectTree,
 )
-from platina.core.plan.options import Isolation
+from platina.core.plan.options import Isolation, ReadLevel
+from platina.core.plan.queries import RawSelect
 from platina.core.planner.commit import DeleteRows, InsertRows, Statement, UpdateRows
 from platina.core.planner.upserts import UpsertRows
 from platina.core.schema.entities import ColumnInfo, EntityInfo, EntityMap
-from platina.core.schema.mapping import ColumnType
+from platina.core.schema.mapping import ColumnKind, ColumnType
 from platina.sql.compiler.text import Slots, Template, quoted
 from platina.sql.compiler.values import bound, bound_all
 
 _COMPARE: Final[Mapping[CompareOp, str]] = MappingProxyType(
     {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
 )
+
+
+type Alias = str | Mapping[type[object], str]
+"""The name of the one row a condition reads, or of the row of each entity."""
 
 
 class Compiler(ABC):
@@ -64,6 +72,8 @@ class Compiler(ABC):
     # ------------------------------------------------------------------- statements
 
     def read(self, node: Node, /) -> CompiledSQL:
+        if isinstance(node, RawSelect):
+            return self.raw(node)
         key, values = _split(node)
         template = self._cache.get(key)
         if template is None:
@@ -108,6 +118,25 @@ class Compiler(ABC):
         compiled = CompiledSQL(template.sql, template.params(values))
         return compiled if keep_keys is None else self.keeping_keys(compiled, keep_keys)
 
+    def raw(self, node: RawSelect, /) -> CompiledSQL:
+        """The text as it was written, and each value cast to the type its class stands for: the
+        meaning does not hang on what the driver or the server would guess. Not kept in the
+        cache: there is next to nothing to compile, and a program can make any number of texts."""
+        first, *rest = (text.replace("%", "%%") for text in node.texts)
+        sql = [first]
+        params: list[object] = []
+        for value, text in zip(node.values, rest, strict=True):
+            if value.kind is None:  # NULL or an empty list: the text around it says the type
+                sql.append("%s")
+                params.append(value.value.value)
+            else:
+                cast = self.type_name(ColumnType(value.kind))
+                sql.append(f"%s::{cast}{'[]' if value.many else ''}")
+                bind = bound_all if value.many else bound
+                params.append(bind(value.kind, value.value.value))
+            sql.append(text)
+        return CompiledSQL("".join(sql), tuple(params))
+
     def _write(self, statement: Statement | UpsertRows, slots: Slots) -> str:
         match statement:
             case InsertRows():
@@ -145,10 +174,16 @@ class Compiler(ABC):
     def is_one_of(self, column: str, slot: str, of: ColumnType, /) -> str:
         """``column`` is one of the values of the array ``slot``; false for an empty one."""
 
+    @abstractmethod
+    def result_kind(self, type_id: int, /) -> ColumnKind | None: ...
+
     # ------------------------------------------------------------------- the transaction
 
     @abstractmethod
     def begin(self, isolation: Isolation, /) -> CompiledSQL: ...
+
+    @abstractmethod
+    def begin_read(self, level: ReadLevel, /) -> CompiledSQL: ...
 
     @abstractmethod
     def budget(self) -> CompiledSQL: ...
@@ -205,8 +240,56 @@ class Compiler(ABC):
                 )
             case SelectTree():
                 return self.tree(node, slots)
+            case SelectColumns():
+                return self.select_columns(node, slots)
             case _:
                 raise TypeError(f"{type(node).__qualname__} is not a statement")
+
+    def select_columns(self, node: SelectColumns, slots: Slots, /) -> str:
+        aliases = {node.root: "t0"}
+        source = [f"{quoted(self._entities.entity(node.root).table)} AS t0"]
+        for at, join in enumerate(node.joins, 1):
+            aliases[join.target] = f"t{at}"
+            source.append(self._join(join, aliases))
+        columns = ", ".join(
+            f"{self._selected(one, aliases)} AS {quoted(name)}" for name, one in node.columns
+        )
+        sql = f"SELECT {columns} FROM {' '.join(source)} WHERE "
+        sql += self.condition(node.where, aliases, slots)
+        if node.group_by:
+            sql += " GROUP BY " + ", ".join(self.column(ref, aliases) for ref in node.group_by)
+        if node.order_by:
+            sql += " ORDER BY " + ", ".join(
+                self.column(ref, aliases) + (" DESC" if descending else "")
+                for ref, descending in node.order_by
+            )
+        if node.limit is not None:
+            sql += f" LIMIT {slots.take(partial(bound, 'bigint'))}::bigint"
+        return sql
+
+    def _join(self, join: Join, aliases: Mapping[type[object], str]) -> str:
+        """The key of a relation is on the declaring entity for ``many_to_one``, and on the child
+        otherwise."""
+        owner = self._entities.entity(join.relation.owner)
+        target = self._entities.entity(join.target)
+        info = owner.relation(join.relation.name)
+        one = info.kind == "many_to_one"
+        here = quoted(owner.column(*info.key).name if one else owner.key)
+        there = quoted(target.key if one else target.column(*info.key).name)
+        alias = aliases[join.target]
+        return (
+            f"{'LEFT ' if join.outer else ''}JOIN {quoted(target.table)} AS {alias} "
+            f"ON {alias}.{there} = {aliases[join.relation.owner]}.{here}"
+        )
+
+    def _selected(self, given: Node | ColumnRef, aliases: Mapping[type[object], str]) -> str:
+        match given:
+            case ColumnRef():
+                return self.column(given, aliases)
+            case Aggregate("count", ref):
+                return f"count({self.column(ref, aliases)})"
+            case _:
+                raise TypeError(f"{type(given).__qualname__} is not a column of a query")
 
     def tree(self, node: SelectTree, slots: Slots, /) -> str:
         """``UNION`` keeps a row once per number of steps, so data with a cycle ends at
@@ -230,7 +313,7 @@ class Compiler(ABC):
 
     # ------------------------------------------------------------------- conditions
 
-    def condition(self, node: Node, alias: str, slots: Slots, /) -> str:
+    def condition(self, node: Node, alias: Alias, slots: Slots, /) -> str:
         """A condition over the row ``alias``, or over the one row of a ``CHECK`` when it is
         empty. What it returns can stand beside ``AND``."""
         match node:
@@ -247,7 +330,7 @@ class Compiler(ABC):
                 slot = slots.take(partial(bound_all, of.kind))
                 return self.is_one_of(self.column(ref, alias), slot, of)
             case InSelect(ref, column, where):
-                inner = f"{alias}i"
+                inner = f"{alias}i" if isinstance(alias, str) else "i"
                 return (
                     f"{self.column(ref, alias)} IN (SELECT {self.column(column, inner)} "
                     f"FROM {self.table(column)} AS {inner} "
@@ -263,7 +346,7 @@ class Compiler(ABC):
             case _:
                 raise TypeError(f"{type(node).__qualname__} is not a condition")
 
-    def _parts(self, parts: Sequence[Node], alias: str, slots: Slots) -> Iterator[str]:
+    def _parts(self, parts: Sequence[Node], alias: Alias, slots: Slots) -> Iterator[str]:
         return (self.condition(part, alias, slots) for part in parts)
 
     # ------------------------------------------------------------------- names
@@ -279,8 +362,10 @@ class Compiler(ABC):
     def columns(self, info: EntityInfo, alias: str, /) -> str:
         return ", ".join(f"{alias}.{quoted(column.name)}" for column in info.columns)
 
-    def column(self, ref: ColumnRef, alias: str, /) -> str:
+    def column(self, ref: ColumnRef, alias: Alias, /) -> str:
         name = quoted(self._info(ref).name)
+        if not isinstance(alias, str):
+            return f"{alias[ref.owner]}.{name}"
         return f"{alias}.{name}" if alias else name
 
     def table(self, ref: ColumnRef, /) -> str:

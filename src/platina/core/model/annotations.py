@@ -5,7 +5,8 @@ import typing
 from collections.abc import Callable, Iterator
 from typing import NoReturn
 
-from platina.core.schema.types import ENTITY_MARKER, is_entity_class
+from platina.core.schema.mapping import without_none
+from platina.core.schema.types import ENTITY_MARKER, Id, is_entity_class
 
 
 def quoted_type(
@@ -90,6 +91,12 @@ def _parts(tp: object, seen: set[int], but_not_in: type | None) -> Iterator[obje
             inside.extend(typing.cast("list[object]", one) if isinstance(one, list) else [one])
     for one in inside:
         yield from _parts(one, seen, but_not_in)
+
+
+def id_target(declared: object, /) -> object | None:
+    """``E`` of ``Id[E]`` or ``Id[E] | None``; ``None`` for any other type."""
+    base = resolved(without_none(declared)[0])
+    return typing.get_args(base)[0] if typing.get_origin(base) is Id else None
 
 
 def metadata(tp: object, /) -> tuple[object, ...]:

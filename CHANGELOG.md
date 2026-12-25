@@ -600,6 +600,16 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   its body returns. A key that is no entity ID needs `allow_hot_key="reason"`.
 - `App(plugins=[...])` takes an `Observer` (#23): `run_ended(RunReport)` gets each run with its
   attempts, a cancelled one included, and which projections met a conflict.
+- The query path (#24, ADR-0019 Proposed): `@dto` classes, `select(...)`, `raw(Dto, t"...")`, `count`
+  and `@query` methods build a `Query`; `app.query(...)` / `app.query_sync(...)` run one, and
+  `app.read(consistency="snapshot" | "serializable")` / `app.read_sync(...)` several at one moment.
+  Queries are `READ ONLY` and not retried, and their columns are compared with the DTO at every
+  run: names, types and `NULL`. `Query`, `Select`, `Reader`, `SyncReader`, `dto`, `query`, `raw`,
+  `select` and `count` are exported.
+- `platina gen` (#24, ADR-0019 Proposed) writes `<package>/generated/sql.py`, a typed function and a
+  `@dto` for each query of `<package>/queries/*.sql`. The types come from PostgreSQL, on a
+  temporary database with the project's migrations or, with `--existing`, on the database as it
+  is. `platina gen --check` finds an outdated or edited module without a database.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

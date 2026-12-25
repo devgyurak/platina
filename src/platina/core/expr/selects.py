@@ -1,14 +1,16 @@
-"""The statements that read rows, as nodes: what the sealed load plan asks for (design 4.7, 10.6).
+"""The statements that read rows, as nodes: what the sealed load plan asks for, and the queries of
+the query path (design 4.3, 4.7, 10.6).
 
 They follow the node rules, so a statement without its values is its own compile-cache key. A
 condition reads the columns of one entity, the rows of the ``SELECT`` it stands in; another
-entity's rows are reached through :class:`InSelect` only.
+entity's rows are reached through :class:`InSelect` only. :class:`SelectColumns` is the one that
+reads several entities, each at most once.
 """
 
 from dataclasses import dataclass
 
-from platina.core.expr.nodes import Node
-from platina.core.expr.refs import ColumnRef
+from platina.core.expr.nodes import Node, Param
+from platina.core.expr.refs import ColumnRef, RelationRef
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,3 +70,26 @@ class SelectTree(Node):
     by: ColumnRef
     to: ColumnRef
     steps: int
+
+
+@dataclass(frozen=True, slots=True)
+class Join(Node):
+    """The rows of ``target`` that ``relation`` gives; ``outer`` keeps a row that has none."""
+
+    relation: RelationRef
+    target: type[object]
+    outer: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SelectColumns(Node):
+    """``select(...)``: named columns and aggregates over the rows of ``root`` and its joins."""
+
+    columns: tuple[tuple[str, Node | ColumnRef], ...]
+    root: type[object]
+    joins: tuple[Join, ...]
+    where: Node
+    group_by: tuple[ColumnRef, ...]
+    order_by: tuple[tuple[ColumnRef, bool], ...]
+    """Each column and whether it is in descending order."""
+    limit: Param | None

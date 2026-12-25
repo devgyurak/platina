@@ -14,6 +14,8 @@ from platina.core.engine.commands import (
     with_budget,
 )
 from platina.core.engine.dialect import CompiledSQL, RemainingMs
+from platina.core.schema.entities import EntityMap
+from platina.sql.dialects.postgresql.compiler import PostgresCompiler
 
 
 @pytest.mark.parametrize(
@@ -52,3 +54,12 @@ def test_the_remaining_time_is_rounded_up_and_never_zero(remaining, bound):
     statements = with_budget((other, budget), remaining)
     # then
     assert statements == (other, CompiledSQL("SET %s", (bound,)))
+
+
+def test_the_time_left_goes_into_the_text_of_a_statement_without_parameters():
+    # given
+    limit = PostgresCompiler(EntityMap(())).budget_of_a_wait()
+    # when / then
+    assert with_budget([limit], timedelta(milliseconds=1500)) == (
+        CompiledSQL("SET LOCAL statement_timeout = 1500"),
+    )

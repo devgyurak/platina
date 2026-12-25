@@ -26,7 +26,7 @@ import anyio.to_thread
 import psycopg
 from psycopg.conninfo import make_conninfo
 
-from platina import App, Bound, Id, Observer, Pool, RunReport, RunResult
+from platina import App, Bound, Id, Observer, Pool, RunReport, RunResult, TxDefaults
 from platina.core.engine.dialect import CompiledSQL
 from platina.drivers.psycopg import async_, sync_
 from platina.migrate import apply_internal_schema
@@ -137,6 +137,36 @@ class Market:
             done = thread.submit(commit_when_waited_for)
             yield
             done.result()
+
+    @contextmanager
+    def open_writer(self) -> Iterator[None]:
+        """A SERIALIZABLE transaction that has written stays open during the block, but at most
+        10 s: the server ends it then, so that whoever waits for it without a limit goes on."""
+        limit = "-c idle_in_transaction_session_timeout=10s"
+        conn = psycopg.connect(self.dsn, options=limit)
+        try:
+            conn.isolation_level = psycopg.IsolationLevel.SERIALIZABLE
+            conn.execute("UPDATE users SET first_name = first_name")
+            yield
+        finally:
+            conn.close()
+
+    def wait_for_a_running_query(self) -> None:
+        """Until another connection to this database waits in ``pg_sleep``."""
+        statement = (
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND wait_event = 'PgSleep'"
+        )
+        end = monotonic() + 10
+        with psycopg.connect(self.dsn, autocommit=True) as conn:
+            while conn.execute(statement).fetchone() != (1,):
+                assert monotonic() < end, "no query sleeps"
+                sleep(0.01)
+
+    def app_with_defaults(self, defaults: TxDefaults) -> App:
+        app = self.made(App(dsn=self.dsn, modules=["tests.market"], defaults=defaults))
+        app.seal()
+        return app
 
     def app_with(self, *, pool: Pool | None = None, **parameters: str | int) -> App:
         """The same app, sealed, with other connection parameters."""

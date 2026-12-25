@@ -8,11 +8,21 @@ ADR-0010) - and #13's changes: ``insert``, ``emit``, ``Changes``, ``@step`` and 
 sections 4.4 and 4.6) - and #94's use cases: ``@usecase`` with its options, ``bind``, ``Now`` and
 ``INJECTED`` (design section 4.5) - and #14's load declarations ``Load`` and ``Profile`` (design
 section 4.7) - and #21's ``App`` - and #23's ``@projection`` with ``Observer`` (design sections
-4.10 and 10.10). The rest of the surface is sketched in docs/design/design.md
+4.10 and 10.10) - and #24's query path: ``@dto``, ``select``, ``raw``, ``@query``, ``app.query``
+(design sections 4.3 and 4.9). The rest of the surface is sketched in docs/design/design.md
 section 4 and lands item by item through the feature loop.
 """
 
-from platina.app import App, Observer, Pool, RunReport, SealedRegistry, TxDefaults
+from platina.app import (
+    App,
+    Observer,
+    Pool,
+    Reader,
+    RunReport,
+    SealedRegistry,
+    SyncReader,
+    TxDefaults,
+)
 from platina.core.changes.bound import Bound
 from platina.core.changes.chain import chain
 from platina.core.changes.changes import Changes, StepResult
@@ -48,11 +58,13 @@ from platina.core.errors import (
 )
 from platina.core.expr.nodes import server_now
 from platina.core.model.constraints import Check, Index, invariant
+from platina.core.model.dto import dto
 from platina.core.model.entity import Entity
 from platina.core.model.event import event
 from platina.core.model.fields import Col, Column
 from platina.core.model.loads import Load, Profile
 from platina.core.model.projections import Ops, Projection, projection
+from platina.core.model.queries import Query, Select, count, query, raw, select
 from platina.core.model.relations import Owned, OwnedRelation, Rel, Relation, RelColumn
 from platina.core.model.repository import Finder, Repository
 from platina.core.model.specifiers import (
@@ -114,6 +126,8 @@ __all__ = [
     "Pool",
     "Profile",
     "Projection",
+    "Query",
+    "Reader",
     "Rel",
     "RelColumn",
     "Relation",
@@ -126,9 +140,11 @@ __all__ = [
     "RunTimeout",
     "SealError",
     "SealedRegistry",
+    "Select",
     "SetOp",
     "SourceLocation",
     "StepResult",
+    "SyncReader",
     "TxDefaults",
     "UniqueViolation",
     "UnloadedReference",
@@ -137,6 +153,8 @@ __all__ = [
     "VersionMismatch",
     "chain",
     "column",
+    "count",
+    "dto",
     "embedded",
     "emit",
     "event",
@@ -149,6 +167,9 @@ __all__ = [
     "parent_fk",
     "pk",
     "projection",
+    "query",
+    "raw",
+    "select",
     "server_now",
     "step",
     "usecase",

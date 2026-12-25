@@ -1,0 +1,1 @@
+"""Written by `platina gen`."""

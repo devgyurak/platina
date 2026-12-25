@@ -4,8 +4,8 @@ It decides nothing: no retry, no reading of an SQLSTATE. ``sync_.py`` is generat
 ``async_.py`` by ``tools/syncgen.py``.
 """
 
-from collections.abc import Generator
-from contextlib import AsyncExitStack
+from collections.abc import AsyncGenerator, Generator
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from functools import partial
 from types import MappingProxyType
@@ -22,7 +22,6 @@ from platina.core.engine.commands import (
     Rollback,
     Sleep,
 )
-from platina.core.engine.result import RunResult
 from platina.drivers.errors import Constraints, database_error
 from platina.drivers.interface import (
     AsyncSession,
@@ -34,46 +33,68 @@ from platina.drivers.shield import shielded
 from platina.runners._common import Deadline, ErrorOf, facts
 
 
-async def drive_async(
-    engine: Generator[Command, Reply, RunResult],
+async def drive_async[T](
+    engine: Generator[Command, Reply, T],
     source: AsyncSessionSource,
     /,
     *,
     usecase: str,
     constraints: Constraints = MappingProxyType({}),
     budget: timedelta | None = None,
-) -> RunResult:
+) -> T:
     """Run ``engine`` to its end. The budget counts from here, so waiting for a connection is
     part of it; it is the one the engine was made with, which has no clock of its own.
     ``usecase`` is the name that database errors carry; from the name of a constraint,
     ``constraints`` gives them an entity and a field."""
-    error_of = partial(database_error, usecase=usecase, constraints=constraints)
-    held = _AsyncHeldSession(source, error_of, Deadline(budget))
+    async with held_async(source, constraints=constraints, budget=budget) as held:
+        return await held.run(engine, usecase)
+
+
+@asynccontextmanager
+async def held_async(
+    source: AsyncSessionSource,
+    /,
+    *,
+    constraints: Constraints = MappingProxyType({}),
+    budget: timedelta | None = None,
+) -> AsyncGenerator[AsyncHeldSession]:
+    """One session for the engines that run in the block, one after the other. The budget is
+    that of the block."""
+    held = AsyncHeldSession(source, constraints, Deadline(budget))
     try:
-        command = next(engine)
-        while True:
-            reply = await held.answer(command)
-            try:
-                command = engine.send(reply)
-            except StopIteration as stop:
-                result: RunResult = stop.value
-                return result
+        yield held
     finally:
-        engine.close()
         await held.release()
 
 
-class _AsyncHeldSession:
+class AsyncHeldSession:
     """The one session of a run, replaced when its connection is lost."""
 
-    def __init__(self, source: AsyncSessionSource, error_of: ErrorOf, deadline: Deadline) -> None:
+    def __init__(
+        self, source: AsyncSessionSource, constraints: Constraints, deadline: Deadline
+    ) -> None:
         self._source = source
-        self._error_of = error_of
+        self._constraints = constraints
+        self._error_of: ErrorOf = partial(database_error, usecase=None, constraints=constraints)
         self._deadline = deadline
         self._stack = AsyncExitStack()
         self._session: AsyncSession | None = None
 
-    async def answer(self, command: Command) -> Reply:
+    async def run[T](self, engine: Generator[Command, Reply, T], usecase: str, /) -> T:
+        self._error_of = partial(database_error, usecase=usecase, constraints=self._constraints)
+        try:
+            command = next(engine)
+            while True:
+                reply = await self._answer(command)
+                try:
+                    command = engine.send(reply)
+                except StopIteration as stop:
+                    result: T = stop.value
+                    return result
+        finally:
+            engine.close()
+
+    async def _answer(self, command: Command) -> Reply:
         if self._deadline.stops(command):
             return DeadlineReached()
         if isinstance(command, Sleep):
