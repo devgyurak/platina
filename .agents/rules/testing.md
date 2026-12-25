@@ -67,4 +67,8 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
   file marked `# expect-error[<pyright rule>, <mypy code>]: <why>`, and must fail under **both**
   pyright and mypy **with the named code**; the happy path is a `pass_*.py` file with
   `assert_type`. See the `type-tests` skill.
-- Every documented code example eventually runs as a test (Sybil, design section 11.2).
+- **Documented examples run** (`tests/integration/docs`, design section 11.1): the Python blocks of
+  `README.md` and the design document, in order, on PostgreSQL. A block that starts with
+  `# shop/<file>.py` stays for the later ones; a block that cannot run yet has
+  `<!-- skip: next "<reason>" -->` before it, and the change that makes it run removes the mark.
+  What the examples assume without showing it is `tests/support/documented.py`.

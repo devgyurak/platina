@@ -46,6 +46,8 @@ dev = [
     # The extra `migrate`, for the type checks and the tests.
     "alembic>=1.19.2",
     "sqlalchemy>=2.0.44",
+    # Finds the examples of the documents (tests/integration/docs, design section 11.2).
+    "sybil>=10.2.0",
 ]
 # libpq for development and CI (ADR-0013). Its own group, not `dev`: psycopg-binary has no
 # free-threaded wheel, so `make test-unit-ft` installs the defaults with `--no-group binary`.
