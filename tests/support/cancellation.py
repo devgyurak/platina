@@ -28,11 +28,14 @@ from psycopg.rows import TupleRow
 from platina.drivers.interface import AsyncSession, Reply, SessionUnavailable
 from platina.drivers.psycopg import AsyncPsycopgDriver
 from platina.drivers.psycopg._interrupt import InterruptibleConnection, interruptible
+from platina.drivers.psycopg.loop_end import close_with_loop
+from tests.support.drivers import collecting_nothing
 from tests.support.network import Network, network_to
 from tests.support.statements import BACKEND_PID, SQL, first_value
 
 _BOUND: Final = 10.0  # seconds; a bound against hanging, never a timing assertion
 _TAKE_LOCK: Final = SQL("SELECT pg_advisory_lock(1)")
+WAIT_FOR_THE_LOCK: Final = "SELECT pg_advisory_lock(1)"
 _WAITING: Final = "SELECT count(*) FROM pg_locks WHERE NOT granted AND pid = %s"
 _IDLE_IN_TRANSACTION: Final = (
     "SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction' AND pid = %s"
@@ -204,6 +207,62 @@ def cancel_driver_open() -> CancelledOpen:
         port: int = listener.getsockname()[1]
         conninfo = f"postgresql://platina:platina@127.0.0.1:{port}/platina?connect_timeout=5"
         return asyncio.run(_open_scenario(listener, conninfo))
+
+
+def end_the_loop_while_connecting() -> bool:
+    """Whether the server sees its end closed after the event loop ended during a connection attempt
+    that it did not answer. No garbage is collected."""
+
+    async def scenario() -> socket.socket:
+        port: int = listener.getsockname()[1]
+        driver = AsyncPsycopgDriver(f"postgresql://platina:platina@127.0.0.1:{port}/platina")
+        await driver.start()
+        close_with_loop(driver, lambda: None)
+        async with asyncio.timeout(_BOUND):
+            accepted, _ = await asyncio.get_running_loop().sock_accept(listener)
+        return accepted
+
+    with socket.create_server(("127.0.0.1", 0)) as listener, collecting_nothing():
+        listener.setblocking(False)
+        with asyncio.run(scenario()) as accepted:
+            accepted.settimeout(_BOUND)
+            return _ended(accepted)
+
+
+def _ended(accepted: socket.socket) -> bool:
+    try:
+        while accepted.recv(4096):
+            pass
+    except TimeoutError:
+        return False
+    return True
+
+
+def end_the_loop_while_configuring(dsn: str) -> None:
+    """The event loop ends while a new connection of the pool waits for its settings, which a test
+    has replaced by ``WAIT_FOR_THE_LOCK``."""
+
+    async def scenario() -> None:
+        async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as other:
+            await other.execute("SELECT pg_advisory_lock(1)")
+            driver = AsyncPsycopgDriver(dsn)
+            await driver.start()
+            close_with_loop(driver, lambda: None)
+            async with asyncio.timeout(_BOUND):
+                while not await _anyone_waits(other):
+                    pass
+
+    asyncio.run(scenario())
+
+
+async def _anyone_waits(conn: psycopg.AsyncConnection[TupleRow]) -> bool:
+    row = await (
+        await conn.execute(
+            "SELECT count(*) FROM pg_locks JOIN pg_stat_activity USING (pid) "
+            "WHERE NOT granted AND datname = current_database()"
+        )
+    ).fetchone()
+    return row is not None and row[0] > 0
 
 
 async def _open_scenario(listener: socket.socket, conninfo: str) -> CancelledOpen:
