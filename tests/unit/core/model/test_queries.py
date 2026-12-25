@@ -10,8 +10,10 @@ from uuid import UUID
 import pytest
 
 from platina import Id, Query, UsageError, count, dto, query, raw, select
+from platina.core.model.queries import Count
 from tests.market.models import Address, Item, LegSide, Money, Order, OrderStatus, User
 from tests.market.reading import OrderSummary, order_queries
+from tests.support.operations import untyped
 from tests.support.queries import assign, template
 
 ANY: Any = object()
@@ -266,3 +268,9 @@ def test_any_sequence_is_an_array(given):
     made = raw(Counted, t"SELECT 1 AS n WHERE 1 = ANY({given})")
     # then
     assert made.__platina_query__() == same.__platina_query__()
+
+
+def test_a_count_is_built_by_count_only():
+    # when / then
+    with pytest.raises(TypeError, match="no public constructor"):
+        untyped(Count)(None)

@@ -10,7 +10,7 @@ import functools
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from string.templatelib import Interpolation, Template
-from typing import Any, Final, TypeIs, TypeVar, cast
+from typing import Any, Final, Never, TypeIs, TypeVar, cast
 
 from platina.core.errors import UsageError
 from platina.core.expr.nodes import (
@@ -73,6 +73,10 @@ class Count(Expr[_O_co]):
     """``count(Item.id)``, for a column of ``select(...)``."""
 
     node: Aggregate
+
+    def __init__(self, never: Never, /) -> None:
+        """Typed with ``Never`` so that ``Count(...)`` is a type error, like ``Op(...)``."""
+        raise TypeError("Count has no public constructor; count(...) builds one")
 
 
 def count[O](column: Column[O, Any], /) -> Count[O]:

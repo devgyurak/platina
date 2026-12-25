@@ -8,6 +8,8 @@ from platina.codegen.packages import query_packages
 from platina.core.schema.entities import EntityMap
 from tests.support.codegen import names_of, package_with
 
+pytestmark = pytest.mark.thread_unsafe(reason="writes sys.path")
+
 
 @pytest.mark.parametrize(
     ("listed", "found"),

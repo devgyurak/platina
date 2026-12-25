@@ -1,6 +1,7 @@
 """What the type checkers refuse of the query path (#24)."""
 
 from platina import App, Col, Entity, Id, Repository, Select, count, dto, pk, query, raw, select
+from platina.core.model.queries import Count
 
 
 class Order(Entity, table="orders"):
@@ -32,6 +33,7 @@ select(Summary, id=Order.id).where()  # expect-error[reportCallIssue, call-arg]
 select(Summary, id=Order.id).join(Order.number)  # expect-error[reportArgumentType, arg-type]
 select(Summary, id=Order.id).order_by("id")  # expect-error[reportArgumentType, arg-type]
 count("id")  # expect-error[reportArgumentType, arg-type]
+Count()  # expect-error[reportCallIssue, call-arg]: Count has no public constructor
 raw(Summary, "SELECT 1 AS id")  # expect-error[reportArgumentType, arg-type]
 orders.all(1)  # expect-error[reportArgumentType, arg-type]
 
