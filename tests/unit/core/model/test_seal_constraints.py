@@ -351,6 +351,19 @@ def test_seal_rejects_invariant_fields_with_nothing_to_protect(block):
         seal_modules(module)
 
 
+def test_seal_rejects_an_invariant_over_a_server_default():
+    # given
+    module = thing_module(
+        "made: Col[datetime] = column(server_default=server_now())\n"
+        + invariant_method("rule", "(Thing.a, Thing.made)")
+    )
+    # when
+    with pytest.raises(SealError, match=r"names Thing\.made, a server default") as raised:
+        seal_modules(module)
+    # then
+    assert "`Check(...)`" in str(raised.value.hint)
+
+
 @pytest.mark.parametrize(
     ("block", "other"),
     [

@@ -501,6 +501,11 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `bind` refuses it and a direct call needs it. `bind` takes refs, not loaded snapshots. Seal checks
   the parameters and builds the record the engine will run. A nested direct call draws new IDs from
   the source of the outer call. Nothing runs a `Bound` yet (#17, #21).
+- `@invariant` methods run (#91, ADR-0016 Proposed): when a step returns, on each row it inserted or
+  updated in a field the invariant names. `False` raises the new `InvariantViolation`. The method
+  reads only the fields it names and the row's keys. A column with a `server_default` in `fields=`
+  is now a `SealError`: write that rule as a `Check(...)`. Errors of a step that a use case runs carry
+  the use case.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

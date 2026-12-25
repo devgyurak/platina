@@ -23,7 +23,7 @@ from platina.core.expr.nodes import Node
 from platina.core.expr.operand import Expr, is_operand
 from platina.core.expr.ordering import Ordering
 from platina.core.expr.pred import Pred, UseIsNull
-from platina.core.expr.refs import ColumnRef
+from platina.core.expr.refs import ColumnRef, field_path
 from platina.core.model.checks import check_value, column_value_class, declared_type, leaf
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.comparisons import compare, descending, in_values, null_test
@@ -33,7 +33,6 @@ from platina.core.model.messages import (
     UNASSIGNABLE,
     field_access,
     field_label,
-    field_path,
     record_kind,
     type_name,
     usage,

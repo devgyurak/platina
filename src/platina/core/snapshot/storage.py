@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from platina.core.errors import SourceLocation
 from platina.core.expr.refs import ColumnRef
 
 STATE: Final = "__platina_state__"
@@ -48,6 +49,22 @@ class Outdated(enum.Enum):
 
 
 OUTDATED = Outdated.OUTDATED
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Hidden:
+    """Stands for a value an ``@invariant`` may not read: its ``fields=`` does not name it, so a
+    write to it would not check the invariant again (ADR-0016). It says which invariant it was
+    hidden from, for the error of a read."""
+
+    invariant: str
+    step: str
+    usecase: str | None
+    location: SourceLocation | None
+
+    def __repr__(self) -> str:
+        return f"<hidden from {self.invariant}>"
+
 
 NO_RELATIONS: Final[Mapping[str, object]] = types.MappingProxyType({})
 

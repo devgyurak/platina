@@ -36,22 +36,23 @@ import or a side effect in them happens here: a lazily imported name they read i
 """
 
 import annotationlib
-import types
 import typing
 from collections.abc import Callable
 from functools import partial
 from typing import Any, NoReturn, TypeIs
 
-from platina.core.errors import PlatinaError, SealError, SourceLocation, UsageError
+from platina.core.errors import PlatinaError, SealError, UsageError
 from platina.core.expr.nodes import Compare, InValues, IsNull, Node
 from platina.core.expr.ordering import Ordering
 from platina.core.expr.pred import Pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model import declare
 from platina.core.model.annotations import is_entity, quoted_type, resolved
+from platina.core.model.constraints import unprotected
 from platina.core.model.event import AGGREGATE
 from platina.core.model.fields import Col, FieldSpec, is_field
 from platina.core.model.layout import Layout, layout_of
+from platina.core.model.locations import location_of
 from platina.core.model.messages import FIELD_KIND_NAMES, RELATION_SHAPES, type_name
 from platina.core.model.registry import Registry
 from platina.core.model.relations import Owned, Rel, is_relation_field
@@ -666,13 +667,6 @@ class _Seal:
 _MAX_INDEX_COLUMNS = 32
 """PostgreSQL 18.6: "cannot use more than 32 columns in an index" (54011) past 32."""
 
-_UNPROTECTED: dict[str, str] = {
-    "parent_fk": "the parent key",
-    "pk": "the primary key",
-    "version": "the version column",
-}
-"""The field kinds ``.to()`` refuses, so an invariant over one protects nothing."""
-
 
 def _index(cls: type, fn: Callable[[], object]) -> IndexInfo:
     """An index of ``Meta.indexes``: a non-empty tuple of the entity's columns and orderings, no
@@ -752,7 +746,8 @@ def _check(cls: type, fn: Callable[[], object]) -> CheckInfo:
 
 def _invariant(cls: type, name: str, fn: Callable[[], object]) -> InvariantInfo:
     """An ``@invariant`` method's fields: a non-empty tuple of the entity's columns - a whole
-    embedded value and a path included - none that ``.to()`` refuses, none twice."""
+    embedded value and a path included - none that ``.to()`` refuses or the database fills, none
+    twice."""
     label = f"{cls.__qualname__}.{name}"
     result = _call(cls, name, "@invariant(fields=...)", fn)
     if not _is_tuple(result):
@@ -784,17 +779,11 @@ def _invariant(cls: type, name: str, fn: Callable[[], object]) -> InvariantInfo:
                 fn,
             )
         _require_own(cls, name, "@invariant(fields=...)", ref, fn)
-        kind = _field_spec(ref).kind
-        unprotected = _UNPROTECTED.get(kind)
-        if unprotected is not None:
-            _fail(
-                cls,
-                name,
-                f"{label}: @invariant(fields=...) names {_ref_label(ref)}, {unprotected}, which "
-                ".to() refuses, so there is nothing to protect",
-                "name the fields a write can change",
-                fn,
-            )
+        refused = unprotected(_field_spec(ref))
+        if refused is not None:
+            reason, hint = refused
+            message = f"{label}: @invariant(fields=...) names {_ref_label(ref)}, {reason}"
+            _fail(cls, name, message, hint, fn)
         path = _path(ref)
         overlapping = next((other for other in paths if _overlaps(path, other)), None)
         if overlapping == path:
@@ -1150,29 +1139,6 @@ def _column_of(
             fn,
         )
     return ref
-
-
-def location_of(fn: Callable[..., object], /) -> SourceLocation | None:
-    """Where ``fn`` is defined (ADR-0006): the path from the top-level package
-    (``shop/billing/models.py``), the bare file name when it cannot be derived, or a pseudo name
-    (``<string>``) as it is; the first line; the qualified name."""
-    code = getattr(fn, "__code__", None)
-    if not isinstance(code, types.CodeType):
-        return None
-    filename = code.co_filename.replace("\\", "/")
-    module = getattr(fn, "__module__", None)
-    module_path = module.replace(".", "/") if isinstance(module, str) else None
-    file = filename.rsplit("/", 1)[-1]
-    if filename.startswith("<"):
-        file = filename
-    elif module_path is not None:
-        for suffix in (f"{module_path}.py", f"{module_path}/__init__.py"):
-            if filename == suffix or filename.endswith("/" + suffix):
-                file = suffix
-    qualname = getattr(fn, "__qualname__", None)
-    return SourceLocation(
-        file, code.co_firstlineno, qualname if isinstance(qualname, str) else None
-    )
 
 
 def _alias_failed(cls: type[object], name: str, alias: str, exc: Exception) -> NoReturn:

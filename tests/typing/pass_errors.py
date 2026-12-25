@@ -6,6 +6,7 @@ from platina import (
     CheckViolation,
     DatabaseError,
     ForeignKeyViolation,
+    InvariantViolation,
     ModuleBoundaryError,
     PlatinaError,
     RelationNotLoaded,
@@ -55,6 +56,8 @@ assert_type(db.sqlstate, str | None)
 unique = UniqueViolation("duplicate key value")
 assert_type(unique, UniqueViolation)
 assert_type(unique.sqlstate, str | None)
+broken: PlatinaError = InvariantViolation("m", invariant="paid", entity=Order)
+assert_type(InvariantViolation("m", invariant="paid").invariant, str)
 check: DatabaseError = CheckViolation("check constraint", entity=Order)
 # On the constructed instance, not on `check`: pyright narrows `check` to CheckViolation and mypy
 # keeps the declared DatabaseError, so an assert on `check` would test a different class each.
