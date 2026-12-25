@@ -9,9 +9,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from platina.app.project import Project, project
 from platina.cli.checking import check_project
 from platina.cli.needs import needs
-from platina.cli.project import Project, project
 from platina.codegen import check, generate, placeholders
 from platina.core.errors import PlatinaError, UsageError
 from platina.migrate import (

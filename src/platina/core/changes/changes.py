@@ -8,6 +8,7 @@ connected with ``chain``, so a ``StepResult`` has no ``+``.
 from collections.abc import Sequence
 from typing import Final
 
+from platina.core.changes.assertions import Updated, inserted, removed, updated, written
 from platina.core.changes.join import joined
 from platina.core.changes.record import Record, Returned
 
@@ -50,6 +51,26 @@ class StepResult:
 
     def __init__(self, changes: Changes, /) -> None:
         self.__platina_record__: Final = record_of(changes)
+
+    def updated[E](self, row: E, /) -> Updated[E]:
+        """What the step wrote to a row it was given, or to a child of one:
+        ``r.updated(order)[Order.status] == PAID``. It is false when that is nothing."""
+        return updated(self.__platina_record__, row)
+
+    def inserted[E](self, entity: type[E], /) -> list[E]:
+        """The new rows of ``entity``, in the order they were inserted. A column the database
+        fills in, such as ``version``, has no value."""
+        return inserted(self.__platina_record__, entity)
+
+    def removed(self, row: object, /) -> bool:
+        """Whether the step deletes ``row``: by itself, or with the root that owns it."""
+        return removed(self.__platina_record__, row)
+
+    @property
+    def written(self) -> list[object]:
+        """Every row the step inserts, updates or deletes, a root before its children: to say that
+        there is no other."""
+        return written(self.__platina_record__)
 
     @property
     def events(self) -> Sequence[object]:

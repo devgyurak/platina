@@ -888,7 +888,7 @@ def test_alias_of_moved_snapshot_is_rejected():
 
 # Repository tests: snapshot of the generated SQL (no DB)
 def test_summaries_sql(snapshot):
-    assert orders.summaries(user_id=uid).compile() == snapshot
+    assert compiled(app, orders.summaries(user_id=uid)).sql == snapshot
 
 # Integration tests: real PostgreSQL + round-trip budget
 async def test_pay_roundtrips(app_with_db):
@@ -896,7 +896,9 @@ async def test_pay_roundtrips(app_with_db):
         await app_with_db.run(pay.bind(order=..., wallet=...))
 ```
 
-- `r.updated(entity)` is indexed by a column - a path for a part of an embedded value - and never compared with a dict keyed by columns: a `Column` is unhashable (§8.2). Its actual shape is #27's.
+- `r.updated(entity)` is indexed by a column - a path for a part of an embedded value - and never compared with a dict keyed by columns: a `Column` is unhashable (§8.2). An increment reads as `Add(amount)`; a part of a value written as a whole is read from that value; a column the step did not write is a `UsageError` that lists what it wrote (`Order.status in r.updated(order)` asks without one). `r.updated(order).operations == [...]` compares every write of a row, and `r.written` is every row the step writes, so `r.written == [order]` says that nothing else changed (#27).
+- `r.updated(row)` and `r.removed(row)` find a loaded row by its class and key, so the stub that was passed in does. `r.inserted(Item)` gives the new rows with the key of their root.
+- `contents(order)` is a row with its loaded relations as a `dict`: the deep comparison that `==` is not (ADR-0003). `compiled(app, query)` is the SQL of a query or a row set, without a database. Both are in `platina.testing`, with `Add`.
 
 ### 4.13 Error message examples
 
@@ -1054,7 +1056,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 - Correction: the earlier rationale ("conflicts with SQLAlchemy's Session and identity map") was wrong. Session belongs to the ORM layer; Core has none. A review pointed this out, so the rationale was rebuilt, and in the process the decision changed to the hybrid that hands schema tooling to Core.
 
 **Name: Platina**
-- Decision: package and import name `platina`, CLI also `platina`. The optional extra is `platina[migrate]`; official plugins are `platina-pydantic` and `platina-saga`.
+- Decision: package and import name `platina`, CLI also `platina`. The optional extras are `platina[migrate]` and `platina[testing]` (#27); official plugins are `platina-pydantic` and `platina-saga`.
 - Rationale: platina is the Spanish name ("little silver") under which platinum first became known in Europe. Three properties of platinum overlap with the design.
   - **A noble metal that does not react**: it barely dissolves in acid and does not rust. Domain code does not react with the DB (pure functions).
   - **Catalyst**: it causes a reaction but is itself neither consumed nor changed. The ORM runs transactions, and the domain stays as it is.
@@ -1258,7 +1260,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 - Entities are hashable at the type level (`frozen_default=True`; without it pyright and mypy disagree on `{order}`).
   - Rule: The runtime rule (decided in #54 from spike 9.4's data, ADR-0003 Decision 4): equality compares the entity type and the column values only (embedded values included; relations and the load state are not compared, so a stub and a loaded snapshot holding the same values are equal, as are two snapshots of one row loaded through two paths); a column without a value yet (a server default, `version` or an `identity` key of a new entity, the parent key of a constructed owned child) is equal only when it has no value on both sides; the hash is the entity type plus the primary key (the parent key of an owned child is never part of it, #76); refs raise `UnloadedReference`, a new entity with an `identity` key has no hash before commit (`UsageError`), a chain view compares its latest state, and a moved alias raises `MovedSnapshotAccess`. `version` is a column and a change to an owned child bumps the root's version, so two snapshots of a row before and after a commit differ.
   - Why: Identity equality (type and key, Django and Rails) was rejected: `assert before == after` would pass after a change.
-  - Rule: `==` does not compare children; comparing a whole aggregate is a test-kit helper (#27).
+  - Rule: `==` does not compare children; comparing a whole aggregate is a test-kit helper (`platina.testing.contents`, #27).
   - Cost: Remaining cost: a new `identity` entity cannot be a set member or dict key before commit, and two new entities with equal values compare equal, so the engine and the planner identify new rows by object identity, never by `==`.
 - **The key of an owned child is set by the parent** (#49): the child declares it with its own field specifier `parent_fk(lambda: Order)` (the final name, #9), it is not a constructor parameter, and the parent supplies it through `Order.items.add(Item(...))`. A child of a relation that is not owned keeps `fk(lambda: Order)`, an ordinary required parameter. A flag on `fk` (`fk(..., parent=True)`) was rejected: it would make one specifier mean two things, so the name differs ("configuration never changes meaning"). Rationale: in spike 0002 every owned child passed its parent's key by hand, and a child added to one parent with another parent's key was accepted by both checkers; without the parameter a new child cannot be created with another parent's key ("remove rather than detect"). Confirmed under both checkers by [spike 0006](../spikes/0006-parent-fk-and-column-operands.md).
 - Owned children of a new root are written `insert(t, Transfer.legs.add(...), ...)`, and a relation that is not owned has no `add` (decided on #60, [ADR-0010](../adr/0010-writes-beyond-set.md)); seal checks `owns_many`, `parent_fk` and `aggregate_root=True` against each other ([ADR-0010](../adr/0010-writes-beyond-set.md)).
@@ -1619,7 +1621,7 @@ Started as a proposal reflecting the comment that the scope is too broad; decide
   - Exit: use cases 6 (order merge, delete of a root), 8 (transfer, insert of a new root) and 9 (profile edit) of [spike 0002](../spikes/0002-use-cases-on-paper.md) pass as integration tests on PostgreSQL in one load batch and one commit batch, SERIALIZABLE with retry and a run ID.
   - Before the build issues they gate: the type spike for #49 and #51 (done: [spike 0006](../spikes/0006-parent-fk-and-column-operands.md)), and for #9's comparison decisions ([spike 0008](../spikes/0008-null-comparison-shapes.md)); the decisions #48, #54, #57, #58, #59, #60, #61, #63, #76 and #91, with a separate type spike for the shapes of #48, #57, #59 and #60 (done: [spike 0007](../spikes/0007-phase-1a-type-shapes.md); the maintainer decided `owns_many`, candidate B for owned children of a new root and a required predicate in `Entity.where` on 2026-11-26; the first follow-up ADR, [ADR-0010](../adr/0010-writes-beyond-set.md) (accepted 2026-11-26, writes beyond `.set`, #57 and #60), changes §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12 and gates the exit's use cases 6, 8 and 9; the second, [ADR-0011](../adr/0011-row-set-loads.md) (accepted 2026-11-26, #59), changes §4.7 and §8.2's dependent loads and keeps partial `.where` loads with constant predicates), and the ADRs they call for (one of them for #61's run budget); ADR-0007 after #65; the cleanup cost of the run-ID tables (#72) before #63 fixes their schema. What these decisions add to the build issues follows the decision of each.
   - `expected_version`, `VersionMismatch` and the root `version` bump on changes of owned children are part of #11, #13, #15 and #17. (Until #23 a use case that emitted an event was rejected at run time.)
-- **Phase 1b - Events, queries and tooling**: inline projections and the outbox log (#23), Query path (TypedSQL, #24), schema tooling (optional extra, #25, CLI #26), the test kit (#27), the §9.5 measurements (#28) and documentation examples as tests (#29). Exit: adoption step 3 (§6).
+- **Phase 1b - Events, queries and tooling**: inline projections and the outbox log (#23), Query path (TypedSQL, #24), schema tooling (optional extra, #25, CLI #26), the test kit (#27, done), the §9.5 measurements (#28) and documentation examples as tests (#29). Exit: adoption step 3 (§6).
   - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md); done: use cases 3 and 5 of spike 0002 pass on PostgreSQL), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74; it gates nothing - until then it is not retried and surfaces as `DatabaseError`).
   - Schema tooling in Phase 1 ([spike 0004](../spikes/0004-alembic-round-trip.md)): Alembic generates what round-trips (create, add or drop a column, a type change, `version` triggers); the constraint and index naming rule is decided in 1b, before the first name is created; a shadow-schema catalog diff reports what Alembic cannot see. `platina check` runs it in CI in projects that use `platina migrate`, and it can also check the declared tables of a database Platina does not migrate. A rename, or a changed CHECK or partial index, is a hand-written migration that the drift report catches. The internal tables follow #63 ([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): versioned SQL in a dedicated schema, shipped only after #72).
   - `platina gen` accepts an existing database as its schema source (#24, `--existing`).
@@ -2012,7 +2014,8 @@ ChangeSets and the planner are tested by "laws". Rather than a few examples, we 
 
 ```python
 from hypothesis import given, strategies as st
-from platina.testing.strategies import snapshots, steps, changesets, fk_schemas, load_plans
+from platina.testing.strategies import snapshots
+from tests.support.strategies import steps, changesets, fk_schemas, load_plans
 from tests.support.laws import (
     apply_sequentially, executed_stage_counts, read_through_moved_alias,
     replay_on_reference, run_chain,
@@ -2120,10 +2123,10 @@ Ordering is not left to luck; events pin down the points where two transactions 
 async def test_write_skew_is_prevented(app_with_db):
     """Rule: at least one doctor must stay on call. Two doctors try to go off call at the same time."""
     # given
-    both_loaded = Barrier(2)
+    both_loaded = asyncio.Barrier(2)
 
     async def go_off(doctor_id):
-        async with app_with_db.pause_after_load(barrier=both_loaded):   # wait point after loading
+        with app_with_db.pause_after_load(both_loaded):            # wait point after loading
             return await app_with_db.run(go_off_call.bind(doctor=Doctor.ref(doctor_id), shift=SHIFT))
 
     # when
@@ -2220,12 +2223,23 @@ The unit tests, core first, are run on 3.14t with pytest-run-parallel. This plug
 |---|---|
 | `Entity.stub(...)` | Snapshots for use case unit tests without a DB |
 | `Entity.ref(...)`, Finder calls | Placeholders to pass as `bind` arguments (integration tests) |
-| `changes.updated()`, `.inserted()`, `.events` | ChangeSet assertions |
-| `freeze_now(...)` | Pin the `Now` injected value |
+| `r.updated()`, `.inserted()`, `.removed()`, `.written`, `.events`, `Add` | Assertions on the changes of a step (§4.12) |
+| `contents(row)`, `compiled(app, query)` | Comparing whole aggregates; SQL snapshots without a DB |
 | pytest plugin: `pg_database`, `app_with_db` | Integration test fixtures based on template DB cloning |
+| `app.freeze_now(at)` | Pin the `Now` injected value |
 | `app.expect_roundtrips(max=N)` | Round-trip budget assertions (prevent N+1 regressions) |
-| `app.pause_after_load(...)` | Reproduce concurrency scenarios |
-| `strategies` (Hypothesis) | Snapshot and ChangeSet generators for user entities |
+| `app.pause_after_load(meeting)` | Reproduce concurrency scenarios |
+| `app.stats` | How often runs were retried, and why |
+| `strategies` (Hypothesis) | Generators of snapshots and of `.set` operations for user entities |
+
+How it is built (#27):
+
+- `app` above is a `TestApp(app, dsn)`: the user's `App` - its declarations, defaults and observers - on another database. Every run has a connection of its own, so runs can wait for each other in any number and nothing stays open after a test; the pool is not what it tests.
+- `freeze_now`, `expect_roundtrips` and `pause_after_load` are `with` blocks and count for the runs started inside them, in the same task or a task started there. A thread opens its own block: what it runs without one is neither counted nor frozen. Only on a free-threaded Python, where a new thread inherits the context by default (§10.8), is it inside the block that started it.
+- `pause_after_load` waits once per run, after the last load and before the commit batch (or before the rollback of a use case that refused); a repeated attempt does not wait, because the other side is gone by then. A run that nobody lets go on fails after `timeout` (10 s).
+- The plugin is loaded by name, `pytest_plugins = ["platina.testing.plugin"]`, not by being installed. It takes the app and the migrations from `[tool.platina]`, and the server from `PLATINA_TEST_DSN` or libpq's variables. The template gets the project's migrations, or the declared tables when it has none; the fixture `platina_schema` replaces that for another tool's schema.
+- `snapshots(Order, count=st.integers(1, 9))` draws any value a column's type allows; a `Check` or an `@invariant` is not read, so the test gives those columns a strategy. A relation is loaded only when it is given; its rows then get this row's key, and all rows of one draw have keys that differ, but for a key a strategy was given. `operations(Order)` draws `.to` for columns and whole embedded values and `.add` for numbers; writes of foreign keys and relations are the test's own.
+- The extra `platina[testing]` brings pytest, Hypothesis and the schema tooling. Unit tests with `Entity.stub` and `r.updated` need none of them.
 
 We give users the same test tools we use. No in-memory fake DB is provided. Pure use cases do not need a DB, and for tests that do need a DB, real PostgreSQL is the right choice.
 

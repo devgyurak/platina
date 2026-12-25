@@ -1,18 +1,19 @@
 """The database of ``tests/venue`` (#83)."""
 
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from threading import Barrier, get_ident
 from typing import Any, Final, Literal
 
 import anyio
 
 from platina import App, Bound, Pool, RunResult
 from platina.migrate import apply_internal_schema
+from platina.migrate.tables import create_tables
+from platina.testing import TestApp
 from tests.support.commits import key
-from tests.support.schema import create_tables, store, stored
+from tests.support.schema import store, stored
+from tests.support.testkit import both_sync
 from tests.venue.models import (
     Booking,
     Coupon,
@@ -119,19 +120,9 @@ class Venue:
             return await self.app.run(bound)
 
     def together(self, *bounds: Bound) -> list[str]:
-        """Run them at the same time; how each ended: ``committed`` or the error's class."""
-        start = Barrier(len(bounds))
-
-        def one(bound: Bound) -> str:
-            start.wait()
-            try:
-                self.app.run_sync(bound)
-            except Exception as error:
-                return type(error).__name__
-            return "committed"
-
-        with self.app, ThreadPoolExecutor(len(bounds)) as pool:
-            return sorted(pool.map(one, bounds))
+        """Run them so that all have loaded before one writes; how each ended: ``committed`` or
+        the error's class."""
+        return both_sync(TestApp(self.app, self.dsn), *bounds)
 
     def rows(self, cls: type[object], *names: str) -> list[tuple[Any, ...]]:
         """These columns of every row, by key."""
@@ -154,27 +145,10 @@ def buying(booking: int, code: str) -> Bound:
     return checkout.bind(booking=Booking.ref(key(booking)), coupon=coupons.by_code(code))
 
 
-class FirstTime:
-    """A barrier for ``parties`` threads that lets a thread pass that was there before: a repeated
-    attempt finds nobody to wait for."""
-
-    def __init__(self, parties: int) -> None:
-        self._barrier = Barrier(parties, timeout=10)
-        self._seen: set[int] = set()
-
-    def wait(self) -> None:
-        if get_ident() not in self._seen:
-            self._seen.add(get_ident())
-            self._barrier.wait()
-
-
 def redeeming(customers: Sequence[int]) -> list[Bound]:
-    """One use of the coupon ``once`` for each customer; all have read before one writes."""
-    meeting = FirstTime(len(customers))
+    """One use of the coupon ``once`` for each customer."""
     ids: Sequence[Any] = [key(number) for number in customers]
-    return [
-        redeem.bind(coupon=coupons.by_code("once"), customer_id=one, meeting=meeting) for one in ids
-    ]
+    return [redeem.bind(coupon=coupons.by_code("once"), customer_id=one) for one in ids]
 
 
 def holding(seat: int, customer: int) -> Bound:

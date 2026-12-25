@@ -548,6 +548,12 @@ migrate = [
     { name = "alembic" },
     { name = "sqlalchemy" },
 ]
+testing = [
+    { name = "alembic" },
+    { name = "hypothesis" },
+    { name = "pytest" },
+    { name = "sqlalchemy" },
+]
 
 [package.dev-dependencies]
 binary = [
@@ -575,10 +581,13 @@ spike = [
 requires-dist = [
     { name = "alembic", marker = "extra == 'migrate'", specifier = ">=1.19.2" },
     { name = "anyio", specifier = ">=4.8" },
+    { name = "hypothesis", marker = "extra == 'testing'", specifier = ">=6.170" },
+    { name = "platina", extras = ["migrate"], marker = "extra == 'testing'" },
     { name = "psycopg", extras = ["pool"], specifier = ">=3.3" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=9.0" },
     { name = "sqlalchemy", marker = "extra == 'migrate'", specifier = ">=2.0.44" },
 ]
-provides-extras = ["migrate"]
+provides-extras = ["migrate", "testing"]
 
 [package.metadata.requires-dev]
 binary = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3" }]

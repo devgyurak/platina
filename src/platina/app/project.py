@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from platina.app import App
+from platina.app.application import App
 from platina.core.errors import UsageError
 
 

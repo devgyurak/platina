@@ -91,7 +91,7 @@ class CheckInfo:
 
 @dataclass(frozen=True, slots=True)
 class InvariantInfo:
-    """An ``@invariant`` method and the field paths it protects (seal stage ④, #83 / #33, reads
+    """An ``@invariant`` method and the field paths it protects (seal stage ④, #33, reads
     them; #91 runs the method)."""
 
     name: str

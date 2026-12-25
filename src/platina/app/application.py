@@ -9,7 +9,7 @@ from datetime import timedelta
 from functools import partial
 from inspect import iscoroutinefunction
 from types import TracebackType
-from typing import Any, Final, NamedTuple, Self, cast
+from typing import Any, Final, NamedTuple, Protocol, Self, cast
 from uuid import uuid7
 
 import anyio
@@ -25,10 +25,11 @@ from platina.core.engine.commands import Command, Reply
 from platina.core.engine.journal import Journal
 from platina.core.engine.reading import run_query
 from platina.core.engine.result import RunResult
-from platina.core.engine.run import RunId, run_usecase
+from platina.core.engine.run import RunId, Sources, run_usecase
 from platina.core.errors import SealError, UsageError
 from platina.core.model.queries import Query
 from platina.drivers.errors import Constraints
+from platina.drivers.interface import AsyncSessionSource, SessionSource
 from platina.drivers.psycopg import AsyncPsycopgDriver, SyncPsycopgDriver, is_dsn
 from platina.drivers.psycopg.loop_end import close_with_loop, is_over
 from platina.drivers.shield import shielded
@@ -87,7 +88,7 @@ class App:
             ) from None
         self._defaults: Final = _instance("defaults", defaults, TxDefaults)
         self._observers: Final = _observers(plugins)
-        self._pools: Final = _Pools(dsn, _instance("pool", pool, Pool))
+        self._connections: Final = self._connect(dsn, _instance("pool", pool, Pool))
         self._sealing: Final = threading.Lock()
         self._sealer: int | None = None
         self._importing = ""
@@ -145,7 +146,7 @@ class App:
         ``timeout`` replaces the use case's own budget for this run."""
         engine, usecase, known, budget, journal = self._prepared(bound, idempotency_key, timeout)
         with observed(self._observers, usecase, journal):
-            source = await self._pools.for_async()
+            source = await self._connections.for_async()
             return await drive_async(
                 engine, source, usecase=usecase, constraints=known, budget=budget
             )
@@ -156,7 +157,7 @@ class App:
         """:meth:`run` for a caller without an event loop."""
         engine, usecase, known, budget, journal = self._prepared(bound, idempotency_key, timeout)
         with observed(self._observers, usecase, journal):
-            source = self._pools.for_sync()
+            source = self._connections.for_sync()
             return drive_sync(engine, source, usecase=usecase, constraints=known, budget=budget)
 
     async def query[R](
@@ -169,13 +170,13 @@ class App:
         """The rows of a query, in a transaction of its own that cannot write (READ COMMITTED).
         ``timeout`` replaces the app's own budget for this query."""
         engine, name, budget = self._reading(query, timeout)
-        source = await self._pools.for_async()
+        source = await self._connections.for_async()
         return cast("list[R]", await drive_async(engine, source, usecase=name, budget=budget))
 
     def query_sync[R](self, query: Query[R], /, *, timeout: str | None = None) -> list[R]:
         """:meth:`query` for a caller without an event loop."""
         engine, name, budget = self._reading(query, timeout)
-        source = self._pools.for_sync()
+        source = self._connections.for_sync()
         return cast("list[R]", drive_sync(engine, source, usecase=name, budget=budget))
 
     @asynccontextmanager
@@ -190,7 +191,7 @@ class App:
         is the budget of the whole block."""
         budget = query_budget(self._defaults, timeout)
         reads = Reads(self._ready("app.read").compiler, consistency, budget)
-        async with held_async(await self._pools.for_async(), budget=budget) as held:
+        async with held_async(await self._connections.for_async(), budget=budget) as held:
             try:
                 yield Reader(held, reads)
             finally:
@@ -203,7 +204,7 @@ class App:
         """:meth:`read` for a caller without an event loop."""
         budget = query_budget(self._defaults, timeout)
         reads = Reads(self._ready("app.read").compiler, consistency, budget)
-        with held_sync(self._pools.for_sync(), budget=budget) as held:
+        with held_sync(self._connections.for_sync(), budget=budget) as held:
             try:
                 yield SyncReader(held, reads)
             finally:
@@ -242,7 +243,7 @@ class App:
             bound_arguments(bound),
             RunId(str(uuid7())) if key is None else RunId(_checked(key, name), "caller"),
             settings,
-            real_sources(),
+            self._sources(),
             registry.entities,
             compiler,
             projections=registry.projections,
@@ -250,15 +251,22 @@ class App:
         )
         return _Run(engine, name, known, settings.budget, journal)
 
+    def _connect(self, dsn: str, pool: Pool) -> Connections:
+        return _Pools(dsn, pool)
+
+    def _sources(self) -> Sources:
+        """Where a run gets its IDs and its time; the test kit replaces the clock."""
+        return real_sources()
+
     # ------------------------------------------------------------------- the connections
 
     def close(self) -> None:
         """Close the connections of ``run_sync``."""
-        self._pools.close()
+        self._connections.close()
 
     async def aclose(self) -> None:
         """Close the connections of ``run`` and of ``run_sync``."""
-        await self._pools.aclose()
+        await self._connections.aclose()
 
     def __enter__(self) -> Self:
         return self
@@ -281,6 +289,18 @@ class App:
         tb: TracebackType | None,
     ) -> None:
         await self.aclose()
+
+
+class Connections(Protocol):
+    """Where the runs of an app get their sessions."""
+
+    def for_sync(self) -> SessionSource: ...
+
+    async def for_async(self) -> AsyncSessionSource: ...
+
+    def close(self) -> None: ...
+
+    async def aclose(self) -> None: ...
 
 
 class _Opened(NamedTuple):
