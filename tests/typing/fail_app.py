@@ -24,4 +24,5 @@ async def misuse(app: App, order: Order) -> None:
     await app.run(keep.bind(order), order=order)  # expect-error[reportCallIssue, call-arg]
     await app.run(keep(order))  # expect-error[reportArgumentType, arg-type]
     await app.run(keep.bind(order), timeout=5)  # expect-error[reportArgumentType, arg-type]
+    await app.run(keep.bind(order), idempotency_key=1)  # expect-error[reportArgumentType, arg-type]
     app.run_sync(keep)  # expect-error[reportArgumentType, arg-type]

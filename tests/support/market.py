@@ -7,11 +7,13 @@ Every run here goes through ``App``, as a user's does. :class:`Variant` runs one
 import asyncio
 import gc
 import os
+import re
 import socket
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import copy
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from threading import Barrier, Thread, Timer
@@ -24,6 +26,7 @@ import psycopg
 from psycopg.conninfo import make_conninfo
 
 from platina import App, Bound, Id, Pool, RunResult
+from platina.core.engine.dialect import CompiledSQL
 from platina.drivers.psycopg import async_, sync_
 from platina.migrate import apply_internal_schema
 from tests.market.models import Account, Address, Item, Money, Order, User
@@ -160,6 +163,38 @@ class Market:
         assert row is not None
         return int(row[0])
 
+    def results(self) -> list[str]:
+        """The IDs that have a stored result."""
+        with psycopg.connect(self.dsn) as conn:
+            return [one for (one,) in conn.execute("SELECT id FROM platina_internal.run_result")]
+
+    def aged_runs(self, *, automatic: int, keys: int, jobs: int) -> None:
+        """Runs of 40 days ago, as the engine stores them."""
+        made = datetime.now(UTC) - timedelta(days=40)
+        old = [f"{_uuid7_at(made)}-7000-8000-{number:012x}" for number in range(automatic + jobs)]
+        callers = [(f"key:old-{number}",) for number in range(keys)]
+        with psycopg.connect(self.dsn) as conn, conn.cursor() as cursor:
+            insert = "INSERT INTO platina_internal.run_claim (id) VALUES (%s)"
+            cursor.executemany(insert, [(one,) for one in old[:automatic]])
+            cursor.executemany(insert, [(f"job:{one}",) for one in old[automatic:]])
+            cursor.executemany(insert, callers)
+            cursor.executemany(
+                "INSERT INTO platina_internal.run_result (id, fingerprint, result, stored_at) "
+                "VALUES (%s, '', '{}', %s)",
+                [(one, made) for (one,) in callers],
+            )
+
+    def tables_read_whole(self, statement: CompiledSQL) -> list[str]:
+        """The tables for which PostgreSQL's plan for ``statement`` is to read every row."""
+        with psycopg.connect(self.dsn, autocommit=True) as conn:
+            conn.execute("VACUUM ANALYZE")
+            plan = conn.execute(f"EXPLAIN {statement.sql}".encode(), statement.params).fetchall()
+        return re.findall(r"Seq Scan on (\w+)", "\n".join(line for (line,) in plan))
+
+    @staticmethod
+    def done_before(results: Sequence[RunResult]) -> list[bool]:
+        return [result.already_done for result in results]
+
     def run(self, variant: Variant, bound: Bound, **options: str) -> RunResult:
         if variant == "run_sync":
             with self.app:
@@ -188,7 +223,9 @@ class Market:
                 group.start_soon(one, bound)
         return ended
 
-    def in_threads(self, bounds: Sequence[Bound], app: App | None = None) -> list[RunResult]:
+    def in_threads(
+        self, bounds: Sequence[Bound], app: App | None = None, **options: str
+    ) -> list[RunResult]:
         """``run_sync`` from a thread for each, all sharing ``app``, which stays open; without one,
         the market's, which is closed."""
         if app is not None:
@@ -198,7 +235,7 @@ class Market:
 
         def one(bound: Bound) -> RunResult:
             barrier.wait()
-            return self.app.run_sync(bound)
+            return self.app.run_sync(bound, **options)
 
         with self.app, ThreadPoolExecutor(len(bounds)) as threads:
             return list(threads.map(one, bounds))
@@ -501,6 +538,12 @@ def moving(amount: int, src: int = 41, dst: int = 42) -> Bound:
 def stored_address(number: int, line1: str, city: str) -> AddressInput:
     """A line of the edit screen that shows an address of the user."""
     return AddressInput(id=cast("Id[Address]", key(number)), line1=line1, city=city)
+
+
+def _uuid7_at(moment: datetime) -> str:
+    """The first two groups of a uuid7 made at ``moment``."""
+    ms = f"{int(moment.timestamp() * 1000):012x}"
+    return f"{ms[:8]}-{ms[8:]}"
 
 
 def _rows(*rows: dict[str, Any]) -> dict[Any, dict[str, Any]]:

@@ -42,6 +42,8 @@ async def runs(order: Order) -> None:
     result = await app.run(keep.bind(order=order), timeout="2s")
     assert_type(result, RunResult)
     assert_type(result.run_id, str)
+    assert_type(result.already_done, bool)
+    assert_type(await app.run(keep.bind(order=order), idempotency_key="request-1"), RunResult)
     assert_type(result.token, ConsistencyToken)
     async with app as opened:
         assert_type(opened, App)

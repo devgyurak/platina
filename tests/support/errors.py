@@ -33,6 +33,7 @@ EXCEPTION_NAMES: Final = (
     "InvariantViolation",
     "RunTimeout",
     "OutcomeUnknown",
+    "IdempotencyKeyReuse",
     "ConcurrencyError",
     "RetryExhausted",
     "VersionMismatch",

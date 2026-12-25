@@ -9,8 +9,10 @@ new column with a default); what no supported release uses any more goes in a st
 database may be ahead of the library while a deploy rolls through.
 """
 
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
+from platina.core.engine.dialect import CompiledSQL
 from platina.core.errors import UsageError
 
 INTERNAL: Final = "platina_internal"
@@ -94,4 +96,48 @@ def grants(role: str, /) -> tuple[str, ...]:
         f"GRANT USAGE ON SCHEMA {INTERNAL} TO {name}",
         f"GRANT SELECT, INSERT, DELETE ON {INTERNAL}.run_claim, {INTERNAL}.run_result TO {name}",
         f"GRANT SELECT ON {INTERNAL}.schema_version TO {name}",
+    )
+
+
+# --------------------------------------------------------------------------- expired runs
+
+BATCH: Final = 10_000
+"""How many runs one transaction of a cleanup removes (spike 0013). The rows are found by
+``ctid``: for ``id IN (SELECT id ... LIMIT n)`` PostgreSQL reads the whole table each time."""
+
+# READ COMMITTED whatever the database's default is: a SERIALIZABLE delete reads the tables, and
+# would conflict with every run (design 8.3).
+_BEGIN: Final = CompiledSQL("BEGIN ISOLATION LEVEL READ COMMITTED")
+_COMMIT: Final = CompiledSQL("COMMIT")
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def expire_automatic(before: datetime, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
+    """One batch of the automatic IDs made before ``before``. They are uuid7s, which begin with
+    the milliseconds of their time; the other kinds begin with a letter after ``f``."""
+    ms = f"{(before - _EPOCH) // timedelta(milliseconds=1):012x}"
+    return (
+        _BEGIN,
+        CompiledSQL(
+            f"DELETE FROM {INTERNAL}.run_claim WHERE ctid = ANY (ARRAY(SELECT ctid "
+            f"FROM {INTERNAL}.run_claim WHERE id < %s ORDER BY id LIMIT {BATCH}))",
+            (f"{ms[:8]}-{ms[8:]}",),
+        ),
+        _COMMIT,
+    )
+
+
+def expire_keys(before: datetime, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
+    """One batch of the callers' keys whose run ended before ``before``: the claim and its result
+    go together, so that a key is never without the one or the other."""
+    return (
+        _BEGIN,
+        CompiledSQL(
+            f"WITH expired AS (DELETE FROM {INTERNAL}.run_result WHERE ctid = ANY (ARRAY(SELECT "
+            f"ctid FROM {INTERNAL}.run_result WHERE stored_at < %s "
+            f"ORDER BY stored_at LIMIT {BATCH})) RETURNING id) "
+            f"DELETE FROM {INTERNAL}.run_claim WHERE id = ANY (ARRAY(SELECT id FROM expired))",
+            (before,),
+        ),
+        _COMMIT,
     )

@@ -563,6 +563,11 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `print` writes the SQL for another tool and `version` compares; `apply_internal_schema(dsn)` in
   `platina.migrate` is the same as a function. A run on a database without them is a
   `DatabaseError` that names the command, or the missing grant.
+- `app.run(..., idempotency_key=...)` (#22, #58): a second run with the key changes nothing and gets
+  the first one's result, with `already_done=True`; with other arguments it is the new
+  `IdempotencyKeyReuse`. `platina expire-runs --days N` and `platina.migrate.expire_runs` remove old
+  run IDs and stored results. An integration test runs 800 unrelated commands on 8 threads
+  without one serialization failure.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

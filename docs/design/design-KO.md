@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=a721c69f44a5 translation-sha256=3311993089f8 -->
+<!-- i18n: source=docs/design/design.md source-sha256=e8fb0215b863 translation-sha256=0be3f42b98a8 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -507,10 +507,13 @@ attempt 1..N:
 
 - **INSERT를 먼저, 조회 없이** 하는 이유가 둘 있다. ① 호출자 키의 중복 확인은 업무 로직보다 앞에 있어야 한다. 더블 클릭의 두 번째 요청이 유스케이스를 먼저 실행하면, 이미 PAID인 주문을 보고 `AlreadyPaid`를 내버린다. ② "조회해서 없으면 INSERT"는 SERIALIZABLE에서 거짓 충돌을 만든다(아래 내부 테이블 규칙).
 - 결과는 `run_claim`을 UPDATE하지 않고 **별도 추가 전용 테이블 `run_result`에 INSERT**한다. UPDATE는 행을 찾느라 인덱스를 읽어 같은 거짓 충돌을 다시 만든다.
-- **핑거프린트**(#58): 호출자 키인 경우 `run_result`는 호출의 핑거프린트도 저장한다. 유스케이스의 레지스트리 이름과 바인딩된 인자의 정규 직렬화다(ref는 엔티티 타입과 키, `expected_version` 포함. Finder ref는 로드 전에는 키가 없으므로 Finder와 그 인자. 일반 값은 그대로). 실행기가 채우는 파라미터는 바인딩되지 않으므로 포함되지 않고, 유스케이스의 코드 버전도 포함되지 않는다. 핑거프린트는 결과와 함께 기록되고, 23505 재생 경로에서만 비교한다. 이 경로는 이미 SERIALIZABLE 트랜잭션 밖에서 `run_result`를 읽으므로 내부 테이블 규칙을 지키고, `run_claim`은 바뀌지 않는다. 다른 인자로 재사용된 키는 저장된 결과가 아니라 오류다. 다른 요청의 결과를 돌려주면 클라이언트는 자기 요청이 실행됐다고 믿게 된다(Stripe, AWS `IdempotentParameterMismatch`, IETF 멱등 키 초안도 같다). 이를 끄는 옵션은 없다.
+- **핑거프린트**(#58): 호출자 키인 경우 `run_result`는 호출의 핑거프린트도 저장한다. 유스케이스의 레지스트리 이름과 바인딩된 인자의 정규 직렬화다(ref는 엔티티 타입과 키, `expected_version` 포함. Finder ref는 로드 전에는 키가 없으므로 찾는 컬럼과 그 값. 일반 값, enum, `@value` 객체, dataclass, 그리고 이들의 컬렉션). 실행기가 채우는 파라미터는 바인딩되지 않으므로 포함되지 않고, 유스케이스의 코드 버전도 포함되지 않는다. 핑거프린트는 결과와 함께 기록되고, 23505 재생 경로에서만 비교한다. 이 경로는 이미 SERIALIZABLE 트랜잭션 밖에서 `run_result`를 읽으므로 내부 테이블 규칙을 지키고, `run_claim`은 바뀌지 않는다. 다른 인자로 재사용된 키는 저장된 결과가 아니라 오류다. 다른 요청의 결과를 돌려주면 클라이언트는 자기 요청이 실행됐다고 믿게 된다(Stripe, AWS `IdempotentParameterMismatch`, IETF 멱등 키 초안도 같다). 이를 끄는 옵션은 없다.
 - 재생으로 얻은 토큰의 LSN은 새로 조회한다. 저장된 값은 커밋 전에 잡힌 것이라 낮다.
 - `then`과 `@process` 디스패처는 **작업 ID를 실행 ID로** 쓴다. 그래서 작업 완료 기록과 펜싱도 `run_claim` 하나로 끝난다(§4.10).
-- 두 테이블은 보존 기간(재실행이 일어날 수 있는 최대 기간보다 길게)이 지나면 정리한다.
+- 반복된 호출은 `already_done=True`인 `RunResult`를 받는다. 이번 실행은 아무것도 바꾸지 않았다는 뜻이다. `run_id`는 호출자의 키이고 `xid`는 첫 실행의 것이다. 첫 호출이라도 `COMMIT`의 응답을 잃었다면 같은 결과를 받는다. 자기 커밋인지, 자기 claim을 기다리던 두 번째 호출의 커밋인지 구분할 수 없기 때문이다. 키는 출력 가능한 문자 1-255자의 텍스트이며, 그 밖의 값은 실행 전에 `UsageError`가 된다(#22).
+- 타입이 같은 인자가 서로 같으면 표기가 달라도 핑거프린트가 하나다. `Decimal("1.0")`과 `Decimal("1.00")`, 시간대만 다른 같은 시각, 순서가 다른 집합이 그렇다. 타입이 다른 숫자는 Python이 같다고 하더라도(`1`, `1.0`, `True`) 다르다. 항목이 같은 리스트와 튜플은 하나로 보고, set과 frozenset도 그렇다. 핑거프린트는 앞에 버전 바이트를 붙인 해시다. 그래서 뒤의 릴리스가 인코딩을 바꿔도 반복된 요청을 다른 요청으로 여기지 않을 수 있다.
+- 앞선 실행의 결과를 읽지 못하면 `ResolveClaim`처럼 다시 시도하고, 끝내 실패하면 그 실행이 커밋됐음을 알리는 `DatabaseError`로 끝난다. 테이블이나 권한이 없는 경우는 바로 알린다. claim과 읽기 사이에 그 실행이 정리됐다면 키가 비었으므로 다음 시도가 실행된다.
+- 두 테이블은 보존 기간(재실행이 일어날 수 있는 최대 기간보다 길게)이 지나면 정리한다. `platina expire-runs --days 30` 또는 `platina.migrate.expire_runs(dsn, older_than=...)`을 사용자가 주기적으로 실행한다(#22). 최소 하루는 남기고, 10,000개씩 나눠 지우며, 실행을 막지 않는다. 만료된 키는 다시 실행된다. 작업 ID는 건드리지 않는다. 작업은 그 실행보다 훨씬 오래됐을 수 있으므로 작업과 함께 지운다(#32).
 
 > **내부 추가 전용 테이블 규칙**: `run_claim`, `run_result`, outbox 로그, 작업 테이블은 **SERIALIZABLE 트랜잭션 안에서 읽지 않는다.** (내부 스키마의 버전 테이블은 스키마를 적용하는 명령만 건드리고, 실행은 건드리지 않는다. ADR-0009.) SERIALIZABLE은 B-tree 리프 페이지 단위로 읽기 잠금을 걸고, uuid7처럼 커지는 키는 모든 INSERT가 맨 오른쪽 페이지에 몰린다. 그 페이지를 읽는 트랜잭션들끼리 서로의 읽기를 무효로 만드는 순환이 생겨, 서로 무관한 커맨드들이 직렬화 실패로 재시도된다. SERIALIZABLE 트랜잭션 안에서 이 테이블들에 하는 일은 INSERT뿐이고, 읽기는 별도 READ COMMITTED 트랜잭션에서 한다. (소비자 체크포인트와 작업 리스는 갱신하지만, SERIALIZABLE이 아닌 별도 트랜잭션에서만 한다, §8.4.)
 
@@ -1708,12 +1711,13 @@ forbidden_modules = ["platina.core.planner"]
 # core/engine/commands.py   (`bounded`: 명령 전에 실행의 마감을 적용하는지 여부. ADR-0008)
 @dataclass(frozen=True, slots=True)
 class Pipeline:     statements: tuple[CompiledSQL, ...]; bounded = True   # 로드 단계 하나. 첫 번째는 트랜잭션을 시작하고 예산을 걸고 실행 ID를 선점한다
-class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # 예산·쓰기·xid·COMMIT·LSN (한 왕복. 프로젝션·outbox·결과 기록은 #23 / #22에서)
+class CommitBatch:  statements: tuple[CompiledSQL, ...]; bounded = True   # 예산·쓰기·호출자 키의 결과·xid·COMMIT·LSN (한 왕복. 프로젝션·outbox는 #23에서)
 class Rollback:     statements: tuple[CompiledSQL, ...]; bounded = False  # 응답을 읽지 않는다. 롤백이 실패한 세션은 닫는다
 class ResolveClaim: statements: tuple[CompiledSQL, ...]; bounded = False  # 커밋 도중 끊긴 뒤: BEGIN + claim만. 시도가 아님 (ADR-0008 Decision 6)
 class FreshLsn:     statements: tuple[CompiledSQL, ...]; bounded = False  # 트랜잭션 밖에서 xid와 LSN 조회
 class Sleep:        seconds: float; bounded: bool = True                  # 백오프. 끝나는 시점(now + seconds)으로 마감을 적용. ResolveClaim 사이의 대기에는 적용하지 않는다
-# 나중에: Copy (insert_all, 어떤 파이프라인에도 넣지 않음, ADR-0013), StoredResult (호출자 키, #22)
+class StoredResult: statements: tuple[CompiledSQL, ...]; bounded = False  # BEGIN READ COMMITTED, run_result 읽기, COMMIT (호출자 키, #22)
+# 나중에: Copy (insert_all, 어떤 파이프라인에도 넣지 않음, ADR-0013)
 
 # 실행기의 응답: 사실만
 class Ran:             results: tuple[Result, ...]                        # Result(status, rows). 읽지 못한 행은 DatabaseError
@@ -1735,7 +1739,7 @@ def run_usecase(record, arguments, run_id, settings, sources, entities, dialect
         yield from rollback()                               # 트랜잭션이 열려 있을 수 있을 때만
         match ended:
             case Claimed():                                 # claim의 23505: 이 ID의 실행이 이미 커밋됨
-                return ...                                  # 작업: already_done. 호출자 키: 저장된 결과(#22). 자동 ID: 에러
+                return ...                                  # 작업: already_done. 호출자 키: 저장된 결과 또는 IdempotencyKeyReuse. 자동 ID: 에러
             case Deadline():                                # DeadlineReached, 또는 COMMIT 전 예산 때문에 난 57014
                 raise RunTimeout(stage=...)                 # 재시도하지 않음
             case Conflict():                                # 40001 / 40P01, on_unique일 때의 23505
@@ -1931,7 +1935,7 @@ PlatinaError
 (사용자 도메인 예외는 감싸지 않고 그대로 전파)
 ```
 
-`IdempotencyKeyReuse`(#58)는 결정됐고, #22에서 `platina.core.errors`에 추가한다. `ForeignKeyViolation`(23503, 그리고 RESTRICT 외래 키에서 오는 23001)은 [ADR-0010](../adr/0010-writes-beyond-set.md)에서 결정했다. `UniqueViolation`, `CheckViolation`처럼 드라이버가 SQLSTATE로 타입을 정하는 `DatabaseError`이고, 재시도하지 않는다 - 유스케이스가 읽지 않은 행에 달려 있기 때문이다. owned가 아닌 행을 손으로 넘긴 키로 직접 쓰고, 삭제가 그런 행을 유스케이스에 맡기게 되면 흔해진다. PostgreSQL의 진단 정보는 참조하는 테이블과 제약을 알려 준다. 이 에러는 제약 이름이 #25의 이름 규칙을 따르면 참조하는 엔티티와 필드를(그렇지 않으면 테이블을) 알려 주고, 그 행들을 먼저 삭제하거나 다른 행을 가리키게 하라는 힌트를 준다. 엔진은 이 에러를 그것을 낸 psycopg 호출이 아니라 문장의 위치로 귀속시킨다(파이프라인에서는 뒤의 호출이 이를 낼 수 있다). #18에서 추가하며, #18은 두 SQLSTATE를 모두 이 예외로 매핑하고 위의 힌트를 붙인다. 엔티티와 필드를 알려 주는 것은 #25의 제약 이름을 기다리고, 그때까지는 `Table:` 줄이 참조하는 테이블을 알려 준다([ADR-0013](../adr/0013-psycopg-driver-replies.md)). 쓰기의 `UsageError`(새 엔티티에 대한 `.set`이나 `.delete()`, 로드한 스냅샷의 `insert`, owned 자식을 직접 씀, 만들고 끝내 삽입하지 않은 엔티티)는 `hint`를 가진 평범한 `UsageError`다(ADR-0010). #9의 거부된 비교와 자식 이동(§8.2)도 마찬가지다: `None`과의 비교(힌트가 `is_null()` / `is_not_null()`을 알려 준다), enum 컬럼의 순서 비교, 임베디드 값 컬럼의 비교(힌트가 `path(...)`를 알려 준다), 술어의 진릿값, `parent_fk` 컬럼에 대한 `.to()`. 각각은 술어나 연산을 만드는 연산자가 낸다. seal이 평가하는 `Check`, `Index`, `@invariant(fields=...)` 람다 안에서 연산자가 실행되면, seal은 선언을 알려 주는 `SealError`를 내고 `UsageError`를 `__cause__`로 둔다. 새 엔티티에서 아직 값이 없는 컬럼 읽기(#76, §8.2)도 평범한 `UsageError`이고, 디스크립터가 `entity`, `field`, `hint`(owned 자식의 부모 키라면 부모의 id)와 함께 낸다.
+`ForeignKeyViolation`(23503, 그리고 RESTRICT 외래 키에서 오는 23001)은 [ADR-0010](../adr/0010-writes-beyond-set.md)에서 결정했다. `UniqueViolation`, `CheckViolation`처럼 드라이버가 SQLSTATE로 타입을 정하는 `DatabaseError`이고, 재시도하지 않는다 - 유스케이스가 읽지 않은 행에 달려 있기 때문이다. owned가 아닌 행을 손으로 넘긴 키로 직접 쓰고, 삭제가 그런 행을 유스케이스에 맡기게 되면 흔해진다. PostgreSQL의 진단 정보는 참조하는 테이블과 제약을 알려 준다. 이 에러는 제약 이름이 #25의 이름 규칙을 따르면 참조하는 엔티티와 필드를(그렇지 않으면 테이블을) 알려 주고, 그 행들을 먼저 삭제하거나 다른 행을 가리키게 하라는 힌트를 준다. 엔진은 이 에러를 그것을 낸 psycopg 호출이 아니라 문장의 위치로 귀속시킨다(파이프라인에서는 뒤의 호출이 이를 낼 수 있다). #18에서 추가하며, #18은 두 SQLSTATE를 모두 이 예외로 매핑하고 위의 힌트를 붙인다. 엔티티와 필드를 알려 주는 것은 #25의 제약 이름을 기다리고, 그때까지는 `Table:` 줄이 참조하는 테이블을 알려 준다([ADR-0013](../adr/0013-psycopg-driver-replies.md)). 쓰기의 `UsageError`(새 엔티티에 대한 `.set`이나 `.delete()`, 로드한 스냅샷의 `insert`, owned 자식을 직접 씀, 만들고 끝내 삽입하지 않은 엔티티)는 `hint`를 가진 평범한 `UsageError`다(ADR-0010). #9의 거부된 비교와 자식 이동(§8.2)도 마찬가지다: `None`과의 비교(힌트가 `is_null()` / `is_not_null()`을 알려 준다), enum 컬럼의 순서 비교, 임베디드 값 컬럼의 비교(힌트가 `path(...)`를 알려 준다), 술어의 진릿값, `parent_fk` 컬럼에 대한 `.to()`. 각각은 술어나 연산을 만드는 연산자가 낸다. seal이 평가하는 `Check`, `Index`, `@invariant(fields=...)` 람다 안에서 연산자가 실행되면, seal은 선언을 알려 주는 `SealError`를 내고 `UsageError`를 `__cause__`로 둔다. 새 엔티티에서 아직 값이 없는 컬럼 읽기(#76, §8.2)도 평범한 `UsageError`이고, 디스크립터가 `entity`, `field`, `hint`(owned 자식의 부모 키라면 부모의 id)와 함께 낸다.
 
 모든 예외는 메시지 외에 구조화된 필드(`usecase`, `entity`, `field`, `location`, `hint`, 그리고 추가 줄을 담는 `details`)를 가진다. CLI·IDE 연동이나 테스트 단언에서 문자열 파싱이 필요 없다. 필드의 타입, 생성자, 렌더링은 [ADR-0006](../adr/0006-exception-fields-and-rendering.md)이 정한다.
 

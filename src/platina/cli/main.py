@@ -1,11 +1,12 @@
-"""``platina internal-schema print | apply | version`` (#63)."""
+"""``platina internal-schema print | apply | version`` (#63) and ``platina expire-runs`` (#22)."""
 
 import argparse
 import sys
 from collections.abc import Sequence
+from datetime import timedelta
 
 from platina.core.errors import PlatinaError
-from platina.migrate import apply_internal_schema, internal_schema_version
+from platina.migrate import apply_internal_schema, expire_runs, internal_schema_version
 from platina.sql.dialects.postgresql.internal import BEGIN, VERSION, grants, internal_schema
 
 
@@ -37,12 +38,23 @@ def _version(options: argparse.Namespace) -> str:
     return f"the database has {has}; this release ships version {VERSION}\n"
 
 
-_COMMANDS = {"print": _print, "apply": _apply, "version": _version}
+def _expire(options: argparse.Namespace) -> str:
+    days = min(max(options.days, 0), timedelta.max.days)
+    count = expire_runs(options.dsn, older_than=timedelta(days=days))
+    return f"removed {count} run(s) older than {options.days} day(s)\n"
+
+
+_COMMANDS = {
+    "print": _print,
+    "apply": _apply,
+    "version": _version,
+    "expire-runs": _expire,
+}
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="platina")
-    groups = parser.add_subparsers(dest="group", required=True)
+    groups = parser.add_subparsers(dest="command", required=True)
     group = groups.add_parser(
         "internal-schema", help="the tables Platina keeps for itself, such as the run IDs"
     )
@@ -54,7 +66,16 @@ def _parser() -> argparse.ArgumentParser:
     showing = commands.add_parser("version", help="say which version the database has")
     for one in (printing, applying):
         one.add_argument("--grant-to", metavar="ROLE", help="the role the application connects as")
-    for one in (applying, showing):
+    expiring = groups.add_parser(
+        "expire-runs", help="remove old run IDs and stored results; run it regularly"
+    )
+    expiring.add_argument(
+        "--days",
+        type=int,
+        required=True,
+        help="how long they are kept: longer than any client repeats a request with one key",
+    )
+    for one in (applying, showing, expiring):
         one.add_argument(
             "--dsn",
             default="",

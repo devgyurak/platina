@@ -23,6 +23,7 @@ __all__ = [
     "ConflictingWrites",
     "DatabaseError",
     "ForeignKeyViolation",
+    "IdempotencyKeyReuse",
     "IntraUsecaseConflict",
     "InvariantViolation",
     "ModuleBoundaryError",
@@ -278,6 +279,11 @@ class OutcomeUnknown(PlatinaError):
             details=details,
         )
         self.run_id: Final = run_id
+
+
+class IdempotencyKeyReuse(PlatinaError):
+    """The idempotency key belongs to an earlier run of another use case, or with other
+    arguments. Nothing was done; the caller made a mistake, so it is not retried."""
 
 
 class ConcurrencyError(PlatinaError):
