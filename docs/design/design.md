@@ -1583,7 +1583,7 @@ Each was chosen to test a different part of the design. If something does not tr
 - [ ] Overhead of immutable snapshots + `.set` operations, move marks and read tracking
 - [ ] How often `Load.after` is actually needed and by how many stages it increases round trips
 - [ ] Whether the verbosity of `.set(Column.to(...))` is acceptable in real use
-- [ ] Write amplification and cleanup cost of the run ID and job tables (split by #6: run-ID tables #72 - done, [spike 0013](../spikes/0013-run-id-table-cleanup.md): no partitions, a batched `DELETE`; outbox log #73, job tables #32)
+- [ ] Write amplification and cleanup cost of the run ID and job tables (split by #6: run-ID tables #72 - done, [spike 0013](../spikes/0013-run-id-table-cleanup.md): no partitions, a batched `DELETE`; outbox log #73 - done, [spike 0014](../spikes/0014-outbox-log-cleanup.md): no partitions, `PRIMARY KEY (xid, seq)` as the only index; job tables #32)
 - [ ] Seal time (at the scale of hundreds of use cases)
 - [ ] Entity key generators ([ADR-0007](../adr/0007-ever-increasing-entity-keys.md), before it is decided; #65): uuid4 vs uuid7 insert rate and WAL bytes per insert with the primary-key index at about 1x and 10x `shared_buffers`; the false-conflict window of an ever-increasing key (spike 0003 C3 with the row read aged by N inserts); the 40001 and `RetryExhausted` rates of a "create a parent and its children" load with a real foreign key (spike 0003 A7 under concurrency), uuid7 vs uuid4
 
