@@ -112,7 +112,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
      an unloaded parameter or `Now` and it could in principle run before stage 1. Functions at
      the same depth share a stage, so the stage count is the depth of the load plan, a plain
      function of the declarations (10.3, 11.3). Folding such a function into stage 1 is an
-     optimisation left to #28.
+     optimisation that is not built: no use case of spike 0002 has one (spike 0016).
 5. **Seal rejects a date or a date-time constant in any predicate written in a load declaration.**
    - **Where**: a partial `.where` at any depth (also under `relation.load(...)` and
      `Load.after(...).load(...)`). It also covers `Load.when`'s condition and `match`; that
@@ -185,7 +185,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
     read it; both then see the attempt's single value.
   - Predicate reads take SIRead locks, and a sequential scan escalates to a relation lock (spike
     0003). Whether a row-set load reads less than a whole relation depends on the plan. "A smaller
-    read set" is not an argument until #28 measures it.
+    read set" is not an argument: nobody has measured it, spike 0016 (#28) included.
 - **The invariants this bends: "one way per operation" and "remove rather than detect".**
   - Five overlaps can load the same rows:
     - a constant partial load and a row-set function with the same predicate;
@@ -302,3 +302,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   finds a row by is the primary key or `unique=True`. Same direction.
 - 2026-12-25 - built with #83, no change of direction: a row set is equal and hashed by its entity
   and its predicates in the order written, and has no truth value.
+- 2026-12-25 - amended in place after spike 0016 (#28): folding a function over unloaded parameters into
+  stage 1 is not built, for no use case has one, and the size of read sets stays unmeasured. Same direction.
