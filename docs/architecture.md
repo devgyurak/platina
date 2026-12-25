@@ -83,7 +83,7 @@ map of `schema`, the sealed use-case records of `plan`). The dialect port is in 
 | `platina.codegen` | shell | `platina gen` (#24, ADR-0019): `source` (`.sql` files as queries), `packages` (where they are), `render` (the module and its digest), `generate` (`generate`, `check`), `placeholders` (importing an app whose generated modules are missing or older than the code that calls them). `platina pull` and contract generation come later. |
 | `platina.testing` | shell | User test kit and the dialect compliance suite. |
 | `platina.integrations` | shell | Web framework integrations. |
-| `platina.cli` | shell | The `platina` command; so far `internal-schema print / apply / version` (#63), `expire-runs` (#22), `expire-events` (#23), `migrate new / up / down / status` (#25) and `gen` (#24); `project` reads `[tool.platina]` of `pyproject.toml`. |
+| `platina.cli` | shell | The `platina` command; so far `internal-schema print / apply / version` (#63), `expire-runs` (#22), `expire-events` (#23), `migrate new / up / down / status` (#25), `gen` (#24) and `check` (#26, `checking`); `project` reads `[tool.platina]` of `pyproject.toml`. |
 
 ## Enforcement
 

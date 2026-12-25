@@ -610,6 +610,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `@dto` for each query of `<package>/queries/*.sql`. The types come from PostgreSQL, on a
   temporary database with the project's migrations or, with `--existing`, on the database as it
   is. `platina gen --check` finds an outdated or edited module without a database.
+- `platina check` (#26): seals the app, finds outdated generated queries, and compares the tables of the
+  database with the declarations, in a project with `migrations` or with `--dsn`. It reports every
+  problem at once and exits with 1. A foreign key with `ON DELETE RESTRICT` between rows that one
+  statement may delete is one, also where another tool migrates (ADR-0010).
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

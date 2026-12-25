@@ -150,6 +150,41 @@ def starts(report: Drift) -> list[str]:
     return [re.split(": (?:CREATE|DROP) ", one)[0] for one in report.differences]
 
 
+RING: Final = """
+from platina import Col, Entity, Id, fk, pk
+
+
+class Leaf(Entity, table="leaves", aggregate_root=True):
+    id: Col[Id[Leaf]] = pk()
+    leaf_id: Col[Id[Leaf] | None] = fk(lambda: Leaf)
+
+
+class A(Entity, table="ring_a", aggregate_root=True):
+    id: Col[Id[A]] = pk()
+    b_id: Col[Id[B] | None] = fk(lambda: B)
+    leaf_id: Col[Id[Leaf] | None] = fk(lambda: Leaf)
+
+
+class B(Entity, table="ring_b", aggregate_root=True):
+    id: Col[Id[B]] = pk()
+    c_id: Col[Id[C] | None] = fk(lambda: C)
+
+
+class C(Entity, table="ring_c", aggregate_root=True):
+    id: Col[Id[C]] = pk()
+    a_id: Col[Id[A] | None] = fk(lambda: A)
+"""
+
+
+def restricted(table: str, column: str, target: str) -> str:
+    """What the comparison says of a key with ``RESTRICT`` between rows of one statement."""
+    return (
+        f"{table}: FOREIGN KEY ({column}) REFERENCES {target}(id) ON DELETE RESTRICT: one "
+        "statement may delete both rows, and PostgreSQL does not promise that RESTRICT allows it; "
+        "use NO ACTION, the default"
+    )
+
+
 def drift(source: str, dsn: str, *, migrated: bool = True) -> Drift:
     return compare_schema(dsn, declared(source), migrated=migrated)
 
@@ -161,9 +196,14 @@ def create_declared(source: str, dsn: str) -> None:
 
 
 def platina(folder: Path, dsn: str, *arguments: str) -> subprocess.CompletedProcess[str]:
-    """Run the command in ``folder``, connecting through libpq's environment."""
+    """Run the command in ``folder`` on the database ``dsn``."""
+    return platina_offline(folder, *arguments, "--dsn", dsn)
+
+
+def platina_offline(folder: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run the command in ``folder`` without telling it a database."""
     return subprocess.run(
-        [str(Path(sys.executable).with_name("platina")), *arguments, "--dsn", dsn],
+        [str(Path(sys.executable).with_name("platina")), *arguments],
         cwd=folder,
         env=dict(os.environ),
         capture_output=True,

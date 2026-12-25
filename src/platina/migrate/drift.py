@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from typing import Final
 
 import sqlalchemy as sa
-from sqlalchemy.exc import DBAPIError
 
 from platina.core.errors import DatabaseError
 from platina.core.schema.entities import EntityMap
@@ -29,6 +28,12 @@ from platina.migrate.metadata import TRIGGERS, metadata
 from platina.sql.dialects.postgresql.ddl import VersionTrigger
 from platina.sql.dialects.postgresql.internal import VERSION
 
+_HINTS: Final = {
+    "42501": "the comparison creates a schema and rolls it back: `GRANT CREATE ON DATABASE` to the "
+    "role and run `platina internal-schema apply --grant-to` with it, or connect as the owner",
+    "25006": "the comparison creates a schema and rolls it back, which a replica or a read-only "
+    "session cannot do: connect to the primary",
+}
 _KINDS: Final = {"p": "primary key", "u": "unique constraint", "f": "foreign key", "c": "check"}
 
 
@@ -49,14 +54,23 @@ def compare_schema(dsn: str, entities: EntityMap, /, *, migrated: bool = True) -
 
     ``migrated=False`` is for a database that another tool migrates (Django, SQLAlchemy). It has
     to have what the declarations say, and may have more: columns that are optional, constraints,
-    indexes, other actions of a foreign key.
+    indexes, other actions of a foreign key. Only ``RESTRICT`` between rows that one statement may
+    delete is refused - those of an aggregate, and those that can point at each other: ``NO
+    ACTION`` allows it by the SQL standard and ``RESTRICT`` only by what PostgreSQL does today
+    (ADR-0010).
     """
-    with connected(dsn) as connection:
-        refuse_internal_default(connection)
-        found = read_tables(connection)
-        triggers = {one.trigger.table: one for one in version_triggers(connection)}
-        version = internal_version(connection)
-        wanted_triggers, wanted = _as_declared(connection, entities)
+    try:
+        with connected(dsn) as connection:
+            refuse_internal_default(connection)
+            found = read_tables(connection)
+            triggers = {one.trigger.table: one for one in version_triggers(connection)}
+            version = internal_version(connection)
+            wanted_triggers, wanted = _as_declared(connection, entities)
+    except DatabaseError as error:
+        hint = _HINTS.get(error.sqlstate or "")
+        if hint is None:
+            raise
+        raise DatabaseError(str(error.args[0]), sqlstate=error.sqlstate, hint=hint) from error
     differences = [*_internal(version)]
     for name, table in wanted.items():
         if name not in found:
@@ -74,6 +88,8 @@ def compare_schema(dsn: str, entities: EntityMap, /, *, migrated: bool = True) -
             differences.append(f"{name}: the version trigger {state}{fix}")
         elif trigger is None and present is not None and migrated:
             differences.append(f"{name}: has a version trigger that is not declared")
+    if not migrated:
+        differences += _restricted(entities, found)
     undeclared = sorted(found.keys() - wanted.keys() - {"alembic_version"})
     return Drift(tuple(differences), tuple(undeclared))
 
@@ -83,15 +99,7 @@ def _as_declared(
 ) -> tuple[dict[str, VersionTrigger], dict[str, FoundTable]]:
     declared = metadata(entities)
     scratch = f"platina_scratch_{uuid.uuid4().hex[:12]}"  # two checks at once do not wait
-    try:
-        connection.execute(sa.text(f"CREATE SCHEMA {scratch}"))
-    except DBAPIError as error:
-        raise DatabaseError(
-            str(error.orig),
-            sqlstate=getattr(error.orig, "sqlstate", None),
-            hint="the check creates the declared tables in a schema that it takes back: its role "
-            "needs CREATE on the database, and a session that may write",
-        ) from error
+    connection.execute(sa.text(f"CREATE SCHEMA {scratch}"))
     connection.execute(sa.text(f"SET LOCAL search_path = {scratch}"))
     declared.create_all(connection, checkfirst=False)
     tables = read_tables(connection)
@@ -129,6 +137,37 @@ def _columns(name: str, wanted: FoundTable, found: FoundTable, migrated: bool) -
                 f"{name}.{column}: the column is not declared and has to have a value, so no new "
                 "row can be written"
             )
+
+
+def _restricted(entities: EntityMap, found: dict[str, FoundTable]) -> Iterator[str]:
+    aggregates = {info.table: info.root or info.cls for info in entities.entities}
+    points: dict[type[object], set[type[object]]] = {root: set() for root in aggregates.values()}
+    keys = [
+        (name, aggregates[name], aggregates[one.target], one.definition)
+        for name in sorted(aggregates.keys() & found.keys())
+        for one in found[name].constraints
+        if one.kind == "f" and one.target in aggregates
+    ]
+    for _, holder, target, _ in keys:
+        points[holder].add(target)
+    for name, holder, target, definition in keys:
+        if "ON DELETE RESTRICT" in definition and holder in _reached(target, points):
+            yield (
+                f"{name}: {definition}: one statement may delete both rows, and PostgreSQL does "
+                "not promise that RESTRICT allows it; use NO ACTION, the default"
+            )
+
+
+def _reached(
+    start: type[object], points: dict[type[object], set[type[object]]]
+) -> set[type[object]]:
+    """``start`` and every aggregate that its foreign keys lead to."""
+    reached, left = {start}, [start]
+    while left:
+        new = points[left.pop()] - reached
+        reached |= new
+        left += new
+    return reached
 
 
 def _shape(column: FoundColumn) -> str:

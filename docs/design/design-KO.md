@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=e56a8dbff41f translation-sha256=72cc9444519c -->
+<!-- i18n: source=docs/design/design.md source-sha256=b6797a89b2c7 translation-sha256=105b9232dad3 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -179,6 +179,7 @@ N+1, `MissingGreenlet`, expire 사고, 흐릿한 레이어 경계, DB 없이 테
 - OpenTelemetry span·메트릭 기본 제공
 - 개발 모드: 엔티티 로드 위치·작업 단위 종료 위치 기록
 - CLI: `platina check` / `platina gen` / `platina migrate` / `platina pull` / `platina contracts`
+  - **`platina check`**(#26)는 CI용이다. 앱을 seal하고, 최신이 아닌 생성 쿼리를 찾고(§8.5), 데이터베이스의 테이블을 선언과 비교한다(§10.9의 ⑥). `migrations`가 있는 프로젝트는 `--dsn`이나 libpq 환경 변수가 가리키는, 마이그레이션이 적용된 데이터베이스를 비교한다. 그 밖의 프로젝트는 `--dsn`을 줄 때만 비교하며, 다른 도구가 더 만든 것은 받아들인다. `--offline`은 데이터베이스를 뺀다. `SealError`를 빼면 찾은 것을 한꺼번에 알리고 종료 상태는 1이다. 선언된 테이블을 스키마 하나에 만들었다가 롤백하므로 롤에는 데이터베이스의 `CREATE` 권한과, `platina internal-schema apply --grant-to`가 주는 Platina 자체 테이블의 권한이 필요하다.
 
 ### 3.8 공식 플러그인 (코어 밖)
 soft delete, 감사, 멀티테넌시, 페이지네이션, Pydantic DTO 생성, saga 헬퍼

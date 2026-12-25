@@ -5,9 +5,18 @@ import pytest
 
 from platina import DatabaseError
 from platina.migrate import apply_internal_schema
+from platina.migrate.drift import Drift
 from tests.support.database import execute, fetch_plain
-from tests.support.internal import run_script
-from tests.support.migrations import SHOP, changed, create_declared, drift, starts
+from tests.support.internal import allow_schemas, role, run_script
+from tests.support.migrations import (
+    RING,
+    SHOP,
+    changed,
+    create_declared,
+    drift,
+    restricted,
+    starts,
+)
 
 ORDERS = '"Orders 1.0"'
 
@@ -171,7 +180,7 @@ def test_a_session_that_may_create_no_schema_is_told_what_the_check_needs(databa
         drift(SHOP, dsn)
     # then
     assert raised.value.sqlstate == "25006"
-    assert "needs CREATE on the database" in str(raised.value)
+    assert "connect to the primary" in str(raised.value.hint)
 
 
 def test_a_check_that_was_changed_under_its_name_is_found(database_dsn):
@@ -222,6 +231,74 @@ def test_a_database_of_another_tool_fits_when_it_means_the_same(database_dsn):
     # then
     assert found.differences == ()
     assert found.undeclared == ("django_migrations",)
+
+
+def test_a_restricting_key_inside_an_aggregate_is_found_in_any_database(database_dsn):
+    # given: a user owns its addresses, and an order is another aggregate
+    create_declared(SHOP, database_dsn)
+    execute(
+        database_dsn,
+        "ALTER TABLE addresses ADD FOREIGN KEY (user_id) REFERENCES users ON DELETE RESTRICT",
+        f"ALTER TABLE {ORDERS} ADD FOREIGN KEY (user_id) REFERENCES users ON DELETE RESTRICT",
+    )
+    # when
+    found = drift(SHOP, database_dsn, migrated=False).differences
+    exact = drift(SHOP, database_dsn, migrated=True).differences
+    # then
+    assert "does not promise" not in "".join(exact)
+    assert found == (restricted("addresses", "user_id", "users"),)
+
+
+def test_a_restricting_key_between_rows_that_can_point_at_each_other_is_found(database_dsn):
+    # given: three roots in a ring, one that points at itself, and one that is pointed at
+    create_declared(RING, database_dsn)
+    execute(
+        database_dsn,
+        "ALTER TABLE ring_c ADD FOREIGN KEY (a_id) REFERENCES ring_a ON DELETE RESTRICT",
+        "ALTER TABLE ring_a ADD FOREIGN KEY (b_id) REFERENCES ring_b ON DELETE RESTRICT",
+        "ALTER TABLE ring_a ADD FOREIGN KEY (leaf_id) REFERENCES leaves ON DELETE RESTRICT",
+        "ALTER TABLE leaves ADD FOREIGN KEY (leaf_id) REFERENCES leaves ON DELETE RESTRICT",
+    )
+    # when
+    found = drift(RING, database_dsn, migrated=False).differences
+    # then
+    assert found == (
+        restricted("leaves", "leaf_id", "leaves"),
+        restricted("ring_a", "b_id", "ring_b"),
+        restricted("ring_c", "a_id", "ring_a"),
+    )
+
+
+def test_a_role_that_may_not_create_a_schema_learns_what_it_needs(database_dsn):
+    # given
+    create_declared(SHOP, database_dsn)
+    # when / then
+    with (
+        role(database_dsn) as (_, dsn),
+        pytest.raises(DatabaseError, match="permission denied") as raised,
+    ):
+        drift(SHOP, dsn)
+    assert "GRANT CREATE ON DATABASE" in str(raised.value.hint)
+    assert "platina internal-schema apply --grant-to" in str(raised.value.hint)
+
+
+def test_a_role_with_the_rights_that_the_hint_names_can_compare(database_dsn):
+    # given
+    create_declared(SHOP, database_dsn)
+    # when
+    with role(database_dsn) as (name, dsn):
+        apply_internal_schema(database_dsn, grant_to=name)
+        allow_schemas(database_dsn, name)
+        found = drift(SHOP, dsn)
+    # then
+    assert found == Drift((), ())
+
+
+def test_another_error_of_the_database_gets_no_hint():
+    # when / then
+    with pytest.raises(DatabaseError) as raised:
+        drift(SHOP, "host=127.0.0.1 port=1 dbname=x")
+    assert raised.value.hint is None
 
 
 def test_the_check_leaves_nothing_behind(database_dsn):

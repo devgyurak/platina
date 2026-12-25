@@ -1,6 +1,6 @@
 """``platina internal-schema print | apply | version`` (#63), ``platina expire-runs`` (#22),
-``platina expire-events`` (#23), ``platina migrate new | up | down | status`` (#25) and ``platina
-gen`` (#24)."""
+``platina expire-events`` (#23), ``platina migrate new | up | down | status`` (#25), ``platina gen``
+(#24) and ``platina check`` (#26)."""
 
 import argparse
 import sys
@@ -9,6 +9,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from platina.cli.checking import check_project
+from platina.cli.needs import needs
 from platina.cli.project import Project, project
 from platina.codegen import check, generate, placeholders
 from platina.core.errors import PlatinaError, UsageError
@@ -84,6 +86,12 @@ def _status(options: argparse.Namespace) -> str:
     return f"the database is at {_migrations(options).current()}\n"
 
 
+def _check(options: argparse.Namespace) -> str:
+    found = project(Path.cwd())
+    compares = options.dsn is not None or found.migrations is not None
+    return check_project(found, (options.dsn or "") if compares and not options.offline else None)
+
+
 def _gen(options: argparse.Namespace) -> str:
     found = project(Path.cwd())
     app, entities = _declared(found)
@@ -94,7 +102,7 @@ def _gen(options: argparse.Namespace) -> str:
     try:
         from platina.migrate.scratch import migrated_database
     except ModuleNotFoundError as error:
-        raise _needs(error) from error
+        raise needs(error) from error
     with migrated_database(options.dsn, entities, found.migrations) as scratch:
         return generate(app.modules, entities, scratch)
 
@@ -107,15 +115,11 @@ def _declared(found: Project) -> tuple[App, EntityMap]:
         return app, app.seal().entities
 
 
-def _needs(error: ModuleNotFoundError) -> UsageError:
-    return UsageError(f"the migrations need {error.name}", hint="install `platina[migrate]`")
-
-
 def _migrations(options: argparse.Namespace) -> Migrations:
     try:
         from platina.migrate.commands import Migrations
     except ModuleNotFoundError as error:
-        raise _needs(error) from error
+        raise needs(error) from error
     found = project(Path.cwd())
     if found.migrations is None:
         raise UsageError(
@@ -137,6 +141,7 @@ _COMMANDS = {
     "expire-runs": _expire,
     "expire-events": _expire_events,
     "gen": _gen,
+    "check": _check,
 }
 
 
@@ -192,6 +197,18 @@ def _parser() -> argparse.ArgumentParser:
         help="take the tables from the database as it is; without it, a project with migrations "
         "gets them from a new database on the same server, which is dropped again",
     )
+    checking = groups.add_parser(
+        "check",
+        help="seal the app, and compare its generated queries and the tables of the database "
+        "with what it declares",
+    )
+    where = checking.add_mutually_exclusive_group()
+    where.add_argument(
+        "--dsn",
+        help="the database; without it, a project with migrations takes libpq's environment "
+        "variables, and any other compares no database",
+    )
+    where.add_argument("--offline", action="store_true", help="compare no database")
     migrating_too = (writing, upgrading, downgrading, status)
     for one in (applying, showing, expiring, forgetting, generating, *migrating_too):
         one.add_argument(
