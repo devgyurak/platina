@@ -867,6 +867,8 @@ in design 7.3, 8.3 and 9.2, EN + KO; item 4 is a `Proposed` ADR, reviewed by the
 5. Open question for the runner (#22/#23): whether 53200 from the SSI conflict pool is
    classified as retryable, surfaced as a distinct error, or prevented by sizing
    (`max_connections` / `max_pred_locks_per_transaction`); not settled by this spike.
+   Answered by [spike 0015](0015-ssi-out-of-memory.md) (#74): it is retried (ADR-0022), and a
+   transaction with an xid that stays open is a sufficient cause of side finding (iv).
 6. 7.3 (cost of the SERIALIZABLE default): add the two concrete false-conflict sources found
    here - plan-dependent relation locks on small tables, and right-edge locality of
    ever-increasing primary keys - with the item 5 numbers (uniform: SERIALIZABLE within about

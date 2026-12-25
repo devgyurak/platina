@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=093dc89a0610 translation-sha256=4dcf85302eaa -->
+<!-- i18n: source=docs/design/design.md source-sha256=3ff85deb437b translation-sha256=ca39e2469dcb -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -494,7 +494,7 @@ attempt 1..N:
   [왕복 2] set_config('statement_timeout', <남은 시간>, true) → 행 변경(FK·유니크 의존성 순) → inline 프로젝션 → outbox
            → INSERT INTO run_result(...)                   ← 호출자 키일 때만 (결과 + 핑거프린트)
            → SELECT pg_current_xact_id() → COMMIT → SELECT pg_current_wal_insert_lsn()
-           ← 40001/40P01 → ROLLBACK, 백오프 후 다음 attempt
+           ← 40001/40P01 (또는 SSI의 53200) → ROLLBACK, 백오프 후 다음 attempt
 ```
 
 - 쓰기·COMMIT·LSN 조회를 한 배치로 보낸다. 파이프라인에서 앞 문장이 실패하면 뒤 문장은 실행되지 않으므로 안전하다. 대가로 커밋 결과를 모르는 구간이 넓어지는데, 이는 실행 ID가 덮는다(아래).
@@ -600,6 +600,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # 실행 �
 |---|---|
 | 도메인 예외 (usecase가 raise. `DomainError`는 써도 되고 안 써도 되는 기반 클래스, #32) | 롤백, 그대로 전파, 재시도 없음 (작업 러너에서의 처리는 §4.10) |
 | 40001 직렬화 실패 / 40P01 데드락 | 롤백 후 처음부터 재시도. 한도 초과 시 `RetryExhausted` |
+| SSI가 낸 53200: SERIALIZABLE의 읽기를 기록하는 서버의 테이블이 가득 참 | 위와 같다. 한도를 넘으면 `RetryExhausted`가 오래 열려 있는 트랜잭션을 찾아보라고 알려 준다([ADR-0022](../adr/0022-retry-when-ssi-has-no-room.md)). 그 밖의 53200은 롤백 후 `DatabaseError` |
 | 실행의 `timeout=` 예산 소진: 마감이 지남, 백오프가 마감을 넘음, `COMMIT` 전 문장이 57014 | 롤백, `RunTimeout`, 재시도 없음 (ADR-0008) |
 | 23505 (실행 ID 테이블) | 멱등 경로: 저장된 결과 반환 |
 | 23505 (그 외) | `retry.on_unique=True`일 때만 재시도, 아니면 `UniqueViolation` |
@@ -636,7 +637,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # 실행 �
 | `readOnly = true` | `app.query` / `app.read` |
 | `isolation`, `timeout` | `@usecase(isolation=..., timeout=...)` |
 | `rollbackFor` | 도메인 예외는 항상 롤백 |
-| `@Retryable` | 내장 (40001/40P01) |
+| `@Retryable` | 내장 (40001/40P01, SSI의 53200) |
 | `@Version` + detached 엔티티 병합 | `Order.ref(id, expected_version=v)` |
 | `LockModeType.OPTIMISTIC_FORCE_INCREMENT` | `owns_many(...)` |
 | `EntityManager.persist()` | `insert(entity)` (owned 자식은 `insert(root, Root.children.add(...))`로) |
@@ -1087,6 +1088,12 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 ### 7.3 SERIALIZABLE 기본값의 비용
 경합이 심한 테이블에서는 직렬화 실패와 재시도가 늘어난다. 여기서 두 종류의 40001은 성격이 다르다. SSI의 읽기/쓰기 의존성 실패(write skew 상황)는 `isolation=REPEATABLE_READ` + `version`으로 벗어날 수 있지만, 그러면 write skew를 막지 못한다. 핫 로우에서 생기는 같은 행의 쓰기 충돌("could not serialize access due to concurrent update")은 벗어날 수 없다. REPEATABLE READ와 SERIALIZABLE에서는 동시에 실행되는 Command가 트랜잭션의 스냅샷 이후 그 행을 갱신하고 커밋했다면 `lock="for_update"`도, 읽지 않는 증감(blind increment, `.add(n)`)도 이를 피하지 못한다. 그런 쓰기 쪽은 각각 대기하다 한 번 실패하고 재시도된다(스파이크 0002, 재현됨; [ADR-0005](../adr/0005-hot-rows-under-serializable.md)). 스파이크 0003(§9.2)이 핫 로우 한 행에서 이를 측정했다. `lock="for_update"`는 읽지 않는 증감만큼 자주 실패하고(워커 8 / 32 / 64에서 시도의 약 31-41 / 75-78 / 90 %) 실패 지점만 로드 문장으로 옮기므로, 탈출구가 아니라 "fail early"로 본다. `lock=`을 남길지, 그리고 실제로 뜨거운 행에 설계가 어떤 방식을 택할지(후보는 ADR-0005에 있다)는 #64에서 정한다. inline 프로젝션이 만드는 핫 로우는 키 규칙(§4.10)으로 대부분 막지만, 엔티티 ID 키도 뜨거울 수 있다. [스파이크 0003](../spikes/0003-ssi-internal-tables.md)에서 측정한 결과(§9.2): 균등 접근에서 SERIALIZABLE은 REPEATABLE READ 처리량의 약 10 % 이내이고 커밋당 시도는 1.007회 이하다. 편중 접근의 재시도는 대부분 두 수준이 함께 겪는 같은 행 충돌이고, SERIALIZABLE은 약 7 % 빠른 경우부터 17 % 느린 경우까지 있었다. 찾아낸 거짓 충돌의 주된 원인은 둘이다. 플래너가 순차 스캔으로 처리하는 읽기는 릴레이션 단위 잠금을 걸고(작은 테이블), 계속 커지는 키는 최근 행의 읽기(부모의 기본 키 인덱스를 읽는 새 자식의 외래 키 검사 포함)와 새 INSERT를 같은 인덱스 페이지에 모은다([ADR-0007](../adr/0007-ever-increasing-entity-keys.md), Proposed).
 
+오래 열려 있는 트랜잭션 하나가 다른 트랜잭션을 늦추거나 멈추게 한다. 그 트랜잭션이 열려 있는 동안 PostgreSQL은 뒤에 온 SERIALIZABLE 트랜잭션이 읽은 것을 크기가 고정된 테이블에 계속 보관한다. 이 테이블이 가득 차면 실행이 53200으로 실패한다. 한꺼번에 너무 많이 실행한 것이 원인이면 재시도가 도움이 되지만, 오래된 트랜잭션이 열려 있는 동안에는 소용이 없다([스파이크 0015](../spikes/0015-ssi-out-of-memory.md)). 같은 서버의 다른 데이터베이스에 있는 트랜잭션도, 다른 격리 수준이지만 이미 쓰기를 한 트랜잭션도 원인이 된다. 이런 트랜잭션은 이벤트 로그(§8.4)를 붙잡아 두고 작업 테이블도 느리게 만든다. 대책은 다음과 같다.
+- 감당할 수 있는 모든 역할에 `idle_in_transaction_session_timeout`을 약 `1s`로 설정하고, 오래 걸리는 마이그레이션이나 배치 작업을 애플리케이션과 동시에 돌리지 않는다.
+- `max_pred_locks_per_transaction`을 64 대신 256에서 1024로 올린다. 1024는 기본 연결 수에서 메모리를 약 33 MB 더 쓴다.
+- 열려 있는 트랜잭션이 없는데도 53200이 계속되면 서버를 재시작한다. PostgreSQL(14, 17, 18에서 확인)은 `SERIALIZABLE READ ONLY` 트랜잭션(`app.read(consistency="serializable")`가 실행하는 것)이 53200으로 실패하면 그 자리를 영영 돌려받지 못할 수 있다(스파이크 0015). 조회는 재시도하지 않으므로 Platina가 이를 더 악화시키지는 않는다.
+- 동시에 열리는 SERIALIZABLE 트랜잭션을 약 √(50 × 슬롯 수)보다 적게 유지한다. 슬롯은 `max_connections`에 PostgreSQL 자체 프로세스를 더한 수이고, 기본 설정에서는 82다. 모든 풀의 합이 이 값을 넘지 않아야 한다.
+
 ### 7.4 대량 쓰기의 남은 문제
 - 집합 기반 갱신은 `@invariant`가 없는 필드에만 허용
 - 청크 커밋은 체크포인트·멱등성으로 처리하지만, 작은 Spring Batch를 직접 운영하는 셈
@@ -1455,7 +1462,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - 탈출구: `@usecase(isolation=REPEATABLE_READ)` + `version`은 SSI의 읽기/쓰기 의존성 실패(write skew)에서 벗어나게 한다. 동시에 실행되는 Command들이 갱신하는 행에서 생기는 같은 행의 40001("concurrent update")에는 탈출구가 없다. REPEATABLE READ도 `lock="for_update"` 프로필도 이를 피하지 못하며, 프로필은 충돌을 로드 단계에서 드러낼 뿐이다([ADR-0005](../adr/0005-hot-rows-under-serializable.md), 스파이크 0002에서 나옴. 스파이크 0003은 이 프로필이 실패를 줄이지 않음을 측정했다. `lock=`을 남길지는 #64에서 정한다). **READ COMMITTED는 Command에 허용하지 않는다.** 로드 계획의 문장마다 스냅샷이 달라 "로드한 스냅샷은 한 시점의 모습"이라는 전제가 깨진다. REPEATABLE READ는 write skew를 막지 못하므로, 읽기 집합에 기반한 규칙이 있으면 SERIALIZABLE에 남아야 한다.
 
 **재시도 정책**
-- 결정: 40001과 40P01은 무조건 재시도. 23505는 `on_unique=True`를 명시한 유스케이스만(실행 ID 테이블의 23505는 멱등 경로로 따로 처리). 최대 4회 시도, 지수 백오프 + full jitter(기준 10ms, 상한 200ms), 재시도마다 로드부터 다시.
+- 결정: 40001과 40P01은 무조건 재시도. SSI가 낸 53200도 재시도하며, 다른 53200과는 서버 소스 파일 이름 `predicate.c`로 구별한다([ADR-0022](../adr/0022-retry-when-ssi-has-no-room.md), #74). 23505는 `on_unique=True`를 명시한 유스케이스만(실행 ID 테이블의 23505는 멱등 경로로 따로 처리). 최대 4회 시도, 지수 백오프 + full jitter(기준 10ms, 상한 200ms), 재시도마다 로드부터 다시.
 - 근거: PostgreSQL 문서는 직렬화 실패는 무조건 재시도해도 좋지만, unique 위반 같은 다른 코드는 영구적 오류일 수 있어 더 주의해야 한다고 권한다.
 - 57014(`statement_timeout`)는 재시도하지 않는다. `timeout=`은 실행 전체에 대한 호출자의 한도이므로, 그것이 다 된 뒤에 재시도하면 호출자가 허용한 것보다 더 쓰게 된다. 마감과 `COMMIT` 전의 57014는 모두 `RunTimeout`을 낸다([ADR-0008](../adr/0008-run-timeout-budget.md); #61). 당분간 `lock_timeout` 옵션도, 55P03의 재시도도 없다(#64에서 다시 본다). `lock_timeout`을 직접 설정한 사용자는 `DatabaseError(55P03)`를 받는다.
 - 이 재시도 루프와 작업 러너의 도메인 예외 재시도(`retry_later`, §8.4)는 별개다.
@@ -1685,7 +1692,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
   - 그것이 막고 있는 구현 이슈보다 먼저: #49와 #51을 위한 타입 스파이크(완료: [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md))와 #9의 비교 결정을 위한 타입 스파이크([스파이크 0008](../spikes/0008-null-comparison-shapes.md)); 결정 #48, #54, #57, #58, #59, #60, #61, #63, #76, #91과 #48, #57, #59, #60의 형태를 위한 별도 타입 스파이크(완료: [스파이크 0007](../spikes/0007-phase-1a-type-shapes.md); 메인테이너가 2026-11-26에 `owns_many`, 새 루트의 owned 자식에 대한 후보 B, `Entity.where`의 필수 술어를 정했다. 첫 번째 후속 ADR인 [ADR-0010](../adr/0010-writes-beyond-set.md)(2026-11-26 수락, `.set` 너머의 쓰기, #57과 #60)은 §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12를 바꾸고 1a 종료 조건의 유스케이스 6, 8, 9를 막고 있다. 두 번째인 [ADR-0011](../adr/0011-row-set-loads.md)(2026-11-26 수락됨, #59)은 §4.7과 §8.2의 의존 로드를 바꾸고, 상수 술어를 쓴 부분 `.where` 로드는 유지한다), 그리고 이 결정들이 요구하는 ADR(그중 하나는 #61의 실행 예산); #65 이후의 ADR-0007; #63이 스키마를 고정하기 전에 실행 ID 테이블의 정리 비용(#72). 이 결정들이 구현 이슈에 더하는 것은 각 결정을 따른다.
   - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. (#23 전까지는 이벤트를 내는 유스케이스를 실행할 때 거부했다.)
 - **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27, 완료), §9.5 측정(#28, 완료), 테스트로서의 문서 예제(#29, 완료). 종료 조건: 도입 3단계(§6).
-  - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름. 완료: 스파이크 0002의 유스케이스 3과 5가 PostgreSQL에서 통과한다), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
+  - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름. 완료: 스파이크 0002의 유스케이스 3과 5가 PostgreSQL에서 통과한다), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74, 완료: [스파이크 0015](../spikes/0015-ssi-out-of-memory.md), [ADR-0022](../adr/0022-retry-when-ssi-has-no-room.md)).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
   - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24, `--existing`).
 - **2차**: async 프로젝션(#31, 완료), `then`·`@process`와 작업 파이프라인(#32, 완료), 배치 유스케이스와 집합 변경(#33. 집합 단위 삭제와 `insert_all`은 [ADR-0010](../adr/0010-writes-beyond-set.md)를 따른다), 마이그레이션 충실도(rename, 파생 이름, CHECK·부분 인덱스 변경, #70), `platina pull`(#71). 1차에는 외부 세계와의 경계가 없다. 스파이크 0002의 유스케이스 넷에 필요한 `@process` 핸들러는 여기서 들어온다.
@@ -1838,7 +1845,7 @@ def run_usecase(record, arguments, run_id, settings, sources, entities, dialect
                 return ...                                  # 작업: already_done. 호출자 키: 저장된 결과 또는 IdempotencyKeyReuse. 자동 ID: 에러
             case Deadline():                                # DeadlineReached, 또는 COMMIT 전 예산 때문에 난 57014
                 raise RunTimeout(stage=...)                 # 재시도하지 않음
-            case Conflict():                                # 40001 / 40P01, on_unique일 때의 23505
+            case Conflict():                                # 40001 / 40P01, SSI의 53200, on_unique일 때의 23505
                 require_attempts(attempt)                   # RetryExhausted
                 if (yield Sleep(backoff(attempt))) is DeadlineReached: raise RunTimeout(stage="backoff")   # 원인은 마지막 충돌
             case Unknown():                                 # COMMIT의 응답 전에 연결이 끊김
@@ -2027,7 +2034,7 @@ PlatinaError
 │                             #   필드 budget, stage "load" / "backoff" / "commit", sqlstate)
 ├── OutcomeUnknown            # 커밋 도중 연결이 끊겼고, 커밋됐는지 알아낼 수 없음 (#17. 필드 run_id)
 ├── ConcurrencyError
-│   ├── RetryExhausted        # 40001/40P01 재시도 한도 초과
+│   ├── RetryExhausted        # 40001/40P01(또는 SSI의 53200) 재시도 한도 초과
 │   └── VersionMismatch       # expected_version 불일치 (요청 사이 낙관적 락)
 └── DatabaseError             # 그 외 DB 오류, SQLSTATE와 원본 예외 보존
     └── UniqueViolation, CheckViolation, ForeignKeyViolation (23503 / 23001, ADR-0010), ...

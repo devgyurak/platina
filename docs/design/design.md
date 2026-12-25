@@ -497,7 +497,7 @@ attempt 1..N:
   [round trip 2] set_config('statement_timeout', <remaining>, true) → row changes (in FK/unique dependency order) → inline projections → outbox
            → INSERT INTO run_result(...)                   ← only for caller keys (result + fingerprint)
            → SELECT pg_current_xact_id() → COMMIT → SELECT pg_current_wal_insert_lsn()
-           ← 40001/40P01 → ROLLBACK, back off, then next attempt
+           ← 40001/40P01 (or 53200 of SSI) → ROLLBACK, back off, then next attempt
 ```
 
 - Writes, COMMIT and the LSN query are sent in one batch. In a pipeline, if an earlier statement fails, later statements are not executed, so this is safe. The cost is a wider window in which the commit outcome is unknown; the run ID covers it (below).
@@ -605,6 +605,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # run optio
 |---|---|
 | Domain exception (raised by the usecase; `DomainError` is an optional base, #32) | Rollback, propagated as is, no retry (handling in the job runner: §4.10) |
 | 40001 serialization failure / 40P01 deadlock | Rollback, then retry from the beginning. `RetryExhausted` when the limit is exceeded |
+| 53200 raised by SSI: the server's tables of SERIALIZABLE reads are full | The same. `RetryExhausted` then says to look for a transaction that stays open ([ADR-0022](../adr/0022-retry-when-ssi-has-no-room.md)). Any other 53200: rollback, `DatabaseError` |
 | The run's `timeout=` budget runs out: the deadline passes, a backoff would cross it, or a statement before `COMMIT` gets 57014 | Rollback, `RunTimeout`, no retry (ADR-0008) |
 | 23505 (run ID table) | Idempotent path: return the stored result |
 | 23505 (other) | Retried only when `retry.on_unique=True`, otherwise `UniqueViolation` |
@@ -641,7 +642,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # run optio
 | `readOnly = true` | `app.query` / `app.read` |
 | `isolation`, `timeout` | `@usecase(isolation=..., timeout=...)` |
 | `rollbackFor` | Domain exceptions always roll back |
-| `@Retryable` | Built in (40001/40P01) |
+| `@Retryable` | Built in (40001/40P01, 53200 of SSI) |
 | `@Version` + merging detached entities | `Order.ref(id, expected_version=v)` |
 | `LockModeType.OPTIMISTIC_FORCE_INCREMENT` | `owns_many(...)` |
 | `EntityManager.persist()` | `insert(entity)` (with `insert(root, Root.children.add(...))` for owned children) |
@@ -1097,6 +1098,12 @@ Flows where an external result decides the write are split into a process handle
 ### 7.3 The cost of the SERIALIZABLE default
 On highly contended tables, serialization failures and retries increase. Two kinds of 40001 differ here. SSI's read/write-dependency failures (the write-skew case) can be escaped with `isolation=REPEATABLE_READ` + `version`, which then does not prevent write skew. The same-row write conflict ("could not serialize access due to concurrent update") on a hot row cannot be escaped: under REPEATABLE READ and SERIALIZABLE, neither `lock="for_update"` nor a blind increment (`.add(n)`) avoids it once a concurrent command has updated and committed the row after the transaction's snapshot; each such writer waits, fails once and is retried (spike 0002, reproduced; [ADR-0005](../adr/0005-hot-rows-under-serializable.md)). Spike 0003 (§9.2) measured it on one hot row: `lock="for_update"` fails as often as a blind increment (about 31-41 / 75-78 / 90 % of attempts at 8 / 32 / 64 workers) and only moves the failure to the load statement, so it counts as "fail early", not as an escape hatch. Whether `lock=` stays, and which approach the design takes for genuinely hot rows (the candidates are listed in ADR-0005), are decided in #64. Hot rows created by inline projections are mostly prevented by the key rule (§4.10), but entity ID keys can be hot too. Measured in [spike 0003](../spikes/0003-ssi-internal-tables.md) (§9.2): on uniform access SERIALIZABLE stays within about 10 % of REPEATABLE READ's throughput with at most 1.007 attempts per commit; under skewed access the retries are mostly same-row conflicts both levels share, and SERIALIZABLE ranged from about 7 % faster to 17 % slower. The two main sources of false conflicts found: a read the planner turns into a sequential scan takes a relation-level lock (small tables), and ever-increasing keys put reads of recent rows - including the foreign-key check of a new child, which reads its parent's primary-key index - and new inserts on the same index page ([ADR-0007](../adr/0007-ever-increasing-entity-keys.md), Proposed).
 
+One transaction that stays open slows or stops others. While it is open, PostgreSQL keeps what later SERIALIZABLE transactions have read, in tables of a fixed size. When they are full, runs fail with 53200, and a retry helps only if too many ran at once, not while the old transaction is open ([spike 0015](../spikes/0015-ssi-out-of-memory.md)). A transaction in another database of the server counts too, and so does one at another level once it has written. The same transaction holds back the event log (§8.4) and slows the job table. What to do:
+- `idle_in_transaction_session_timeout` of about `1s` for every role that can bear it, and no long-running migration or batch job beside the application.
+- `max_pred_locks_per_transaction` of 256 to 1024 instead of 64; 1024 takes about 33 MB at the default number of connections.
+- If 53200 goes on when no transaction is open, restart the server. PostgreSQL (seen on 14, 17 and 18) can lose room for good when a `SERIALIZABLE READ ONLY` transaction, which is what `app.read(consistency="serializable")` runs, itself fails with 53200 (spike 0015). Queries are never retried, so Platina does not make that worse.
+- Fewer SERIALIZABLE transactions at once than about √(50 × slots), where slots are `max_connections` and PostgreSQL's own processes: 82 with the default settings. That is the sum of all pools.
+
 ### 7.4 Remaining problems with bulk writes
 - Set-based updates are allowed only on fields without an `@invariant`
 - Chunked commits are handled with checkpoints and idempotency, but it amounts to operating a small Spring Batch yourself
@@ -1465,7 +1472,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 - Escape hatch: `@usecase(isolation=REPEATABLE_READ)` + `version` escapes SSI's read/write-dependency failures (write skew). There is no escape hatch from the same-row 40001 ("concurrent update") on a row that concurrent commands update: neither REPEATABLE READ nor a `lock="for_update"` profile avoids it; the profile only makes the conflict surface at the load stage ([ADR-0005](../adr/0005-hot-rows-under-serializable.md), from spike 0002; spike 0003 measured that the profile does not reduce the failures; whether `lock=` stays is decided in #64). **READ COMMITTED is not allowed for Commands.** Each statement of the load plan would have a different snapshot, breaking the premise that "the loaded snapshots show a single point in time". REPEATABLE READ does not prevent write skew, so if there are rules based on the read set, the use case must stay on SERIALIZABLE.
 
 **Retry policy**
-- Decision: 40001 and 40P01 are always retried. 23505 only for use cases that explicitly set `on_unique=True` (23505 on the run ID tables is handled separately as the idempotent path). At most 4 attempts, exponential backoff + full jitter (base 10ms, cap 200ms), each retry starting again from the load.
+- Decision: 40001 and 40P01 are always retried, and so is a 53200 that SSI raises, told from any other 53200 by the server's source file `predicate.c` ([ADR-0022](../adr/0022-retry-when-ssi-has-no-room.md), #74). 23505 only for use cases that explicitly set `on_unique=True` (23505 on the run ID tables is handled separately as the idempotent path). At most 4 attempts, exponential backoff + full jitter (base 10ms, cap 200ms), each retry starting again from the load.
 - Rationale: the PostgreSQL documentation advises that serialization failures can always be retried, but other codes such as unique violations may be permanent errors and need more care.
 - 57014 (`statement_timeout`) is not retried: `timeout=` is the caller's limit for the whole run, so a retry after it expired would spend more than the caller allowed. The deadline and a 57014 before `COMMIT` both raise `RunTimeout` ([ADR-0008](../adr/0008-run-timeout-budget.md); #61). No `lock_timeout` option and no retry of 55P03 for now (revisit with #64); a user who sets `lock_timeout` gets `DatabaseError(55P03)`.
 - This retry loop and the job runner's domain exception retry (`retry_later`, §8.4) are separate.
@@ -1695,7 +1702,7 @@ Started as a proposal reflecting the comment that the scope is too broad; decide
   - Before the build issues they gate: the type spike for #49 and #51 (done: [spike 0006](../spikes/0006-parent-fk-and-column-operands.md)), and for #9's comparison decisions ([spike 0008](../spikes/0008-null-comparison-shapes.md)); the decisions #48, #54, #57, #58, #59, #60, #61, #63, #76 and #91, with a separate type spike for the shapes of #48, #57, #59 and #60 (done: [spike 0007](../spikes/0007-phase-1a-type-shapes.md); the maintainer decided `owns_many`, candidate B for owned children of a new root and a required predicate in `Entity.where` on 2026-11-26; the first follow-up ADR, [ADR-0010](../adr/0010-writes-beyond-set.md) (accepted 2026-11-26, writes beyond `.set`, #57 and #60), changes §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12 and gates the exit's use cases 6, 8 and 9; the second, [ADR-0011](../adr/0011-row-set-loads.md) (accepted 2026-11-26, #59), changes §4.7 and §8.2's dependent loads and keeps partial `.where` loads with constant predicates), and the ADRs they call for (one of them for #61's run budget); ADR-0007 after #65; the cleanup cost of the run-ID tables (#72) before #63 fixes their schema. What these decisions add to the build issues follows the decision of each.
   - `expected_version`, `VersionMismatch` and the root `version` bump on changes of owned children are part of #11, #13, #15 and #17. (Until #23 a use case that emitted an event was rejected at run time.)
 - **Phase 1b - Events, queries and tooling**: inline projections and the outbox log (#23), Query path (TypedSQL, #24), schema tooling (optional extra, #25, CLI #26), the test kit (#27, done), the §9.5 measurements (#28, done) and documentation examples as tests (#29, done). Exit: adoption step 3 (§6).
-  - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md); done: use cases 3 and 5 of spike 0002 pass on PostgreSQL), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74; it gates nothing - until then it is not retried and surfaces as `DatabaseError`).
+  - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md); done: use cases 3 and 5 of spike 0002 pass on PostgreSQL), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74, done: [spike 0015](../spikes/0015-ssi-out-of-memory.md), [ADR-0022](../adr/0022-retry-when-ssi-has-no-room.md)).
   - Schema tooling in Phase 1 ([spike 0004](../spikes/0004-alembic-round-trip.md)): Alembic generates what round-trips (create, add or drop a column, a type change, `version` triggers); the constraint and index naming rule is decided in 1b, before the first name is created; a shadow-schema catalog diff reports what Alembic cannot see. `platina check` runs it in CI in projects that use `platina migrate`, and it can also check the declared tables of a database Platina does not migrate. A rename, or a changed CHECK or partial index, is a hand-written migration that the drift report catches. The internal tables follow #63 ([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): versioned SQL in a dedicated schema, shipped only after #72).
   - `platina gen` accepts an existing database as its schema source (#24, `--existing`).
 - **Phase 2**: async projections (#31, done), `then` and `@process` with the job pipeline (#32, done), batch use cases and set changes (#33; the set-level delete and `insert_all` follow [ADR-0010](../adr/0010-writes-beyond-set.md)), migration fidelity (renames, derived names, CHECK and partial-index changes, #70) and `platina pull` (#71). Phase 1 has no boundary with the outside world: the `@process` handlers that four of spike 0002's use cases need arrive here.
@@ -1849,7 +1856,7 @@ def run_usecase(record, arguments, run_id, settings, sources, entities, dialect
                 return ...                                  # job: already_done; caller: the stored result, or IdempotencyKeyReuse; auto: an error
             case Deadline():                                # DeadlineReached, or a budget 57014 before COMMIT
                 raise RunTimeout(stage=...)                 # never retried
-            case Conflict():                                # 40001 / 40P01, and 23505 with on_unique
+            case Conflict():                                # 40001 / 40P01, 53200 of SSI, and 23505 with on_unique
                 require_attempts(attempt)                   # RetryExhausted
                 if (yield Sleep(backoff(attempt))) is DeadlineReached: raise RunTimeout(stage="backoff")   # the last conflict is the cause
             case Unknown():                                 # connection lost before COMMIT was answered
@@ -2041,7 +2048,7 @@ PlatinaError
 │                             #   fields budget, stage "load" / "backoff" / "commit", sqlstate)
 ├── OutcomeUnknown            # connection lost during the commit, and nobody could tell whether it committed (#17; field run_id)
 ├── ConcurrencyError
-│   ├── RetryExhausted        # 40001/40P01 retry limit exceeded
+│   ├── RetryExhausted        # 40001/40P01 (or 53200 of SSI) retry limit exceeded
 │   └── VersionMismatch       # expected_version mismatch (optimistic lock across requests)
 └── DatabaseError             # other DB errors, SQLSTATE and the original exception preserved
     └── UniqueViolation, CheckViolation, ForeignKeyViolation (23503 / 23001, ADR-0010), ...

@@ -103,6 +103,7 @@ def fault_of(error: psycopg.Error) -> DatabaseFault:
         cause=error.with_traceback(
             None
         ),  # the traceback would keep the connection and cursors alive
+        source_file=diag.source_file,
     )
 
 

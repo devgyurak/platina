@@ -87,7 +87,7 @@ def test_copy_in_unique_violation_names_the_constraint(driver, database_dsn):
         # when
         reply = session.copy_in(COPY_ITEMS, [(2, 1), (1, 1)])
     # then
-    assert fault_of(reply) == DatabaseFault("23505", ANY, "items_pkey", "items", "public", ANY)
+    assert fault_of(reply) == DatabaseFault("23505", ANY, "items_pkey", "items", "public", ANY, ANY)
 
 
 def test_copy_in_after_a_failed_copy_rollback_completes(driver, database_dsn):

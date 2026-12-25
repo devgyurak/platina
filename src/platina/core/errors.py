@@ -299,7 +299,7 @@ class ConcurrencyError(PlatinaError):
 
 
 class RetryExhausted(ConcurrencyError):
-    """The 40001/40P01 retry limit was exceeded."""
+    """The run met a conflict (40001, 40P01, SSI's 53200) in every attempt it may make."""
 
 
 class VersionMismatch(ConcurrencyError):

@@ -230,7 +230,9 @@ def test_pipeline_check_violation_names_constraint_table_and_schema(driver, data
     # when
     reply = run_in_session(driver, [BEGIN, insert_item(2, qty=-1), COMMIT])
     # then
-    assert fault_of(reply) == DatabaseFault("23514", ANY, "items_qty_check", "items", "public", ANY)
+    assert fault_of(reply) == DatabaseFault(
+        "23514", ANY, "items_qty_check", "items", "public", ANY, ANY
+    )
 
 
 def test_pipeline_failing_in_the_middle_reports_the_results_before_it(driver, database_dsn):
@@ -249,7 +251,16 @@ def test_pipeline_unique_violation_names_constraint_table_and_schema(driver, dat
     # when
     reply = run_in_session(driver, [BEGIN, insert_item(1), COMMIT])
     # then
-    assert fault_of(reply) == DatabaseFault("23505", ANY, "items_pkey", "items", "public", ANY)
+    assert fault_of(reply) == DatabaseFault("23505", ANY, "items_pkey", "items", "public", ANY, ANY)
+
+
+def test_pipeline_fault_says_which_file_of_the_server_raised_it(driver, database_dsn):
+    # given: SSI's own lack of memory and any other have one SQLSTATE and, translated, any text
+    create_items(database_dsn)
+    # when
+    reply = run_in_session(driver, [BEGIN, insert_item(1), COMMIT])
+    # then
+    assert fault_of(reply).source_file == "nbtinsert.c"
 
 
 def test_pipeline_fault_message_is_the_primary_message_without_key_values(driver, database_dsn):
@@ -302,7 +313,7 @@ def test_pipeline_foreign_key_violation_names_constraint_table_and_schema(driver
     reply = run_in_session(driver, [BEGIN, allocate, COMMIT])
     # then
     assert fault_of(reply) == DatabaseFault(
-        "23503", ANY, "allocations_item_id_fkey", "allocations", "public", ANY
+        "23503", ANY, "allocations_item_id_fkey", "allocations", "public", ANY, ANY
     )
 
 
@@ -317,7 +328,7 @@ def test_pipeline_restrict_foreign_key_violation_is_23001_on_the_referencing_tab
     # then
     assert reply == Failed((BEGIN_RESULT,), ANY)
     assert fault_of(reply) == DatabaseFault(
-        "23001", ANY, "allocations_item_id_fkey", "allocations", "public", ANY
+        "23001", ANY, "allocations_item_id_fkey", "allocations", "public", ANY, ANY
     )
 
 
@@ -327,7 +338,7 @@ def test_pipeline_deferred_violation_at_commit_names_the_constraint(driver, data
     # when
     reply = run_in_session(driver, [BEGIN, insert_key(1), insert_key(1), COMMIT])
     # then
-    assert fault_of(reply) == DatabaseFault("23505", ANY, "keys_id_key", "keys", "public", ANY)
+    assert fault_of(reply) == DatabaseFault("23505", ANY, "keys_id_key", "keys", "public", ANY, ANY)
 
 
 def test_pipeline_deferred_violation_at_commit_commits_nothing(driver, database_dsn):

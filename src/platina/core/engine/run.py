@@ -81,6 +81,10 @@ _NO_INTERNAL_TABLE: Final = frozenset({"42P01", "42703", "42501"})
 """A table or column that is not there, or that this role may not use."""
 
 _CONFLICTS: Final = frozenset({"40001", "40P01"})
+_OUT_OF_MEMORY: Final = "53200"
+_SSI: Final = "predicate.c"
+"""Where PostgreSQL keeps what SERIALIZABLE transactions have read. Its tables have a fixed size, and
+``53200`` from there says that they are full (spike 0015). Any other ``53200`` may well come again."""
 
 
 _PREFIXES: Final = {"auto": "", "job": "job:", "caller": "key:"}
@@ -484,6 +488,8 @@ class _Run:
                     raise _Claimed(error)
                 if state in _CONFLICTS or (state == "23505" and self._settings.retry.on_unique):
                     raise _Conflict(error)
+                if state == _OUT_OF_MEMORY and reply.source_file == _SSI:
+                    raise _Conflict(error)
                 if state == "57014" and reply.deadline_passed and self._settings.budget:
                     raise _Deadline(error)
                 if state == "23502" and reply.at == self._events_at:
@@ -611,13 +617,20 @@ class _Run:
     def _require_attempts(self, attempt: int, error: DatabaseError) -> None:
         if attempt < self._settings.retry.max_attempts:
             return
+        why, hint = "", "run it again later, or raise `retry=Retry(max_attempts=...)`"
+        if any(one.sqlstate == _OUT_OF_MEMORY for one in self._journal):
+            why = ": the server has no room left to track SERIALIZABLE transactions"
+            hint = (
+                "a transaction that stays open, in any database of the server, is the usual cause: "
+                "look for the oldest `xact_start` in pg_stat_activity; or too many run at once. "
+                "If it goes on without either, only a restart of the server ends it (design 7.3)"
+            )
+        elif error.sqlstate in _CONFLICTS:
+            why = ": other transactions kept conflicting with it"
         raise RetryExhausted(
-            f"the run did not commit in {attempt} attempt(s): other transactions kept "
-            "conflicting with it"
-            if error.sqlstate in _CONFLICTS
-            else f"the run did not commit in {attempt} attempt(s)",
+            f"the run did not commit in {attempt} attempt(s){why}",
             usecase=self._record.name,
-            hint="run it again later, or raise `retry=Retry(max_attempts=...)`",
+            hint=hint,
         ) from error
 
     def _timeout(

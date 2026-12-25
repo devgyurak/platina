@@ -44,7 +44,9 @@ from tests.support.runners import (
 both = pytest.mark.parametrize("variant", ["sync", "async"])
 
 ROW = StatementResult("SELECT 1", 1, ((1,),))
-FAULT = DatabaseFault("23505", "duplicate key", "orders_pkey", "orders", "public", ValueError())
+FAULT = DatabaseFault(
+    "23505", "duplicate key", "orders_pkey", "orders", "public", ValueError(), "nbtinsert.c"
+)
 GONE = DatabaseFault(None, "server closed the connection", None, None, None, OSError())
 LONG = timedelta(minutes=5)
 OVER = timedelta(0)
@@ -89,6 +91,7 @@ def test_a_failed_statement_is_reported_with_its_typed_error(variant):
     assert isinstance(reply, StatementFailed)
     assert isinstance(reply.error, UniqueViolation)
     assert (reply.at, reply.error.usecase, reply.deadline_passed) == (1, "pay", False)
+    assert reply.source_file == "nbtinsert.c"
 
 
 @both

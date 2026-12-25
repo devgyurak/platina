@@ -12,7 +12,8 @@ Source of truth: `docs/design/design.md` sections 4.6, 4.10, 8.3, 8.4 and 10.5. 
 changing anything here; SSI interactions are where reviewers and the designer have repeatedly
 been wrong on paper (design section 9), so prefer a measurement over an argument.
 
-1. **Retry is the engine's job, from the top.** On 40001/40P01 the engine yields `Rollback`, then
+1. **Retry is the engine's job, from the top.** On 40001/40P01, and on a 53200
+   that SSI raised (`source_file` is `predicate.c`, ADR-0022; no other 53200), the engine yields `Rollback`, then
    `Sleep(backoff)` (exponential, full jitter, injected randomness), and restarts from `BEGIN` and
    the first load stage. Injected values (`Now`, ...) are fresh per attempt. A domain exception
    rolls back and propagates; it is never retried by the engine. `57014` is never retried:

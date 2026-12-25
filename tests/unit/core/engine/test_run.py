@@ -196,6 +196,46 @@ def test_a_unique_violation_of_a_write_is_retried_only_on_request(on_unique, nam
     assert trace.committed == on_unique
 
 
+FULL = Fails("53200", source_file="predicate.c")
+
+
+@pytest.mark.parametrize("point", [0, 1, 2])
+def test_a_server_that_cannot_track_the_transaction_is_asked_again(point):
+    # when
+    trace = replay(pay(), {point: FULL}, jitter=0.5)
+    # then
+    assert trace.names == [*HAPPY[: point + 1], "Rollback", "Sleep", *HAPPY]
+    assert trace.value().token == COMMITTED
+
+
+@pytest.mark.parametrize("source_file", ["lock.c", "mcxt.c", None])
+def test_another_lack_of_memory_ends_the_run(source_file):
+    # when
+    trace = replay(pay(), {1: Fails("53200", source_file=source_file)})
+    # then
+    assert trace.names == [*HAPPY[:2], "Rollback"]
+    assert isinstance(trace.error, DatabaseError)
+    assert trace.error.sqlstate == "53200"
+
+
+def test_a_lack_of_memory_after_the_commit_does_not_run_it_again():
+    # when
+    trace = replay(pay(), {2: Fails("53200", at=-1, source_file="predicate.c")})
+    # then
+    assert trace.names == [*HAPPY, "FreshLsn"]
+    assert trace.committed
+
+
+@pytest.mark.parametrize("last", [FULL, Fails("40001")])
+def test_the_error_names_the_open_transaction_as_the_cause(last):
+    # when: one attempt that met it is enough
+    trace = replay(pay(), {0: FULL, 3: last}, settings=_tries(2))
+    # then
+    assert isinstance(trace.error, RetryExhausted)
+    assert "no room left to track SERIALIZABLE transactions" in str(trace.error)
+    assert "pg_stat_activity" in str(trace.error)
+
+
 def _tries(count):
     return replace(SETTINGS, retry=Retry(max_attempts=count))
 
