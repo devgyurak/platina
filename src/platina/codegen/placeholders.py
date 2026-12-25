@@ -23,11 +23,12 @@ from platina.core.model.dto import dto
 
 
 @contextmanager
-def placeholders() -> Generator[None]:
+def placeholders(*, only_missing: bool = False) -> Generator[None]:
     """Until the end of the block, ``<package>.generated.sql`` is a placeholder wherever the
-    package has queries. A module that somebody else wrote stays what it is. An import that
-    fails with a placeholder in it says so in a note."""
-    finder = _Finder()
+    package has queries; with ``only_missing``, where the file does not exist. A module that
+    somebody else wrote stays what it is. An import that fails with a placeholder in it says so in
+    a note."""
+    finder = _Finder(only_missing)
     sys.meta_path.insert(0, finder)
     try:
         yield
@@ -36,7 +37,7 @@ def placeholders() -> Generator[None]:
         refused = isinstance(error, PlatinaError) and error.__cause__ is None
         if used and not refused:
             error.add_note(
-                f"While `platina gen` and `platina migrate` import the app, {', '.join(used)} "
+                f"While the `platina` command imports the app, {', '.join(used)} "
                 "is a placeholder: a module may name its classes and keep what its functions "
                 "return, and cannot look at either while it is imported."
             )
@@ -51,7 +52,8 @@ def _take_anything(self: object, *arguments: object, **named: object) -> None: .
 
 
 class _Finder:
-    def __init__(self) -> None:
+    def __init__(self, only_missing: bool) -> None:
+        self._only_missing = only_missing
         self.made: Final[list[str]] = []
 
     def find_spec(
@@ -62,7 +64,7 @@ class _Finder:
         if last == GENERATED:
             wanted = any(sql_files(one) and not _is_there(one / GENERATED) for one in places)
         elif last == MODULE:
-            wanted = parent in self.made or any(map(_is_ours, places))
+            wanted = parent in self.made or any(map(self._stands_in, places))
         else:
             wanted = False
         if not wanted:
@@ -70,19 +72,19 @@ class _Finder:
         self.made.append(name)
         return ModuleSpec(name, _Loader(), is_package=last == GENERATED)
 
+    def _stands_in(self, folder: Path) -> bool:
+        """Whether ``platina gen`` writes ``sql.py`` in ``folder``, and the module there, if any,
+        is not to be used."""
+        if folder.name != GENERATED or not sql_files(folder.parent):
+            return False
+        file = folder / f"{MODULE}.py"
+        if not file.exists():
+            return True
+        return not self._only_missing and is_generated(file.read_text(encoding="utf-8"))
+
 
 def _is_there(package: Path) -> bool:
     return package.is_dir() or package.with_suffix(".py").exists()
-
-
-def _is_ours(folder: Path) -> bool:
-    """Whether ``platina gen`` writes ``sql.py`` in ``folder``."""
-    file = folder / f"{MODULE}.py"
-    return (
-        folder.name == GENERATED
-        and bool(sql_files(folder.parent))
-        and (not file.exists() or is_generated(file.read_text(encoding="utf-8")))
-    )
 
 
 class _Loader(Loader):

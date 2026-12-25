@@ -141,9 +141,13 @@ Sources: #57 [decision](https://github.com/devgyurak/platina/issues/57#issuecomm
      `WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), c2 AS (DELETE FROM tickets WHERE
      order_id = ANY($1)) DELETE FROM orders WHERE id = ANY($1)`. A root's FK into its own owned
      table (`User.default_address_id`) and FKs between sibling owned tables then need no order
-     and form no cycle (P1). It relies on NO ACTION FKs; the generated schema uses them, and
-     `platina check` should require them on FKs into, out of and between the tables of an
-     aggregate (#25); until then the Phase 1a test DDL (`tests/support`) declares them.
+     and form no cycle (P1). It relies on NO ACTION FKs, and the generated schema uses them. In a
+     database that another tool migrates, `platina check` refuses RESTRICT on an FK between rows
+     that one statement may delete (#26): the tables of an aggregate, a table and itself, and roots
+     whose FKs lead back to each other. It is a precaution: the statement passes there too, but
+     only through the deviation of P1. Any other FK from or to another aggregate may be RESTRICT:
+     its rows are deleted in statements of their own, in the order of proposal 7, and a referrer
+     that is left is an error with either action (`23503` or `23001`).
    - **Key only.** `expected_version` is compared at the load, as for every write; the root's
      predicate is the primary key, as the UPDATE's (10.7). A concurrent change is `40001` (P5). A
      `version` predicate would add nothing and would let the batch commit the cascade without the
@@ -280,3 +284,7 @@ roots with owned relations in Phase 1a; unloaded owned relations deleted without
   without a value, ADR-0003 Decision 4), and "one new entity inserted twice" names `add`.
 - 2026-12-24 - amended in place with #13's implementation, without changing the direction: the
   alias of proposal 8 is `SetOp[O]`, and proposal 4 says where a misuse of a child fails.
+- 2026-12-25 - amended in place with #26, by the implementing agent and not yet confirmed by the
+  maintainer: `platina check` refuses RESTRICT only between rows that one statement may delete
+  (within an aggregate, a self-reference, roots that lead back to each other) and says that it is a
+  precaution; any other FK may have it.

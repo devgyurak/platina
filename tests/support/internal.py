@@ -62,6 +62,15 @@ def role(dsn: str, name: str = "") -> Iterator[tuple[str, str]]:
             conn.execute(sql.SQL("DROP ROLE {}").format(identifier))
 
 
+def allow_schemas(dsn: str, name: str) -> None:
+    """The role may create a schema in the database."""
+    database = sql.Identifier(str(conninfo_to_dict(dsn)["dbname"]))
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            sql.SQL("GRANT CREATE ON DATABASE {} TO {}").format(database, sql.Identifier(name))
+        )
+
+
 def environment(dsn: str) -> dict[str, str]:
     """The conninfo as libpq's environment variables."""
     parts = conninfo_to_dict(dsn)

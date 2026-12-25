@@ -179,6 +179,7 @@ These priorities are used in real decisions. Example: making SERIALIZABLE the de
 - OpenTelemetry spans and metrics provided by default
 - Development mode: records where entities were loaded and where the unit of work ended
 - CLI: `platina check` / `platina gen` / `platina migrate` / `platina pull` / `platina contracts`
+  - **`platina check`** (#26) is for CI: it seals the app, looks for generated queries that are out of date (§8.5), and compares the tables of the database with the declarations (§10.9, stage ⑥). A project with `migrations` compares the database of `--dsn` or of libpq's environment variables, which has the migrations applied; any other project only one it is given with `--dsn`, and then accepts what another tool added. `--offline` leaves the database out. Apart from a `SealError`, everything found is reported at once, and the exit status is 1. The role needs `CREATE` on the database, because the declared tables are created in a schema that is rolled back, and the rights on Platina's own tables that `platina internal-schema apply --grant-to` gives.
 
 ### 3.8 Official plugins (outside the core)
 soft delete, auditing, multi-tenancy, pagination, Pydantic DTO generation, saga helpers
