@@ -1,12 +1,14 @@
-"""``@projection`` and ``Observer`` under both checkers (#23, design 4.10, 10.10)."""
+"""``@projection`` and ``Observer`` under both checkers (#23, #31, design 4.10, 10.10)."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import assert_type
 
 from platina import (
     App,
     Col,
+    ConsumerObserver,
+    ConsumerReport,
     Entity,
     Id,
     Observer,
@@ -58,6 +60,17 @@ def daily(e: Paid) -> Ops[Daily]:
     return (Daily.total.add(e.amount),) if e.amount else ()
 
 
+@projection(on=Paid, into=Daily, key=lambda e: e.at.date(), mode="async")
+def later(e: Paid) -> Ops[Daily]:
+    return (Daily.total.add(e.amount),)
+
+
+class Gauge:
+    def consumed(self, report: ConsumerReport, /) -> None:
+        assert_type(report.lag, timedelta | None)
+        assert_type(report.events, int)
+
+
 class Timer:
     def run_ended(self, report: RunReport, /) -> None:
         assert_type(report.seconds, float)
@@ -68,4 +81,12 @@ def use(paid: Paid, timer: Timer) -> None:
     assert_type(spending, Projection[Paid, Spending])
     assert_type(spending(paid), tuple[Op[Spending], ...])
     observer: Observer = timer
-    App(dsn="", modules=["shop"], plugins=[observer, timer])
+    gauge: ConsumerObserver = Gauge()
+    App(dsn="", modules=["shop"], plugins=[observer, timer, gauge, Gauge()])
+
+
+async def consume(app: App) -> None:
+    assert_type(later, Projection[Paid, Daily])
+    await app.work(poll="500ms")
+    await app.catch_up(timeout="5s")
+    app.catch_up_sync()

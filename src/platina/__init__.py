@@ -8,13 +8,15 @@ ADR-0010) - and #13's changes: ``insert``, ``emit``, ``Changes``, ``@step`` and 
 sections 4.4 and 4.6) - and #94's use cases: ``@usecase`` with its options, ``bind``, ``Now`` and
 ``INJECTED`` (design section 4.5) - and #14's load declarations ``Load`` and ``Profile`` (design
 section 4.7) - and #21's ``App`` - and #23's ``@projection`` with ``Observer`` (design sections
-4.10 and 10.10) - and #24's query path: ``@dto``, ``select``, ``raw``, ``@query``, ``app.query``
-(design sections 4.3 and 4.9). The rest of the surface is sketched in docs/design/design.md
-section 4 and lands item by item through the feature loop.
+4.10 and 10.10), with #31's ``mode="async"`` and ``app.work`` - and #24's query path: ``@dto``,
+``select``, ``raw``, ``@query``, ``app.query`` (design sections 4.3 and 4.9). The rest of the
+surface is sketched in docs/design/design.md section 4 and lands item by item through the feature loop.
 """
 
 from platina.app import (
     App,
+    ConsumerObserver,
+    ConsumerReport,
     Observer,
     Pool,
     Reader,
@@ -36,6 +38,7 @@ from platina.core.errors import (
     CommitCycle,
     ConcurrencyError,
     ConflictingWrites,
+    ConsumerStopped,
     DatabaseError,
     ForeignKeyViolation,
     IdempotencyKeyReuse,
@@ -102,6 +105,9 @@ __all__ = [
     "ConcurrencyError",
     "ConflictingWrites",
     "ConsistencyToken",
+    "ConsumerObserver",
+    "ConsumerReport",
+    "ConsumerStopped",
     "DatabaseError",
     "Entity",
     "Finder",

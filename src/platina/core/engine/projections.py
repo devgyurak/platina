@@ -1,4 +1,4 @@
-"""Running the inline projections of a run's events (design 4.10, ADR-0018)."""
+"""Running projections on events (design 4.10, ADR-0018)."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -9,21 +9,30 @@ from platina.core.changes.types import Op
 from platina.core.plan.projections import ProjectionRecord, Projections
 from platina.core.planner.upserts import ReadModelRow
 
+type Rows = dict[tuple[type[object], object], ReadModelRow]
+"""What events do to the read models, by read model and key."""
+
 
 def read_model_rows(
     events: Sequence[object], projections: Projections, /
 ) -> tuple[ReadModelRow, ...]:
     """What the events do to the read models, each row once. The projections run in the order of
     the events, those of one event in registry order; one that returns no operation writes no row."""
-    rows: dict[tuple[type[object], object], ReadModelRow] = {}
+    rows: Rows = {}
     for event in events:
         for record in projections.get(type(event), ()):
-            ops = record.invoke(event)
-            if ops:
-                key = _one_form(record.key(event))
-                at = record.target.cls, key
-                rows[at] = _met(rows.get(at), record, key, ops)
+            project(event, record, rows)
     return tuple(rows.values())
+
+
+def project(event: object, record: ProjectionRecord, rows: Rows, /) -> None:
+    """Add to ``rows`` what ``event`` does through ``record``. An exception leaves them as they
+    were."""
+    ops = record.invoke(event)
+    if ops:
+        key = _one_form(record.key(event))
+        at = record.target.cls, key
+        rows[at] = _met(rows.get(at), record, key, ops)
 
 
 def _one_form(key: object) -> object:

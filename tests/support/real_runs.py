@@ -66,3 +66,18 @@ def blocked_backend(dsn: str) -> int:
                 return int(row[0])
             conn.execute("SELECT pg_sleep(0.005)")
     raise AssertionError("nothing waits for a lock")
+
+
+def until_all_is_visible(dsn: str) -> None:
+    """Wait until every transaction of the server that began before now has ended: a reader of the
+    event log stops at the oldest open one, also at one of another database."""
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        now = conn.execute("SELECT pg_snapshot_xmax(pg_current_snapshot())::text").fetchone()
+        for _ in range(4_000):
+            passed = conn.execute(
+                "SELECT pg_snapshot_xmin(pg_current_snapshot()) >= %s::text::xid8", now
+            ).fetchone()
+            if passed == (True,):
+                return
+            conn.execute("SELECT pg_sleep(0.005)")
+    raise AssertionError("a transaction of the server stays open")

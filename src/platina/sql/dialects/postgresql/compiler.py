@@ -3,9 +3,16 @@
 from collections.abc import Mapping, Sequence
 from functools import partial
 from types import MappingProxyType
-from typing import Final
+from typing import Final, cast
 
-from platina.core.engine.dialect import CompiledSQL, DialectCapabilities, RemainingMs
+from platina.core.engine.dialect import (
+    START,
+    CompiledSQL,
+    DialectCapabilities,
+    LogRow,
+    Place,
+    RemainingMs,
+)
 from platina.core.plan.options import Isolation, ReadLevel
 from platina.core.planner.commit import DeleteFrom, DeleteRows, InsertRows, UpdateRows
 from platina.core.planner.events import AppendEvents, Bump
@@ -68,6 +75,10 @@ _READS: Final[Mapping[ReadLevel, str]] = MappingProxyType(
         "serializable": "SERIALIZABLE READ ONLY DEFERRABLE",
     }
 )
+
+
+type _Described = tuple[str, int, str | None, str, int, float | None, float | None]
+type _Event = tuple[str | None, int | None, str | None, float | None]
 
 
 class PostgresCompiler(Compiler):
@@ -265,6 +276,74 @@ class PostgresCompiler(Compiler):
                 (run_id,),
             ),
             self.commit(),
+        )
+
+    def read_log(self, consumer: str, event: str, limit: int, /) -> tuple[CompiledSQL, ...]:
+        """One statement, so that the place, the events and the oldest open transaction are of
+        one snapshot. The comparisons take scalar subqueries, which the index can use."""
+        place = "((SELECT xid FROM at), (SELECT seq FROM at))"
+        upto = "((SELECT xid FROM upto), (SELECT seq FROM upto))"
+        oldest = "pg_snapshot_xmin(pg_current_snapshot())"
+        age = "extract(epoch FROM clock_timestamp() - stored_at)::float8"
+        log = f"{INTERNAL}.event_log"
+        text = (
+            "WITH found AS (SELECT xid, seq FROM "
+            f"{INTERNAL}.consumer WHERE name = %s), "
+            "at AS (SELECT coalesce((SELECT xid FROM found), '0'::xid8) AS xid, "
+            "coalesce((SELECT seq FROM found), 0) AS seq), "
+            "batch AS MATERIALIZED (SELECT xid, seq, type, payload, stored_at "
+            f"FROM {log} WHERE (xid, seq) > {place} AND xid < {oldest} "
+            "ORDER BY xid, seq LIMIT %s), "
+            "upto AS (SELECT xid, seq FROM (SELECT xid, seq FROM batch UNION ALL "
+            "SELECT xid, seq FROM at) AS seen ORDER BY xid DESC, seq DESC LIMIT 1), "
+            f"events AS (SELECT xid, seq, payload, {age} AS age FROM batch WHERE type = %s) "
+            f"SELECT at.xid::text, at.seq, CASE WHEN at.xid >= {oldest} THEN at.xid ELSE "
+            f"(SELECT xid FROM {log} WHERE xid >= pg_snapshot_xmax(pg_current_snapshot()) "
+            "ORDER BY xid LIMIT 1) END::text, upto.xid::text, upto.seq, "
+            f"(SELECT {age} FROM {log} WHERE (xid, seq) > {upto} AND xid < {oldest} "
+            "ORDER BY xid, seq LIMIT 1), "
+            f"(SELECT {age} FROM {log} WHERE xid >= {oldest} ORDER BY xid, seq LIMIT 1), "
+            "events.xid::text, events.seq, events.payload::text, events.age "
+            "FROM at CROSS JOIN upto LEFT JOIN events ON true ORDER BY events.xid, events.seq"
+        )
+        return (
+            CompiledSQL("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"),
+            CompiledSQL(text, (consumer, limit, event)),
+            self.commit(),
+        )
+
+    def log_row(self, row: tuple[object, ...], /) -> LogRow:
+        described, event = cast("_Described", row[:7]), cast("_Event", row[7:])
+        at, at_seq, ahead, upto, upto_seq, more, held = described
+        xid, seq, payload, age = event
+        return LogRow(
+            at=Place(at, at_seq),
+            ahead=ahead,
+            upto=Place(upto, upto_seq),
+            more=more,
+            held=held,
+            event=None if xid is None or seq is None else Place(xid, seq),
+            payload=payload,
+            age=age,
+        )
+
+    def move_consumer(self, consumer: str, before: Place, after: Place, /) -> CompiledSQL:
+        """A consumer without a place is at the start; two workers that add it meet at its key. One
+        with a place has to have it still: ``forget`` may have removed it meanwhile."""
+        if before != START:
+            return CompiledSQL(
+                f"WITH moved AS (UPDATE {INTERNAL}.consumer SET xid = %s::text::xid8, "
+                "seq = %s::bigint, moved_at = now() WHERE name = %s "
+                "AND (xid, seq) = (%s::text::xid8, %s::bigint) RETURNING 1) "
+                f"INSERT INTO {INTERNAL}.consumer (name, xid, seq) "
+                "SELECT %s, NULL, 0 WHERE NOT EXISTS (SELECT 1 FROM moved)",
+                (*after, consumer, *before, consumer),
+            )
+        return CompiledSQL(
+            f"INSERT INTO {INTERNAL}.consumer AS c (name, xid, seq) "
+            "VALUES (%s, %s::text::xid8, %s::bigint) ON CONFLICT (name) DO UPDATE SET "
+            "xid = NULL",
+            (consumer, *after),
         )
 
     def transaction_id(self) -> CompiledSQL:

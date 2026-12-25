@@ -27,6 +27,10 @@ def test_a_new_database_gets_every_step(database_dsn):
     # then
     assert applied == VERSION
     assert fetch_plain(database_dsn, COLUMNS) == [
+        ("consumer", "name", "text", "C"),
+        ("consumer", "xid", "xid8", None),
+        ("consumer", "seq", "bigint", None),
+        ("consumer", "moved_at", "timestamp with time zone", None),
         ("event_log", "xid", "xid8", None),
         ("event_log", "seq", "bigint", None),
         ("event_log", "type", "text", None),

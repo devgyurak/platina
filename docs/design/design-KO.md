@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=d4555599104e translation-sha256=e72a93646400 -->
+<!-- i18n: source=docs/design/design.md source-sha256=4fcb51c8ff56 translation-sha256=b8cc9d2801b8 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -606,6 +606,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # 실행 �
 | 루트 ref나 필수 의존 로드의 행이 없음 | `NotFound` |
 | `expected_version` 불일치 | `VersionMismatch`, 재시도 없음 (사용자에게 충돌을 알려야 함) |
 | 호출자 키를 다른 인자로 재사용 (재생 경로에서 핑거프린트 불일치) | `IdempotencyKeyReuse`, 재시도 없음 (#58) |
+| 이벤트 로그의 소비자가 적용할 수 없는 이벤트를 만남 | 남은 소비자가 없으면 `app.work()`가, 그리고 `app.catch_up()`이 `ConsumerStopped`를 낸다. 다시 시작하면 같은 이벤트부터 이어 간다 (#31) |
 | 호출자 키와 함께 정규 직렬화가 없는 인자 | 아무것도 실행하기 전에 `app.run`이 `UsageError` (#58) |
 | COMMIT 중 연결 끊김 | 같은 실행 ID를 다시 선점해 보고 커밋 여부를 안다 (위 참조). 8번 시도해도 답이 없으면 실행 ID를 담은 `OutcomeUnknown` (#17) |
 | 커밋 배치 전에 연결 끊김 | `DatabaseError`, 재시도 없음. 아무것도 쓰이지 않았다 |
@@ -828,8 +829,11 @@ def daily_revenue(e: OrderPaid) -> Ops[DailyRevenue]:                  # 날짜 
   ```
 - **새 행**에서 숫자는 0, 그 밖은 선언한 기본값이나 `NULL`로 시작한다. 셋 다 없는 컬럼은 `SealError`다. 다른 기본값을 가진 숫자, 읽기 모델의 `Check`와 `@invariant`도 `SealError`다. PostgreSQL은 upsert가 제안한 행을 검사하는데, 그 행에는 증분만 들어 있기 때문이다.
 - 본문은 유스케이스 다음에, 이벤트 순서대로 실행된다. 한 행에 대한 연산은 쓰기 하나로 합친다. `()`를 돌려주는 본문은 아무 행도 쓰지 않는다.
-- inline 프로젝션은 구현되어 있다(#23). `mode="async"`는 #31까지 `SealError`다.
 - **async 프로젝션 소비자**는 직렬 경로다. 로그를 별도 READ COMMITTED 트랜잭션에서 읽고, 효과와 체크포인트를 **REPEATABLE READ** 트랜잭션에 함께 커밋한다(필드 연산이 교환 가능하고 체크포인트마다 소비자가 하나라 SERIALIZABLE이 필요 없다). 독성 메시지가 오면 건너뛰지 않고 **멈추고 알린다.** 건너뛰면 읽기 모델이 틀어진다.
+- **소비자 실행**([ADR-0020](../adr/0020-consumers-of-the-event-log.md), #31): `platina work`는 시그널을 받을 때까지 앱의 모든 async 프로젝션을 돌린다. `await app.work(poll="1s")`는 같은 일을 사용자의 프로세스에서 한다. `await app.catch_up()`(`catch_up_sync`)은 커밋된 것까지 적용하고 돌아오며, 테스트나 예약 작업에 쓴다. 워커가 둘이어도 해가 없다. 체크포인트는 그 워커가 읽은 위치에서만 움직인다.
+- **하나가 멈춰도** 나머지는 계속한다. 에러는 어떤 이벤트가 왜 문제인지 로그(`platina`)와 플러그인(`consumed`, §10.10)에 알린다. 모두 멈추면 `app.work()`가 `ConsumerStopped`를 낸다. 다시 시작하면 같은 이벤트를 다시 시도한다. 데이터베이스가 응답하지 않는 것으로는 멈추지 않는다.
+- **async 프로젝션의 키**는 이벤트의 어떤 필드나 함수여도 된다. 그 행을 기다리는 실행이 없으므로 `allow_hot_key`를 함께 쓰면 `SealError`다.
+- `platina consumers list`는 소비자마다 남은 이벤트 수를 보여 주고, `forget NAME`은 소비자를 지우며, `skip NAME`은 지금까지의 이벤트 뒤로 옮긴다. inline 프로젝션을 async로 바꿀 때는 `skip`이 필요하다. 읽기 모델에 옛 이벤트가 이미 들어 있기 때문이다.
 
 #### then과 process: 2계층 작업 파이프라인
 
@@ -1525,7 +1529,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 **outbox 로그와 소비자 체크포인트**
 - 결정: outbox는 **추가 전용 이벤트 로그**이고, 처리 상태는 소비자 쪽에 둔다. 각 행에 xid와 시퀀스를 기록하고, 소비자는 `xid < pg_snapshot_xmin(pg_current_snapshot())`인 행, 즉 확실히 끝난 트랜잭션의 이벤트만 읽는다. 로그 읽기는 별도 READ COMMITTED 트랜잭션에서 한다(내부 테이블 규칙).
-- 테이블은 `platina_internal.event_log`이고 키 `(xid, seq)`가 유일한 인덱스이며, 파티션하지 않는다([spike 0014](../spikes/0014-outbox-log-cleanup.md)). `platina expire-events --days 30` 또는 `platina.migrate.expire_events(dsn, older_than=...)`이 오래된 이벤트를 오래된 트랜잭션부터 나눠서 지우고, 연속한 10,000개에 오래된 것이 하나도 없으면 끝낸다(덤프를 다른 클러스터에 복원하면 새 이벤트가 앞에 오므로, 복원한 이벤트는 그 앞에 오래되지 않은 이벤트가 10,000개 있는 동안 남는다. 바쁜 앱이라면 새 클러스터의 트랜잭션 수가 이전 클러스터를 따라잡을 때까지다. 손으로 한 번 지운다). #31부터는 가장 뒤처진 소비자의 위치에서 멈춘다.
+- 테이블은 `platina_internal.event_log`이고 키 `(xid, seq)`가 유일한 인덱스이며, 파티션하지 않는다([spike 0014](../spikes/0014-outbox-log-cleanup.md)). `platina expire-events --days 30` 또는 `platina.migrate.expire_events(dsn, older_than=...)`이 오래된 이벤트를 오래된 트랜잭션부터 나눠서 지우고, 연속한 10,000개에 오래된 것이 하나도 없으면 끝낸다(덤프를 다른 클러스터에 복원하면 새 이벤트가 앞에 오므로, 복원한 이벤트는 그 앞에 오래되지 않은 이벤트가 10,000개 있는 동안 남는다. 바쁜 앱이라면 새 클러스터의 트랜잭션 수가 이전 클러스터를 따라잡을 때까지다. 손으로 한 번 지운다). 소비자가 아직 적용하지 않은 이벤트는 남긴다. 멈춘 소비자나 더는 워커가 돌리지 않는 소비자도 마찬가지다(`platina consumers forget`).
 - `(xid, seq)`는 처리 순서일 뿐 의미상 순서가 아니다. 같은 집계 안의 순서가 중요하면 이벤트의 순서 번호를 쓴다.
 - 바로잡은 점: 이전 안은 "INSERT 전용"이라면서 리스 컬럼을 UPDATE했고, 시퀀스 워터마크는 늦게 커밋된 낮은 번호를 건너뛰었다. xid 워터마크는 진행 중인 트랜잭션이 끝나기 전에는 넘어가지 않는다.
 - 트레이드오프: 오래 열린 쓰기 트랜잭션 하나가 xmin을 붙잡으면 모든 소비자가 그만큼 지연된다. 이 지연을 메트릭으로 노출한다.
@@ -1533,6 +1537,8 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 **async 프로젝션 소비자**
 - 결정: 프로젝션마다 직렬 소비자 하나. 효과와 체크포인트를 **REPEATABLE READ** 트랜잭션에 함께 커밋해 정확히 한 번 반영한다. 독성 메시지는 건너뛰지 않고 멈추고 알린다.
+- 체크포인트는 `platina_internal.consumer`의 행이다(`name`, `xid`, `seq`, `moved_at`; [ADR-0020](../adr/0020-consumers-of-the-event-log.md), #31). 소비자가 워커가 읽은 위치에 있지 않거나 그 사이 제거됐으면 그 문장이 실패하므로, 워커 둘 중 하나만 쓰고 다른 하나는 다시 읽는다. 리스는 없다. 연결이 끊긴 뒤에는 체크포인트가 무엇이 커밋됐는지 말해 준다.
+- **데이터베이스의 사본**이 `pg_dump`나 논리 복제로 만들어졌다면, 체크포인트와 이벤트의 트랜잭션 ID가 그 서버가 아직 도달하지 않은 값이다. 소비자는 거기서 멈추고 그 사실을 알린다. 사본으로 옮기려면 실행을 끝내고, 원본의 소비자가 모두 따라잡게 한 다음(`platina consumers list`가 0), 사본에서 첫 실행 전에 `TRUNCATE platina_internal.event_log, platina_internal.consumer`를 실행한다. `pg_upgrade`와 물리 사본은 ID를 이어서 세므로 할 일이 없다.
 - 근거: 프로젝션 효과는 `.add` 같은 교환 가능한 필드 연산이고 체크포인트마다 소비자가 하나라 SERIALIZABLE이 필요 없다. SERIALIZABLE로 돌리면 체크포인트 테이블에서 소비자끼리 거짓 충돌이 난다. 건너뛰면 읽기 모델이 틀어진다.
 
 **작업 처리: then과 @process의 2계층 파이프라인**
@@ -1676,7 +1682,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름. 완료: 스파이크 0002의 유스케이스 3과 5가 PostgreSQL에서 통과한다), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
   - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24, `--existing`).
-- **2차**: async 프로젝션, `then`·`@process`와 작업 파이프라인, 배치 유스케이스와 집합 변경(#33. 집합 단위 삭제와 `insert_all`은 [ADR-0010](../adr/0010-writes-beyond-set.md)를 따른다), 마이그레이션 충실도(rename, 파생 이름, CHECK·부분 인덱스 변경, #70), `platina pull`(#71). 1차에는 외부 세계와의 경계가 없다. 스파이크 0002의 유스케이스 넷에 필요한 `@process` 핸들러는 여기서 들어온다.
+- **2차**: async 프로젝션(#31, 완료), `then`·`@process`와 작업 파이프라인, 배치 유스케이스와 집합 변경(#33. 집합 단위 삭제와 `insert_all`은 [ADR-0010](../adr/0010-writes-beyond-set.md)를 따른다), 마이그레이션 충실도(rename, 파생 이름, CHECK·부분 인덱스 변경, #70), `platina pull`(#71). 1차에는 외부 세계와의 경계가 없다. 스파이크 0002의 유스케이스 넷에 필요한 `@process` 핸들러는 여기서 들어온다.
 - **이후**: MySQL·MariaDB 방언, saga 헬퍼, free-threaded 공식 지원, 사용자 정의 컬럼 타입의 공개 선언 API(#88), 숫자 타입이 다른 컬럼끼리 비교하기 위한 명시적 캐스트(#89)
 - `platina pull`이 들어오기 전까지 도입 0단계(§6)는 조회 경로뿐이고, 손으로 쓴 엔티티는 drift 검사로 기존 스키마와 대조한다. §6은 최종 상태를 설명한다.
 
@@ -1983,7 +1989,7 @@ ChangeSet
 | `QueryTransformer` | 로드·조회 AST에 조건 추가 (순수) | soft delete 필터, 테넌트 필터 |
 | `Observer` | 실행 결과 관찰 (읽기 전용, 부수효과 허용) | 메트릭, 로그, 트레이싱 |
 
-지금까지 구현한 것은 `Observer`다(#23). `run_ended(report: RunReport)`는 `app.run`마다 끝난 뒤 한 번 호출되며, 취소된 실행도 마찬가지다. 잘못된 호출이라 거부된 것은 실행이 아니다. 보고에는 유스케이스, 걸린 초, 에러, 그리고 트랜잭션을 시도할 때마다 `Attempt`가 있다. `Attempt`는 `outcome`(`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`. `unknown`은 응답을 잃었고 반영됐는지 알아내지 못한 커밋이다), `sqlstate`, 쓰려던 `projections`, 문장이 실패한 `refused`를 담는다. `COMMIT`에서야 드러난 충돌은 어느 문장의 것도 아니다. 관찰자가 던진 예외는 로그로 남기고, 실행에는 영향을 주지 않는다.
+지금까지 구현한 것은 `Observer`다(#23). `run_ended(report: RunReport)`는 `app.run`마다 끝난 뒤 한 번 호출되며, 취소된 실행도 마찬가지다. 잘못된 호출이라 거부된 것은 실행이 아니다. 보고에는 유스케이스, 걸린 초, 에러, 그리고 트랜잭션을 시도할 때마다 `Attempt`가 있다. `Attempt`는 `outcome`(`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`. `unknown`은 응답을 잃었고 반영됐는지 알아내지 못한 커밋이다), `sqlstate`, 쓰려던 `projections`, 문장이 실패한 `refused`를 담는다. `COMMIT`에서야 드러난 충돌은 어느 문장의 것도 아니다. 관찰자가 던진 예외는 로그로 남기고, 실행에는 영향을 주지 않는다. `consumed(report: ConsumerReport)`를 가진 플러그인(`ConsumerObserver`, #31)은 소비자가 이벤트 로그를 볼 때마다 호출된다. 보고에는 `projection`, `outcome`(`applied`, `idle`, `moved`, `failed`, `stopped`), `events`, `seconds`, `error`, `lag`(커밋됐지만 아직 적용하지 않은 가장 오래된 이벤트의 나이), `held`(먼저 시작해 아직 열려 있는 트랜잭션을 기다리는 가장 오래된 이벤트의 나이)가 있다.
 
 변환 플러그인도 순수 함수라 등록 순서대로 결정적으로 적용되고, 단위 테스트할 수 있다.
 
@@ -2010,6 +2016,7 @@ PlatinaError
 ├── InvariantViolation        # 단계가 쓴 행에 대해 @invariant가 False를 반환 (ADR-0016. 재시도 안 함. 필드 invariant)
 ├── NotFound                  # 루트 ref나 필수 의존 로드의 행이 없음
 ├── IdempotencyKeyReuse       # 호출자 키를 다른 인자로 재사용 (#58. 재시도 없음, 클라이언트의 실수)
+├── ConsumerStopped           # async 프로젝션이 적용할 수 없는 이벤트를 만났고, 지나치지 않는다 (#31)
 ├── RunTimeout                # 실행의 timeout= 예산 소진: 마감 또는 COMMIT 전 57014 (ADR-0008. 재시도 없음.
 │                             #   필드 budget, stage "load" / "backoff" / "commit", sqlstate)
 ├── OutcomeUnknown            # 커밋 도중 연결이 끊겼고, 커밋됐는지 알아낼 수 없음 (#17. 필드 run_id)

@@ -99,6 +99,8 @@ PROJECTION_NAMES = [
 APP_NAMES = [
     ("App", "platina.app.application"),
     ("Attempt", "platina.core.engine.journal"),
+    ("ConsumerObserver", "platina.app.observe"),
+    ("ConsumerReport", "platina.app.observe"),
     ("Observer", "platina.app.observe"),
     ("Reader", "platina.app.reading"),
     ("SyncReader", "platina.app.reading"),

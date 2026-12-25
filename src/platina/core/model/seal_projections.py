@@ -1,12 +1,12 @@
 """Seal's checks of the projections of a ``Registry`` (design 4.10, 8.2, 8.4; ADR-0018).
 
-:func:`seal_projections` is pure and gives the records the engine runs, by event. It raises
+:func:`seal_projections` is pure and gives the records the engine runs. It raises
 ``SealError`` at the first violation, in registry order:
 
 - the event and the read model are part of the app, and the body takes the event alone;
 - the read model's key is ``pk(generated="projection")``, and every such entity has a projection;
-- the key is a field of the event with the ID of an entity, or the declaration gives the reason
-  for a hot one; it has the type of the read model's key;
+- the key of an inline projection is a field of the event with the ID of an entity, or the
+  declaration gives the reason for a hot one; every key has the type of the read model's key;
 - a new row of the read model has a value for every column the event may not write, and no rule
   that an increment on its own could break.
 """
@@ -29,7 +29,7 @@ from platina.core.model.locations import location_of
 from platina.core.model.messages import type_name
 from platina.core.model.projections import Projection
 from platina.core.model.registry import Registry
-from platina.core.plan.projections import ProjectionRecord, Projections
+from platina.core.plan.projections import ProjectionRecord, SealedProjections
 from platina.core.schema import mapping
 from platina.core.schema.entities import ColumnInfo, EntityInfo, EntityMap
 from platina.core.schema.types import Id
@@ -39,9 +39,10 @@ type _Declared = Projection[Any, Any]
 _ZERO: Final[Mapping[type, object]] = {number: number(0) for number in mapping.NUMBERS}
 
 
-def seal_projections(registry: Registry, entities: EntityMap, /) -> Projections:
+def seal_projections(registry: Registry, entities: EntityMap, /) -> SealedProjections:
     """The records of the projections in ``registry``; ``entities`` is its sealed map."""
     found: dict[type[object], list[ProjectionRecord]] = defaultdict(list)
+    consumed: list[ProjectionRecord] = []
     names: set[str] = set()
     for declared in registry.projections:
         record = _record(registry, entities, declared)
@@ -52,7 +53,7 @@ def seal_projections(registry: Registry, entities: EntityMap, /) -> Projections:
                 "give each a name of its own at module level",
             )
         names.add(record.name)
-        found[record.event].append(record)
+        (found[record.event] if declared.__platina_mode__ == "inline" else consumed).append(record)
     written = {one.__platina_into__ for one in registry.projections}
     for info in entities.entities:
         if _by_projection(info) and info.cls not in written:
@@ -64,17 +65,18 @@ def seal_projections(registry: Registry, entities: EntityMap, /) -> Projections:
                 hint=f"declare `@projection(on=..., into={info.cls.__name__}, key=...)`, or list "
                 "its module in App(modules=[...])",
             )
-    return types.MappingProxyType({event: tuple(records) for event, records in found.items()})
+    inline = types.MappingProxyType({event: tuple(records) for event, records in found.items()})
+    return SealedProjections(inline, tuple(consumed))
 
 
 def _record(registry: Registry, entities: EntityMap, declared: _Declared) -> ProjectionRecord:
     label = declared.__qualname__
-    if declared.__platina_mode__ != "inline":
+    mode: str = declared.__platina_mode__
+    if mode not in ("inline", "async"):
         _fail(
             declared,
-            f"projection {label} has mode={declared.__platina_mode__!r}: only inline projections "
-            "are built (#31)",
-            'leave `mode=` out, with `allow_hot_key="reason"` for a key that is no entity ID',
+            f"projection {label} has mode={mode!r}",
+            '`mode="async"` writes the read model after the commit; leave it out for "inline"',
         )
     event: type[object] = declared.__platina_event__
     if event not in registry.events:
@@ -196,7 +198,8 @@ def _value_class(target: EntityInfo, column: ColumnInfo) -> type | None:
 def _key(declared: _Declared, target: EntityInfo) -> Callable[[object], object]:
     """What gives the key of the row for an event."""
     key: object = declared.__platina_key__
-    label = f"the key of inline projection {declared.__qualname__}"
+    mode = declared.__platina_mode__
+    label = f"the key of {mode} projection {declared.__qualname__}"
     reason = declared.__platina_hot__
     if reason is not None and (not isinstance(reason, str) or not reason.strip()):  # pyright: ignore[reportUnnecessaryIsInstance]
         _fail(
@@ -204,11 +207,18 @@ def _key(declared: _Declared, target: EntityInfo) -> Callable[[object], object]:
             f"{label} has allow_hot_key={reason!r}, which is no reason",
             'write down why the key may be hot: `allow_hot_key="a few orders a day"`',
         )
+    if reason is not None and mode == "async":
+        _fail(
+            declared,
+            f"{label} has an allow_hot_key",
+            "leave it out: one consumer writes the read model, and no run waits for a row",
+        )
+    may_be_hot = reason is not None or mode == "async"
     wanted = _declared_as(target.cls, target.key)
     if not is_column(key):
         if not callable(key):
             _fail(declared, f"{label} is {_label(key)}", "name a field of the event")
-        if reason is None:
+        if not may_be_hot:
             _hot(declared, f"{label} is a function of the event, not an entity ID")
         held = mapping.value_class(wanted)
 
@@ -245,7 +255,7 @@ def _key(declared: _Declared, target: EntityInfo) -> Callable[[object], object]:
             'pk(generated="projection")`',
             field=target.key,
         )
-    if reason is None and not _is_id(given):
+    if not may_be_hot and not _is_id(given):
         _hot(declared, f"{label} is not an entity ID ({type_name(given)})")
 
     def held_by(event: object) -> object:
@@ -258,8 +268,8 @@ def _hot(declared: _Declared, message: str) -> NoReturn:
     _fail(
         declared,
         message,
-        'state why one row may take every write: `allow_hot_key="reason"`; runs that write it '
-        "wait for each other",
+        "runs that write one row wait for each other: write it after the commit with "
+        '`mode="async"`, or state why it may take every write, `allow_hot_key="reason"`',
     )
 
 

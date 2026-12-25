@@ -4,7 +4,7 @@ An example whose first line names a file (``# shop/billing/entities.py``) is par
 what it defines stays for all later ones. Any other example sees the shop and leaves nothing
 behind. If it declares something, the shop with it is sealed; if it runs something, it does so on
 PostgreSQL; its ``test_*`` functions are called. After an example with projections the shop's ``pay``
-runs, whose event they take. ``<!-- the names of tests.market -->`` before an example gives it the
+runs, whose event they take, and the consumers of the asynchronous ones catch up. ``<!-- the names of tests.market -->`` before an example gives it the
 entities and use cases of that package instead of the shop's.
 """
 
@@ -100,10 +100,13 @@ class Reader:
             names |= {"app": app, "app_with_db": app, "sql": _GeneratedLater()}
             _finish(eval(code, names))
             _call(app.seal(), names, before)
-            if any(isinstance(one, Projection) for one in names.values()):
+            projections = [one for one in names.values() if isinstance(one, Projection)]
+            if projections:
                 wallet = names["wallets"].by_user(names["user_id"])
                 order = names["Order"].ref(names["order_id"])
                 app.run_sync(names["pay"].bind(order=order, wallet=wallet))
+                if any(one.__platina_mode__ == "async" for one in projections):
+                    app.catch_up_sync()
             for name in sorted(names.keys() - before.keys()):
                 if not name.startswith("test_"):
                     continue

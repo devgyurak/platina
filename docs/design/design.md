@@ -612,6 +612,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # run optio
 | Row of the root ref or of a required dependent load is missing | `NotFound` |
 | `expected_version` mismatch | `VersionMismatch`, no retry (the user must be told about the conflict) |
 | Caller key reused with different arguments (fingerprint mismatch on the replay path) | `IdempotencyKeyReuse`, no retry (#58) |
+| A consumer of the event log meets an event it cannot apply | `ConsumerStopped` from `app.work()` when no consumer is left, and from `app.catch_up()`; it goes on at the same event when it is started again (#31) |
 | Caller key with an argument that has no canonical serialization | `UsageError` from `app.run`, before anything runs (#58) |
 | Connection lost during COMMIT | The same run ID is claimed again, which tells whether it committed (see above). `OutcomeUnknown`, with the run ID, when 8 tries get no answer (#17) |
 | Connection lost before the commit batch | `DatabaseError`, no retry: nothing was written |
@@ -818,7 +819,6 @@ def daily_revenue_strict(e: OrderPaid) -> Ops[DailyRevenue]:
     return (DailyRevenue.total.add(e.total.amount),)
 ```
 
-<!-- skip: next "`mode='async'` comes with #31" -->
 ```python
 @projection(on=OrderPaid, into=DailyRevenue, key=lambda e: e.paid_at.date(), mode="async")
 def daily_revenue(e: OrderPaid) -> Ops[DailyRevenue]:                  # date-keyed aggregates go async
@@ -837,8 +837,11 @@ def daily_revenue(e: OrderPaid) -> Ops[DailyRevenue]:                  # date-ke
   ```
 - **A new row** starts at 0 for a number, at the declared default, or at `NULL`; a column with none of these is a `SealError`. So are a number with another default, a `Check` and an `@invariant` on a read model: PostgreSQL checks the row that an upsert proposes, which holds only the increment.
 - The bodies run after the use case, in the order of its events. What they do to one row is one write; a body that returns `()` writes none.
-- Inline projections are built (#23); `mode="async"` is a `SealError` until #31.
 - The **async projection consumer** is a serial path. It reads the log in a separate READ COMMITTED transaction and commits the effect and the checkpoint together in a **REPEATABLE READ** transaction (the field operations are commutative and there is one consumer per checkpoint, so SERIALIZABLE is not needed). When a poison message arrives, it is not skipped; the consumer **stops and alerts.** Skipping would corrupt the read model.
+- **Running the consumers** ([ADR-0020](../adr/0020-consumers-of-the-event-log.md), #31): `platina work` runs every async projection of the app until it gets a signal; `await app.work(poll="1s")` does it in a process of your own. `await app.catch_up()` (`catch_up_sync`) applies what is committed and returns, for a test or a scheduled job. A second worker does no harm: a checkpoint moves only from the place its worker read.
+- **When one stops**, the others go on. The error says which event and why, in the log (`platina`) and to a plugin (`consumed`, §10.10); when all have stopped, `app.work()` raises `ConsumerStopped`. Started again, the consumer tries the same event. A database that is away does not stop it.
+- **The key of an async projection** is any field or function of the event; no run waits for the row, so `allow_hot_key` with it is a `SealError`.
+- `platina consumers list` shows how many events are left to each, `forget NAME` removes a consumer, and `skip NAME` puts one behind the events of now: an inline projection that becomes async needs it, because its read model has the old events already.
 
 #### then and process: the two-tier job pipeline
 
@@ -1538,7 +1541,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 
 **outbox log and consumer checkpoints**
 - Decision: the outbox is an **append-only event log**, and processing state lives on the consumer side. Each row records an xid and a sequence, and consumers read only rows with `xid < pg_snapshot_xmin(pg_current_snapshot())`, i.e. only events of transactions that have definitely finished. Log reads happen in a separate READ COMMITTED transaction (internal table rule).
-- The table is `platina_internal.event_log` with the key `(xid, seq)`, its only index, and is not partitioned ([spike 0014](../spikes/0014-outbox-log-cleanup.md)). `platina expire-events --days 30`, or `platina.migrate.expire_events(dsn, older_than=...)`, removes old events in batches, the oldest transactions first, and ends at 10,000 events of which none is old (after a dump was restored into another cluster the new events come first, so the restored ones stay as long as 10,000 events that are not old come before them: in a busy app until the new cluster has counted as many transactions as the old one had; delete them once by hand); from #31 on it stops at the oldest consumer position.
+- The table is `platina_internal.event_log` with the key `(xid, seq)`, its only index, and is not partitioned ([spike 0014](../spikes/0014-outbox-log-cleanup.md)). `platina expire-events --days 30`, or `platina.migrate.expire_events(dsn, older_than=...)`, removes old events in batches, the oldest transactions first, and ends at 10,000 events of which none is old (after a dump was restored into another cluster the new events come first, so the restored ones stay as long as 10,000 events that are not old come before them: in a busy app until the new cluster has counted as many transactions as the old one had; delete them once by hand). It keeps every event that a consumer has not applied, also one that stopped or that no worker runs any more (`platina consumers forget`).
 - `(xid, seq)` is only the processing order, not the semantic order. If order within the same aggregate matters, use the events' sequence numbers.
 - Correction: the earlier proposal claimed to be "INSERT only" yet UPDATEd lease columns, and the sequence watermark skipped lower numbers that committed late. The xid watermark does not move past a transaction until that in-progress transaction finishes.
 - Trade-off: a single long-open write transaction holding back xmin delays every consumer by that much. This delay is exposed as a metric.
@@ -1546,6 +1549,8 @@ On highly contended tables, serialization failures and retries increase. Two kin
 
 **async projection consumer**
 - Decision: one serial consumer per projection. The effect and the checkpoint are committed together in a **REPEATABLE READ** transaction, applied exactly once. A poison message is not skipped; the consumer stops and alerts.
+- The checkpoint is a row of `platina_internal.consumer` (`name`, `xid`, `seq`, `moved_at`; [ADR-0020](../adr/0020-consumers-of-the-event-log.md), #31). Its statement fails when the consumer is not where the worker read it, or was removed meanwhile, so of two workers one writes and the other reads again; there is no lease. After a lost connection the checkpoint says what was committed.
+- **A copy of the database** made with `pg_dump` or logical replication has checkpoints and events with transaction IDs that its server has not reached: a consumer stops there and says so. To move to a copy: end the runs, let the consumers of the original catch up (`platina consumers list` says 0), and in the copy run `TRUNCATE platina_internal.event_log, platina_internal.consumer` before the first run. `pg_upgrade` and physical copies keep counting and need nothing.
 - Rationale: projection effects are commutative field operations such as `.add`, and there is one consumer per checkpoint, so SERIALIZABLE is not needed. Running under SERIALIZABLE would cause false conflicts between consumers on the checkpoint table. Skipping would corrupt the read model.
 
 **Job processing: the two-tier pipeline for then and @process**
@@ -1689,7 +1694,7 @@ Started as a proposal reflecting the comment that the scope is too broad; decide
   - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md); done: use cases 3 and 5 of spike 0002 pass on PostgreSQL), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74; it gates nothing - until then it is not retried and surfaces as `DatabaseError`).
   - Schema tooling in Phase 1 ([spike 0004](../spikes/0004-alembic-round-trip.md)): Alembic generates what round-trips (create, add or drop a column, a type change, `version` triggers); the constraint and index naming rule is decided in 1b, before the first name is created; a shadow-schema catalog diff reports what Alembic cannot see. `platina check` runs it in CI in projects that use `platina migrate`, and it can also check the declared tables of a database Platina does not migrate. A rename, or a changed CHECK or partial index, is a hand-written migration that the drift report catches. The internal tables follow #63 ([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): versioned SQL in a dedicated schema, shipped only after #72).
   - `platina gen` accepts an existing database as its schema source (#24, `--existing`).
-- **Phase 2**: async projections, `then` and `@process` with the job pipeline, batch use cases and set changes (#33; the set-level delete and `insert_all` follow [ADR-0010](../adr/0010-writes-beyond-set.md)), migration fidelity (renames, derived names, CHECK and partial-index changes, #70) and `platina pull` (#71). Phase 1 has no boundary with the outside world: the `@process` handlers that four of spike 0002's use cases need arrive here.
+- **Phase 2**: async projections (#31, done), `then` and `@process` with the job pipeline, batch use cases and set changes (#33; the set-level delete and `insert_all` follow [ADR-0010](../adr/0010-writes-beyond-set.md)), migration fidelity (renames, derived names, CHECK and partial-index changes, #70) and `platina pull` (#71). Phase 1 has no boundary with the outside world: the `@process` handlers that four of spike 0002's use cases need arrive here.
 - **Later**: MySQL and MariaDB dialects, saga helpers, official free-threaded support, a public declaration API for custom column types (#88) and an explicit cast for comparing columns of different numeric types (#89)
 - Until `platina pull` lands, adoption step 0 (§6) is the query path alone, and a hand-written entity is checked against an existing schema by the drift check; §6 describes the end state.
 
@@ -2000,7 +2005,7 @@ There are no global signals. Plugins are registered explicitly with `App(plugins
 | `QueryTransformer` | Adds conditions to load and query ASTs (pure) | soft delete filter, tenant filter |
 | `Observer` | Observes run results (read-only, side effects allowed) | Metrics, logs, tracing |
 
-Built so far: `Observer` (#23). `run_ended(report: RunReport)` is called once per `app.run`, after it ended, also when it was cancelled; a call that is refused as wrong is no run. The report has the use case, the seconds, the error and an `Attempt` each time the transaction was tried: `outcome` (`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`; `unknown` is a commit whose answer was lost and that is not known to have happened), `sqlstate`, the `projections` it was to write and the `refused` ones, whose statement failed. A conflict that shows only at `COMMIT` belongs to no statement. What an observer raises is logged and changes nothing.
+Built so far: `Observer` (#23). `run_ended(report: RunReport)` is called once per `app.run`, after it ended, also when it was cancelled; a call that is refused as wrong is no run. The report has the use case, the seconds, the error and an `Attempt` each time the transaction was tried: `outcome` (`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`; `unknown` is a commit whose answer was lost and that is not known to have happened), `sqlstate`, the `projections` it was to write and the `refused` ones, whose statement failed. A conflict that shows only at `COMMIT` belongs to no statement. What an observer raises is logged and changes nothing. A plugin with `consumed(report: ConsumerReport)` (`ConsumerObserver`, #31) is told each time a consumer has looked at the event log: `projection`, `outcome` (`applied`, `idle`, `moved`, `failed`, `stopped`), `events`, `seconds`, `error`, `lag` (the age of the oldest committed event that is not applied) and `held` (that of the oldest one that waits for an older open transaction).
 
 Transformation plugins are pure functions too, so they are applied deterministically in registration order and can be unit-tested.
 
@@ -2027,6 +2032,7 @@ PlatinaError
 ├── InvariantViolation        # an @invariant returned False for a row a step wrote (ADR-0016; not retried; field invariant)
 ├── NotFound                  # row of the root ref or of a required dependent load is missing
 ├── IdempotencyKeyReuse       # caller key reused with different arguments (#58; not retried, a client's mistake)
+├── ConsumerStopped           # an async projection met an event it cannot apply, and does not go past it (#31)
 ├── RunTimeout                # the run's timeout= budget ran out: deadline or 57014 before COMMIT (ADR-0008; not retried;
 │                             #   fields budget, stage "load" / "backoff" / "commit", sqlstate)
 ├── OutcomeUnknown            # connection lost during the commit, and nobody could tell whether it committed (#17; field run_id)

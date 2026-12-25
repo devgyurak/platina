@@ -27,6 +27,7 @@ EXCEPTION_NAMES: Final = (
     "ChainClosed",
     "MovedSnapshotAccess",
     "ConflictingWrites",
+    "ConsumerStopped",
     "IntraUsecaseConflict",
     "CommitCycle",
     "NotFound",

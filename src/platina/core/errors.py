@@ -21,6 +21,7 @@ __all__ = [
     "CommitCycle",
     "ConcurrencyError",
     "ConflictingWrites",
+    "ConsumerStopped",
     "DatabaseError",
     "ForeignKeyViolation",
     "IdempotencyKeyReuse",
@@ -284,6 +285,12 @@ class OutcomeUnknown(PlatinaError):
 class IdempotencyKeyReuse(PlatinaError):
     """The idempotency key belongs to an earlier run of another use case, or with other
     arguments. Nothing was done; the caller made a mistake, so it is not retried."""
+
+
+class ConsumerStopped(PlatinaError):
+    """A consumer of the event log met an event that it cannot apply. It does not go past it: a
+    read model without the event would be wrong for good. The ``__cause__`` says why, and the
+    consumer goes on at the same event when it is started again (ADR-0020)."""
 
 
 class ConcurrencyError(PlatinaError):

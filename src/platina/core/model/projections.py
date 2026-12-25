@@ -64,7 +64,9 @@ def projection[V, E](
 ) -> Callable[[Callable[[V], Ops[E]]], Projection[V, E]]:
     """Write the row ``key`` of the read model ``into`` for every ``on`` event, in the
     transaction that emits it. ``key`` is a field of the event that holds an entity's ID; any
-    other key makes runs wait for one row, so it needs ``allow_hot_key="the reason"``."""
+    other key makes runs wait for one row, so it needs ``allow_hot_key="the reason"``.
+    With ``mode="async"`` the worker (``platina work``, ``app.work()``) writes the row soon after
+    the commit, no run waits for it, and any key will do."""
 
     def declare(function: Callable[[V], Ops[E]], /) -> Projection[V, E]:
         plain = plain_function(function, "projection")

@@ -121,7 +121,7 @@ def prepared(source: str, bind: str, rows: Rows = ()) -> Prepared:
     assert name == f"{MODULE}.run_act"
     records = seal_usecases(registry, entities)
     others = {full.rpartition(".")[2]: one for full, one in records.items() if full != name}
-    projections = seal_projections(registry, entities)
+    projections = seal_projections(registry, entities).inline
     return Prepared(
         module,
         records[name],
@@ -547,7 +547,7 @@ class _Script:
         return Result(f"SELECT {len(rows)}", rows)
 
 
-def error_of(sqlstate: str, message: str = "scripted") -> DatabaseError:
+def error_of(sqlstate: str | None, message: str = "scripted") -> DatabaseError:
     if sqlstate == "23505":
         return UniqueViolation(message)
     return DatabaseError(message, sqlstate=sqlstate)

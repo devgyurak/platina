@@ -37,7 +37,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 4. An ordered event needs a root with a `version_column()` (`SealError`). `@event(...,
    ordered=False)` stores the version 0, writes no root and does not ask whether it exists.
 5. `platina expire-events --days N` (`platina.migrate.expire_events`) deletes by age. Once there are
-   consumers, it also stops at the oldest of their positions (#31).
+   consumers, it also stops at the oldest of their positions (ADR-0020).
 
 ### Projections
 6. **The key** of an inline projection is a field of the event of type `Id[E]`, never NULL, and has the
@@ -54,7 +54,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    projections (by table name), then events. The rows of one statement are written in the order of
    their keys, and there is a statement for each set of columns: two runs that write different
    columns of the same rows can deadlock, which PostgreSQL ends and the run repeats (40P01).
-10. `mode="async"` is a `SealError` until #31.
+10. `mode="async"` is ADR-0020.
 
 ### The metric
 11. `App(plugins=[observer])` takes an `Observer`, whose `run_ended(report)` is called once per
@@ -73,7 +73,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   `type`, `payload`).
 - A module that is moved changes the names of its events. A name that is declared, and stays, can be
   added later without a change to the table.
-- A read model cannot be filled by a use case. Rebuilding one from the log is #31's.
+- A read model cannot be filled by a use case. ADR-0020 says how to rebuild one
+  from the log.
 
 ## Alternatives considered
 - **A name given in `@event(name=...)`**: safe against renames, and one more thing to write for every

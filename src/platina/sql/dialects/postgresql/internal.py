@@ -69,6 +69,14 @@ _STEPS: Final = (
       stored_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (xid, seq)
     );""",
+    # 3 (#31). The last event each consumer has applied (ADR-0020).
+    f"""\
+    CREATE TABLE {INTERNAL}.consumer (
+      name text COLLATE "C" PRIMARY KEY,
+      xid xid8 NOT NULL,
+      seq bigint NOT NULL,
+      moved_at timestamptz NOT NULL DEFAULT now()
+    );""",
 )
 
 VERSION: Final = len(_STEPS)
@@ -105,14 +113,15 @@ END $platina$"""
 
 
 def grants(role: str, /) -> tuple[str, ...]:
-    """What the role an application connects as needs: to run use cases, and to remove expired
-    run IDs and events."""
+    """What the role an application connects as needs: to run use cases and consumers, and to
+    remove expired run IDs and events."""
     # Not ``quoted()``, which writes for the driver: ``print`` hands this text to ``psql``.
     name = '"' + role.replace('"', '""') + '"'
     return (
         f"GRANT USAGE ON SCHEMA {INTERNAL} TO {name}",
         f"GRANT SELECT, INSERT, DELETE ON {INTERNAL}.run_claim, {INTERNAL}.run_result, "
         f"{INTERNAL}.event_log TO {name}",
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON {INTERNAL}.consumer TO {name}",
         f"GRANT SELECT ON {INTERNAL}.schema_version TO {name}",
     )
 
@@ -177,10 +186,13 @@ def expire_keys(before: datetime, /) -> Expiry:
 
 
 def expire_logged(before: datetime, /) -> Expiry:
-    """The events stored before ``before``, the oldest transactions first. The key is almost the
-    order of time, so the first batch without an expired event is the last (spike 0014)."""
+    """The events stored before ``before`` that every consumer has applied, the oldest
+    transactions first. The key is almost the order of time, so the first batch without an expired
+    event is the last (spike 0014)."""
     text = (
-        "WITH batch AS MATERIALIZED (SELECT ctid, xid, seq, stored_at < %s AS expired "
+        f"WITH behind AS (SELECT xid, seq FROM {INTERNAL}.consumer ORDER BY xid, seq LIMIT 1), "
+        "batch AS MATERIALIZED (SELECT ctid, xid, seq, stored_at < %s AND coalesce((xid, seq) <= "
+        "((SELECT xid FROM behind), (SELECT seq FROM behind)), true) AS expired "
         f"FROM {INTERNAL}.event_log WHERE (xid, seq) > (%s::text::xid8, %s::bigint) "
         f"ORDER BY xid, seq LIMIT {BATCH}), "
         f"gone AS (DELETE FROM {INTERNAL}.event_log WHERE ctid = ANY (ARRAY(SELECT ctid "
@@ -190,3 +202,30 @@ def expire_logged(before: datetime, /) -> Expiry:
         "last.xid::text, last.seq FROM last"
     )
     return Expiry(lambda after: (_BEGIN, CompiledSQL(text, (before, *after)), _COMMIT), ("0", 0))
+
+
+# --------------------------------------------------------------------------- the consumers
+
+LIST_CONSUMERS: Final = (
+    f"SELECT c.name, (SELECT count(*) FROM {INTERNAL}.event_log "
+    "WHERE (xid, seq) > (c.xid, c.seq)), "
+    f"(SELECT extract(epoch FROM clock_timestamp() - stored_at)::float8 FROM {INTERNAL}.event_log "
+    "WHERE (xid, seq) > (c.xid, c.seq) ORDER BY xid, seq LIMIT 1) "
+    f"FROM {INTERNAL}.consumer AS c ORDER BY c.name"
+)
+
+FORGET_CONSUMER: Final = f"DELETE FROM {INTERNAL}.consumer WHERE name = %s RETURNING name"
+
+LAST_EVENT: Final = (
+    f"SELECT xid::text FROM {INTERNAL}.event_log ORDER BY xid DESC, seq DESC LIMIT 1"
+)
+
+SKIP_EVENTS: Final = (
+    f"INSERT INTO {INTERNAL}.consumer (name, xid, seq) SELECT %s, "
+    "(pg_snapshot_xmin(pg_current_snapshot())::text::numeric - 1)::text::xid8, "
+    "9223372036854775807 WHERE %s::text::xid8 < pg_snapshot_xmin(pg_current_snapshot()) "
+    "ON CONFLICT (name) DO UPDATE SET xid = EXCLUDED.xid, seq = EXCLUDED.seq, moved_at = now() "
+    "RETURNING 1"
+)
+"""Before the oldest open transaction: its events are read when it has ended. Nothing, and no row,
+while that one began before the transaction of the event to skip."""
