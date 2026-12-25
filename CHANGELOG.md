@@ -515,6 +515,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   where the relation was read. A parameter that is a list or a union of entities, which nothing
   could load, is a `SealError`. `Load()` loads the row alone. `unique=True` in a `@value` or an
   `@event` is a `UsageError`. Nothing runs a plan yet (#16, #17).
+- The commit planner (#15): `platina.core.planner` turns the changes of a use case into batched
+  statements in an order that keeps every foreign key and unique column valid, a root's delete with
+  its owned rows in one statement, and the root's `version` incremented with a child's write.
+  `CommitCycle` names the rows and constraints that wait for each other; a stub's ID, or that of an
+  entity built outside a run, is a `UsageError` ("a test-only ID reached a commit"). Internal:
+  nothing executes a plan yet, and `IntraUsecaseConflict` comes with set changes (#33). Design 10.7 states the UPDATE edges and what a deleted root's
+  unloaded rows mean for a cycle.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

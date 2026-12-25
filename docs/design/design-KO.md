@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=126b33acb4e9 translation-sha256=9dcb40c1e63e -->
+<!-- i18n: source=docs/design/design.md source-sha256=c9844250a3ff translation-sha256=b058ea9baeec -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1838,7 +1838,9 @@ MySQL 지원은 이 전략 몇 개와 방언 컴파일러를 추가하는 일이
 ChangeSet
   → RowOp 목록 (Insert / Update / Delete / AggregateDelete / LinkAdd / LinkRemove)
   → 의존성 그래프
-       · FK: 부모 INSERT → 자식 INSERT,  자식 DELETE → 부모 DELETE
+       · FK: 부모 INSERT → 자식 INSERT,  자식 DELETE → 부모 DELETE;
+           행의 INSERT → FK가 그 행을 가리키게 하는 UPDATE;
+           FK를 바꾸거나 비우는 UPDATE → 그 FK가 가리키던 행의 DELETE
        · 유니크 키: 값을 비우는 연산(DELETE, 값 변경) → 같은 값을 차지하는 연산
        · AggregateDelete(루트 테이블, 루트 키) - ADR-0010: 루트 키로 모든 owned 관계와
            루트를 삭제하는 문장 하나 (WITH ... DELETE);
@@ -1854,7 +1856,11 @@ ChangeSet
   → Pipeline 명령 (COPY는 별도 명령)
 ```
 
-- 순환이 생기면 `CommitCycle` 에러로 어떤 행·제약 때문인지 보고하고, `DEFERRABLE INITIALLY DEFERRED` 제약을 안내한다.
+- 순환이 생기면 `CommitCycle` 에러로 어떤 행·제약 때문인지 보고하고, `DEFERRABLE INITIALLY DEFERRED` 제약을 안내한다. 서로만 기다리는 DELETE들은 순환이 아니다. 한 문장으로 실행한다. 서로를 가리키는 두 테이블(`users.default_address_id`와 `addresses.user_id`)도 순환이 아니다. 간선은 행 사이에 있고, 바뀌지 않은 컬럼은 순서를 정하지 않는다.
+- 플래너는 변경이 언급한 행만 알고, 삭제되는 루트의 owned 행은 모른다. 그런 행이 유니크 값을 갖거나 FK의 대상일 수 있으면 간선을 둔다. 그래서 삭제되는 루트를 지나는 `CommitCycle`은 실제 데이터로는 순서가 있었더라도 보고될 수 있다. 결과는 변경에만 달려 있고, 아무도 로드하지 않은 행에는 달려 있지 않다. 변경이 자식을 언급하면 그 루트는 남는 것이므로 어떤 루트의 삭제도 기다리지 않는다. 가능성일 뿐인 대기는 메시지에 그렇게 표시한다. 서로를 가리키는 새 행 두 개도 순환이다. INSERT 하나로 둘 다 쓸 수는 있지만, 이를 위해 INSERT를 합치지는 않는다.
+- owned 자식의 쓰기는 루트의 `version`을 루트의 UPDATE로 올리며, 이 UPDATE도 다른 연산과 함께 계획된다. 새 루트의 `version`은 1부터 시작한다. `version`을 비교하는 문장은 없다. 그 일은 SERIALIZABLE이 하고, `expected_version`은 로드할 때 확인했다.
+- 대체 공간의 ID(스텁의 ID나 실행 밖에서 만든 엔티티의 ID)가 키나 쓰는 컬럼에 있으면 `UsageError`다: "a test-only ID reached a commit"([ADR-0002](../adr/0002-injected-id-source.md)).
+- `LinkAdd` / `LinkRemove`는 `many_to_many`와 함께, 집합 변경은 #33에서 들어온다.
 - `insert(root, *children)`는 루트의 Insert와 자식마다 하나씩의 Insert이며, FK 간선으로 순서가 정해진다. `root.delete()`는 루트 테이블마다 하나의 `AggregateDelete`이고, 삭제되는 루트들에 걸쳐 배치로 묶인다(`WITH c1 AS (DELETE FROM items WHERE order_id = ANY($1)), c2 AS (DELETE FROM tickets WHERE order_id = ANY($1)) DELETE FROM orders WHERE id = ANY($1)`). 루트가 자기 owned 테이블을 가리키는 FK와 owned 테이블 사이의 FK는 그 안에서 순서가 필요 없다. NO ACTION FK는 문장 전체가 끝난 뒤 검사하기 때문이다. 삭제되는 루트의 owned 자식에 대해 chain의 앞 단계에서 온 RowOp(Update, `remove`에서 온 Delete, `add`에서 온 Insert)는 버려진다. 그 문장이 이를 덮기 때문이다(자식의 `parent_fk`를 바꾸는 연산은 없다: 그 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`다, #9). 한 단계 안의 그런 쌍은 에러이고, 결코 버려지지 않는다([ADR-0010](../adr/0010-writes-beyond-set.md)).
 - 플래너는 순수 함수라 속성 기반 테스트의 주 대상이다(§11.3).
 
@@ -2006,7 +2012,7 @@ def test_planner_never_violates_constraints(schema_and_changes):
     assert violations == []
 ```
 
-ADR-0010과 함께, 생성하는 스키마와 변경 집합은 다음도 다룬다: owned 자식이 로드되지 않은 루트의 삭제(참조 모델은 변경 집합이 결코 언급하지 않는 행을 가진다), 한 루트의 owned 테이블 사이의 FK, 루트가 자기 owned 테이블을 가리키는 FK, 부모 키를 포함하거나 포함하지 않는 자식 테이블의 유니크 키, 그리고 owned 자식을 참조하는 집계 밖의 행. `CommitCycle`은 유효한 순서가 없을 때만, 그리고 그때는 반드시 보고되며, `.set`과 `.delete()`의 `chain`은 삭제와 같다.
+ADR-0010과 함께, 생성하는 스키마와 변경 집합은 다음도 다룬다: owned 자식이 로드되지 않은 루트의 삭제(참조 모델은 변경 집합이 결코 언급하지 않는 행을 가진다), 한 루트의 owned 테이블 사이의 FK, 루트가 자기 owned 테이블을 가리키는 FK, 루트와 자식 테이블의 유니크 컬럼, 이미 로드된 루트나 새 루트에 추가된 행, 쓰인 모든 루트의 `version`, 그리고 owned 자식을 참조하는 집계 밖의 행(여러 컬럼에 걸친 유니크 키는 그것을 선언하는 제약과 함께 들어온다). `CommitCycle`은 (변경이 언급한 행에 대해. 삭제되는 루트가 소유한 행은 §10.7) 유효한 순서가 없을 때만, 그리고 그때는 반드시 보고되며, `.set`과 `.delete()`의 `chain`은 삭제와 같다.
 
 테스트는 저장소의 테스트 형식을 따른다: Given/When/Then 표시, 테스트 모듈 안 제어 흐름 금지. 조건 결과나 행 연산을 도는 반복문은 `tests/support/` 아래 헬퍼에 둔다.
 
