@@ -17,8 +17,10 @@ import pytest
 from platina import (
     INJECTED,
     SERIALIZABLE,
+    Bound,
     Changes,
     Col,
+    DomainError,
     Entity,
     Finder,
     Id,
@@ -26,22 +28,28 @@ from platina import (
     MovedSnapshotAccess,
     Now,
     Ops,
+    ProcessContext,
     Profile,
     Rel,
     Repository,
     Retry,
+    RetryLater,
     RowSet,
     chain,
     column,
     embedded,
+    emit,
+    event,
     fk,
     insert,
     many_to_one,
     one_to_many,
     pk,
+    process,
     projection,
     raw,
     step,
+    then,
     usecase,
 )
 from platina.testing import Add, compiled
@@ -55,21 +63,27 @@ __all__ = [  # for the examples, which import only what the text around them is 
     "UTC",
     "Add",
     "Annotated",
+    "Bound",
     "Changes",
+    "DomainError",
     "Load",
     "MovedSnapshotAccess",
     "Now",
     "Ops",
+    "ProcessContext",
     "Profile",
     "Retry",
+    "RetryLater",
     "RowSet",
     "Sequence",
     "chain",
     "compiled",
     "insert",
+    "process",
     "projection",
     "pytest",
     "raw",
+    "then",
     "timedelta",
     "usecase",
 ]
@@ -187,6 +201,40 @@ class SeatHold(Entity, table="seat_holds", aggregate_root=True):
 @step
 def charge(wallet: Wallet, total: Money) -> Changes:
     return wallet.set(Wallet.balance.to(total))
+
+
+@event(aggregate=lambda: PaymentRequested.order_id)
+class PaymentRequested:
+    order_id: Col[Id[Order]]
+    payment_key: Col[str]
+    amount: Col[int]
+
+
+@usecase
+def confirm_payment(order: Order, approval: str) -> Changes:
+    return Changes()
+
+
+@usecase
+def cancel_order(order: Order, reason: str) -> Changes:
+    return Changes()
+
+
+@usecase
+def issue_receipt(order: Order) -> Changes:
+    return Changes()
+
+
+@usecase
+def request_payment(order: Order, amount: int) -> Changes:
+    return emit(PaymentRequested(order_id=order.id, payment_key="a-key", amount=amount))
+
+
+class PgClient:
+    """A client of a payment provider, which approves no payment of nothing."""
+
+    async def approve(self, payment_key: str, amount: int, *, idempotency_key: str) -> Any:
+        return SimpleNamespace(ok=amount > 0, id="an-approval", code="nothing to pay")
 
 
 PENDING, PAID = OrderStatus.PENDING, OrderStatus.PAID

@@ -7,6 +7,7 @@ that was constructed, because it may have no key yet and two new rows may be equ
 from dataclasses import dataclass, field
 from typing import Any
 
+from platina.core.changes.bound import Bound
 from platina.core.changes.types import Op
 from platina.core.expr.refs import RelationRef
 from platina.core.snapshot.shape import shape_of
@@ -79,7 +80,7 @@ class Returned:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Record:
-    """The writes in the order their rows were first written, and the events in order."""
+    """The writes in the order their rows were first written, the events and what follows."""
 
     writes: tuple[RowWrite, ...] = ()
     events: tuple[object, ...] = ()
@@ -87,6 +88,8 @@ class Record:
     """New rows that were added and then deleted within a chain: nothing is left to write, but
     they were not forgotten."""
     value: Returned | None = None
+    after: tuple[Bound, ...] = ()
+    """The use cases to run after the commit (``then``), in order."""
 
 
 def row_id(entity: object, /) -> RowId:

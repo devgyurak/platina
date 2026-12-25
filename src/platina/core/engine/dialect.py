@@ -6,6 +6,7 @@ give data, ``Node``s and ``Statement``s, and name no dialect.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import Enum
 from typing import Final, NamedTuple, Protocol
 
@@ -78,6 +79,50 @@ class LogRow(NamedTuple):
     event: Place | None
     payload: str | None
     age: float | None
+
+
+class NewJob(NamedTuple):
+    """A use case to run after the commit: its name, and its arguments as JSON."""
+
+    handler: str
+    payload: str
+
+
+class Job(NamedTuple):
+    """A job that a worker has taken: nobody else gets it before its lease has ended."""
+
+    seq: int
+    """What the table orders it by, and calls it."""
+    id: str
+    """A UUID: its run ID, and the key it gives to the services outside."""
+    handler: str
+    event: str | None
+    """The type of the event it is about; ``None`` when ``handler`` is a use case."""
+    payload: str
+    attempt: int
+    """1 the first time it is taken. No number is used twice, so it says who has the job."""
+    failures: int
+    """How many attempts failed so far, those that the database is to blame for left out."""
+    failing: float
+    """Seconds since the first of them failed."""
+    completed: bool
+    """Whether its run has committed already: a worker ended before it could say so."""
+
+
+class HandedOut(NamedTuple):
+    """What :meth:`Dialect.hand_out` answers with. Ages are in seconds."""
+
+    ahead: str | None
+    """The transaction the reader is at, when this server has not begun it."""
+    seen: int
+    """How many events it looked at."""
+    moved: bool
+    """Whether it went past them; not when another worker did."""
+    added: int
+    """How many jobs it made."""
+    more: float | None
+    """As in :class:`LogRow`."""
+    held: float | None
 
 
 class Dialect(Protocol):
@@ -155,6 +200,59 @@ class Dialect(Protocol):
     def move_consumer(self, consumer: str, before: Place, after: Place, /) -> CompiledSQL:
         """Move a consumer, or add one that is at :data:`START`. A not-null violation when it is
         not at ``before``: another worker moved it, or somebody removed it."""
+        ...
+
+    def add_jobs(self, given: Sequence[NewJob], /) -> CompiledSQL:
+        """Insert jobs for use cases. Never a read (design 8.3, the internal-table rule)."""
+        ...
+
+    def hand_out(
+        self, handler: str, events: Sequence[str], limit: int, /
+    ) -> tuple[CompiledSQL, ...]:
+        """A READ COMMITTED transaction whose second statement looks at the next ``limit`` events
+        after the place of ``handler``, as :meth:`read_log` does, inserts a job for each of the
+        types ``events``, and moves the place: all of it, or nothing when another worker was
+        faster. One row."""
+        ...
+
+    def handed_out(self, row: tuple[object, ...], /) -> HandedOut:
+        """The row of :meth:`hand_out`."""
+        ...
+
+    def take_jobs(
+        self, handlers: Sequence[str], limit: int, lease: timedelta, /, *, keyed: bool
+    ) -> tuple[CompiledSQL, ...]:
+        """A READ COMMITTED transaction whose second statement takes up to ``limit`` jobs that are
+        due, for the time ``lease``. A job with a key waits for the earlier ones of its handler
+        and key; ``keyed`` is whether there are such. It waits for no lock."""
+        ...
+
+    def taken_job(self, row: tuple[object, ...], /) -> Job:
+        """A row of :meth:`take_jobs`."""
+        ...
+
+    def end_job(self, job: Job, /) -> tuple[CompiledSQL, ...]:
+        """Say that the run of ``job`` committed, whoever holds the job now, and wake the next one
+        of its key."""
+        ...
+
+    def postpone_job(
+        self, job: Job, wait: timedelta, error: str, /, *, counts: bool
+    ) -> CompiledSQL:
+        """Make ``job`` due again after ``wait``; ``counts`` adds a failure. This and the next two do nothing when another
+        worker has taken it since."""
+        ...
+
+    def bury_job(self, job: Job, error: str, /) -> CompiledSQL:
+        """Set ``job`` aside until somebody decides; the later ones of its key wait behind it."""
+        ...
+
+    def release_job(self, job: Job, /) -> CompiledSQL:
+        """Make ``job`` due now."""
+        ...
+
+    def begin_internal(self) -> CompiledSQL:
+        """Begin a READ COMMITTED transaction, for the internal tables only."""
         ...
 
     def transaction_id(self) -> CompiledSQL:

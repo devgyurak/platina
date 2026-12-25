@@ -13,7 +13,8 @@ import psycopg
 
 from platina import App, ConsumerReport, PlatinaError
 from platina.core.engine.commands import Command, CommitBatch, Ran, Reply, Result
-from platina.core.engine.consume import Pass, consume
+from platina.core.engine.consume import consume
+from platina.core.engine.passes import Pass
 from platina.core.planner.payload import payload_of
 from platina.core.schema.entities import EntityMap
 from platina.drivers.psycopg import SyncPsycopgDriver

@@ -9,14 +9,18 @@ sections 4.4 and 4.6) - and #94's use cases: ``@usecase`` with its options, ``bi
 ``INJECTED`` (design section 4.5) - and #14's load declarations ``Load`` and ``Profile`` (design
 section 4.7) - and #21's ``App`` - and #23's ``@projection`` with ``Observer`` (design sections
 4.10 and 10.10), with #31's ``mode="async"`` and ``app.work`` - and #24's query path: ``@dto``,
-``select``, ``raw``, ``@query``, ``app.query`` (design sections 4.3 and 4.9). The rest of the
-surface is sketched in docs/design/design.md section 4 and lands item by item through the feature loop.
+``select``, ``raw``, ``@query``, ``app.query`` (design sections 4.3 and 4.9) - and #32's
+``then`` and ``@process`` with ``DomainError`` and ``RetryLater`` (design section 4.10). The rest of
+the surface is sketched in docs/design/design.md section 4 and lands item by item through the
+feature loop.
 """
 
 from platina.app import (
     App,
     ConsumerObserver,
     ConsumerReport,
+    JobObserver,
+    JobReport,
     Observer,
     Pool,
     Reader,
@@ -29,7 +33,7 @@ from platina.core.changes.bound import Bound
 from platina.core.changes.chain import chain
 from platina.core.changes.changes import Changes, StepResult
 from platina.core.changes.types import RowSet, SetOp
-from platina.core.changes.writes import emit, insert
+from platina.core.changes.writes import emit, insert, then
 from platina.core.engine.journal import Attempt
 from platina.core.engine.result import ConsistencyToken, RunResult
 from platina.core.errors import (
@@ -66,6 +70,7 @@ from platina.core.model.entity import Entity
 from platina.core.model.event import event
 from platina.core.model.fields import Col, Column
 from platina.core.model.loads import Load, Profile
+from platina.core.model.processes import Process, process
 from platina.core.model.projections import Ops, Projection, projection
 from platina.core.model.queries import Query, Select, count, query, raw, select
 from platina.core.model.relations import Owned, OwnedRelation, Rel, Relation, RelColumn
@@ -86,6 +91,8 @@ from platina.core.model.usecases import Usecase, usecase
 from platina.core.model.value import value
 from platina.core.plan.injected import INJECTED, Now
 from platina.core.plan.options import REPEATABLE_READ, SERIALIZABLE, Isolation, Retry
+from platina.core.plan.processes import ProcessContext
+from platina.core.plan.retrying import DomainError, RetryLater
 from platina.core.schema.types import Id
 
 __all__ = [
@@ -109,6 +116,7 @@ __all__ = [
     "ConsumerReport",
     "ConsumerStopped",
     "DatabaseError",
+    "DomainError",
     "Entity",
     "Finder",
     "ForeignKeyViolation",
@@ -118,6 +126,8 @@ __all__ = [
     "IntraUsecaseConflict",
     "InvariantViolation",
     "Isolation",
+    "JobObserver",
+    "JobReport",
     "Load",
     "ModuleBoundaryError",
     "MovedSnapshotAccess",
@@ -130,6 +140,8 @@ __all__ = [
     "OwnedRelation",
     "PlatinaError",
     "Pool",
+    "Process",
+    "ProcessContext",
     "Profile",
     "Projection",
     "Query",
@@ -141,6 +153,7 @@ __all__ = [
     "Repository",
     "Retry",
     "RetryExhausted",
+    "RetryLater",
     "RowSet",
     "RunReport",
     "RunResult",
@@ -173,12 +186,14 @@ __all__ = [
     "owns_many",
     "parent_fk",
     "pk",
+    "process",
     "projection",
     "query",
     "raw",
     "select",
     "server_now",
     "step",
+    "then",
     "usecase",
     "value",
     "version_column",

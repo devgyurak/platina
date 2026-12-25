@@ -637,6 +637,21 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   its consumer (`ConsumerStopped`), which is never skipped; plugins with `consumed(report)` get the
   lag. `platina consumers list / forget / skip`. `platina expire-events` keeps what a consumer has not
   applied. The internal schema has a third step: run `platina internal-schema apply`.
+- `then(...)` and `@process` (#32, ADR-0021, Proposed): use cases that run after the commit, and async
+  handlers that may talk to other services and return the use case to run next. `platina work` and
+  `app.work()` do these jobs as well, any number of workers at a time; `app.catch_up()` does what is
+  due. The jobs of one aggregate keep their order per handler, each commits once, and
+  `ctx.idempotency_key` is the same in every attempt. `RetryLater` and the optional base
+  `DomainError` say what is tried again; `app.provide(cls, factory)` makes what a handler needs. A job
+  that is given up blocks its aggregate until `platina jobs retry` or `skip`; `platina jobs list` and
+  `dead`, and plugins with `job_ended(report)`, tell. `platina expire-jobs` removes the done ones.
+  Trouble with the database is no attempt, and `DatabaseError.connection_lost` says when no connection
+  could be had. A duration also takes `h` (`"24h"`). The internal schema has a fourth step: run
+  `platina internal-schema apply`.
+- Spike 0017 (design 9.5, #32): about 1.6 KB of WAL per event and handler. A take looks at the first 200 due
+  jobs of a handler and puts aside those that wait for an earlier one of their key, so that its cost does
+  not grow with the backlog. The reproduction refuted parts of the first write-up; its second round is
+  pending.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

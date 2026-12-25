@@ -36,7 +36,7 @@ been wrong on paper (design section 9), so prefer a measurement over an argument
    run ID. Only then may a deadline or the retry limit end
    the run.
 3. **Inside SERIALIZABLE, internal tables are INSERT only** (`run_claim`, `run_result`, outbox
-   log, job tables, checkpoints): no read, no UPDATE - B-tree leaf-page predicate locks on
+   log, the job table, checkpoints): no read, no UPDATE - B-tree leaf-page predicate locks on
    ever-growing keys turn unrelated commands into serialization failures. Reads go to a separate
    READ COMMITTED transaction. Outside SERIALIZABLE, consumer checkpoints (REPEATABLE READ) and job
    leases (READ COMMITTED) are updated as design section 8.4 describes; `run_claim`, `run_result`

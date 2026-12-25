@@ -9,7 +9,7 @@
 
 The names inside the block are **views** of the latest state. Each step gets immutable snapshots of
 that moment, and its changes are applied to the views before the next one. ``c.changes`` is the
-difference to the original rows, each written once, and every event in order.
+difference to the original rows, each written once, with every event and every ``then`` in order.
 
 What could be read stale raises instead: the originals and every object of a row that a step changed
 are marked as moved, and a loaded relation whose rows a step may have changed is outdated.
@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from typing import Any, cast
 
+from platina.core.changes.bound import Bound
 from platina.core.changes.changes import Changes, StepResult, changes_of, record_of
 from platina.core.changes.fold import applied
 from platina.core.changes.join import reject_inserted_twice, then
@@ -85,6 +86,7 @@ class Chain:
 
     __slots__ = (
         "__platina_views__",
+        "_after",
         "_cells",
         "_closed",
         "_copies",
@@ -107,6 +109,7 @@ class Chain:
         self._copies = _Copies(self._moved_before, {id(item) for item in snapshots})
         self._writes: dict[RowId, RowWrite] = {}
         self._events: tuple[object, ...] = ()
+        self._after: tuple[Bound, ...] = ()
         self._settled: tuple[object, ...] = ()
         self._closed = False
         if not in_step():
@@ -179,7 +182,7 @@ class Chain:
     def changes(self) -> Changes:
         """The changes of the steps run so far, relative to the original rows."""
         writes = tuple(self._writes.values())
-        return changes_of(Record(writes, self._events, self._settled))
+        return changes_of(Record(writes, self._events, self._settled, after=self._after))
 
     def __platina_close__(self) -> None:
         self._closed = True
@@ -203,6 +206,7 @@ class Chain:
         reject_inserted_twice(Record(tuple(writes.values()), settled=tuple(settled)))
         self._writes, self._settled = writes, tuple(settled)
         self._events += record.events
+        self._after += record.after
         for cell in self._cells.values():
             _collect_related(cell.row, self._handed_out)
         effect = _Effect(record.writes)

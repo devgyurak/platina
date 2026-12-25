@@ -1,4 +1,5 @@
-"""The write verbs: ``.set``, ``.delete()``, ``insert`` and ``emit`` (design 4.4, ADR-0010).
+"""The verbs of a step: ``.set``, ``.delete()``, ``insert``, ``emit`` and ``then`` (design 4.4, 4.6,
+ADR-0010).
 
 New, loaded and ref are states of one type, so a misuse of one is found here, at the call. A write
 of an owned child goes through its root, which gives an added child its parent key: nothing is
@@ -7,6 +8,7 @@ written into the object the caller constructed (#76).
 
 from typing import Any, TypeGuard
 
+from platina.core.changes.bound import Bound
 from platina.core.changes.changes import Changes, changes_of
 from platina.core.changes.join import children_together, reject_inserted_twice, together
 from platina.core.changes.record import (
@@ -116,6 +118,19 @@ def emit(event: object, /) -> Changes:
             hint="declare it: `@event(aggregate=lambda: OrderPaid.order_id)`",
         )
     return changes_of(Record(events=(event,)))
+
+
+def then(bound: Bound, /) -> Changes:
+    """Run another use case after these changes have committed, in a transaction of its own:
+    ``then(issue_receipt.bind(order=Order.ref(order.id)))``. The call is stored with the changes, so
+    it happens if and only if they commit; a worker (``platina work``) makes it. Two of them
+    have no order between each other: let the first one end with ``then`` of the second."""
+    if not isinstance(bound, Bound):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise UsageError(
+            f"then(...) takes a bound use case, not {type(bound).__qualname__}",
+            hint="`then(issue_receipt.bind(order=Order.ref(order.id)))`",
+        )
+    return changes_of(Record(after=(bound,)))
 
 
 # --------------------------------------------------------------------------- children

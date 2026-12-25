@@ -68,8 +68,8 @@ class RunOptions:
     timeout: timedelta | None = None
 
 
-_DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|s|min)", re.ASCII)
-_UNITS = {"ms": "milliseconds", "s": "seconds", "min": "minutes"}
+_DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|s|min|h)", re.ASCII)
+_UNITS = {"ms": "milliseconds", "s": "seconds", "min": "minutes", "h": "hours"}
 
 
 def run_options(isolation: object, retry: object, timeout: object, /) -> RunOptions:
@@ -86,7 +86,7 @@ def run_options(isolation: object, retry: object, timeout: object, /) -> RunOpti
 
 
 def duration(text: object, option: str = "timeout", /) -> timedelta:
-    """``"2s"``, ``"500ms"`` or ``"1.5min"``, given for ``option``."""
+    """``"2s"``, ``"500ms"``, ``"1.5min"`` or ``"1h"``, given for ``option``."""
     found = _DURATION.fullmatch(text) if isinstance(text, str) else None
     try:
         length = timedelta(**{_UNITS[found[2]]: float(found[1])}) if found else timedelta(0)
@@ -95,6 +95,6 @@ def duration(text: object, option: str = "timeout", /) -> timedelta:
     if length < timedelta(milliseconds=1):
         raise UsageError(
             f"{option}={text!r} is not a duration of at least 1ms",
-            hint=f'write a number and its unit, ms, s or min: `{option}="2s"`',
+            hint=f'write a number and its unit, ms, s, min or h: `{option}="2s"`',
         )
     return length

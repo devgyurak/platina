@@ -290,7 +290,8 @@ class IdempotencyKeyReuse(PlatinaError):
 class ConsumerStopped(PlatinaError):
     """A consumer of the event log met an event that it cannot apply. It does not go past it: a
     read model without the event would be wrong for good. The ``__cause__`` says why, and the
-    consumer goes on at the same event when it is started again (ADR-0020)."""
+    consumer goes on at the same event when it is started again (ADR-0020). Or a worker cannot take
+    the jobs of a handler or of ``then`` from their table (ADR-0021)."""
 
 
 class ConcurrencyError(PlatinaError):
@@ -311,6 +312,9 @@ class DatabaseError(PlatinaError):
     ``sqlstate`` is required (``None`` for driver errors without one). The original driver
     exception is not a field: it is this exception's ``__cause__`` (``raise ... from e``).
     """
+
+    connection_lost: bool = False
+    """Whether the connection was lost, or none could be had: the same may succeed later."""
 
     def __init__(
         self,

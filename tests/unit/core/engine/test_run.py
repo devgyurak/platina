@@ -45,6 +45,8 @@ from tests.support.replay import (
     eventful,
     eventful_and_more,
     first_words,
+    followed,
+    followed_by_a_stranger,
     journal_when_closed,
     load_only,
     noting,
@@ -920,6 +922,45 @@ def test_projections_are_written_between_the_rows_and_the_event():
         "COMMIT",
         "SELECT pg_current_wal_insert_lsn()::text",
     ]
+
+
+NOTED = (
+    '{"order":["ref","shop.usecases.Order","id",["UUID","' + str(key(11)) + '"],null],'
+    '"count":["int","%d"],"day":null}'
+)
+
+
+def test_the_use_cases_of_then_are_stored_in_the_commit_batch():
+    # when
+    trace = replay(followed())
+    # then
+    assert [*map(first_words, trace.last_batch)] == [
+        'UPDATE "orders"',
+        "INSERT INTO platina_internal.job",
+        "SELECT pg_current_xact_id()::text",
+        "COMMIT",
+        "SELECT pg_current_wal_insert_lsn()::text",
+    ]
+    assert statements_of(trace.commands[-1])[1].params == (
+        ["shop.usecases.note"] * 2,
+        [NOTED % 0, NOTED % 1],
+    )
+
+
+def test_a_use_case_that_the_app_does_not_have_follows_nothing():
+    # when
+    trace = replay(followed_by_a_stranger())
+    # then
+    assert isinstance(trace.error, UsageError)
+    assert "names shop.usecases.note, which is not a use case of this app" in str(trace.error)
+    assert not trace.committed
+
+
+def test_a_database_without_the_job_table_names_the_command():
+    # when
+    trace = replay(followed(), {1: Fails("42P01", at=1)})
+    # then
+    assert "platina internal-schema apply" in str(trace.error)
 
 
 BOTH = ("shop.usecases.alls", "shop.usecases.counts")

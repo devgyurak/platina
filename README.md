@@ -37,8 +37,9 @@ are stored with the changes of a run, and projections keep read models: inline i
 transaction, or async in a worker, `platina work`. `app.query` runs
 queries written in Python or SQL, and `platina gen` makes typed functions of `.sql` files.
 `platina check` compares the app, the generated code and the database in CI. A use case is tested
-by calling it; `platina.testing` (the extra `platina[testing]`) runs the app on a database per test. Side
-effects outside the database (`then`, `@process`) are not built yet. The syntax is that of the design document; it
+by calling it; `platina.testing` (the extra `platina[testing]`) runs the app on a database per test.
+What follows a commit is done by the same worker: `then(...)` runs another use case, and a
+`@process` handler talks to services outside the database. The syntax is that of the design document; it
 can still change. Platina depends on `anyio` and on `psycopg[pool]` without a
 bundled libpq: install `psycopg[binary]` next to it, or a system libpq 14+
 ([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). The experiments are in

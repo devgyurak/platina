@@ -13,6 +13,7 @@ from platina.migrate._session import session_for
 from platina.sql.dialects.postgresql.internal import (
     Expiry,
     expire_automatic,
+    expire_done,
     expire_keys,
     expire_logged,
 )
@@ -24,7 +25,7 @@ def expire_runs(dsn: str, /, *, older_than: timedelta) -> int:
     """Delete the run IDs and stored results of runs older than ``older_than`` and return how many
     runs that were. After it, a request that repeats an expired idempotency key runs again, so
     ``older_than`` is longer than any client goes on repeating one. The IDs of jobs stay: they
-    end with their jobs (#32). Runs are not held up; it can run at any time, and again after it
+    go with their jobs (:func:`expire_jobs`). Runs are not held up; it can run at any time, and again after it
     was stopped."""
     command = "platina expire-runs"
     if older_than < _SHORTEST:
@@ -50,6 +51,20 @@ def expire_events(dsn: str, /, *, older_than: timedelta) -> int:
             hint="a deleted event is gone for a consumer that is declared later",
         )
     return _expire(dsn, command, older_than, expire_logged)
+
+
+def expire_jobs(dsn: str, /, *, older_than: timedelta) -> int:
+    """Delete the jobs that were done longer than ``older_than`` ago, with their run IDs, and return
+    how many that were. A job that waits or was set aside stays. Workers are not held up; it can
+    run at any time, and again after it was stopped."""
+    command = "platina expire-jobs"
+    if older_than < _SHORTEST:
+        raise UsageError(
+            "jobs are kept for at least a day after they were done",
+            usecase=command,
+            hint="a worker that lost its job may still hold it, and the run ID stops it",
+        )
+    return _expire(dsn, command, older_than, expire_done)
 
 
 def _expire(dsn: str, command: str, age: timedelta, *kinds: Callable[[datetime], Expiry]) -> int:

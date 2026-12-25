@@ -66,6 +66,7 @@ class TestApp(App):
         super().__init__(dsn=dsn, modules=app.modules, defaults=app._defaults, plugins=observers)
         app.seal()
         self._sealed = app._sealed
+        self._factories.update(app._factories)
 
     @override
     def _connect(self, dsn: str, pool: Pool) -> _PerSession:

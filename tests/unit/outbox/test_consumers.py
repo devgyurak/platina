@@ -1,13 +1,14 @@
 """When the consumers look at the event log again (#31, ADR-0020)."""
 
 from datetime import timedelta
+from functools import partial
 
 import anyio
 import pytest
 
 from platina import ConsumerStopped, DatabaseError, RunTimeout
-from platina.core.engine.consume import Pass
-from platina.outbox import Waiting, keep_up
+from platina.core.engine.passes import Pass
+from platina.outbox import Waiting, follow, keep_up
 from platina.outbox.consumers import pause
 from tests.support.consuming import Script
 
@@ -45,7 +46,7 @@ def test_a_consumer_that_stops_leaves_the_others_at_work():
     failing = Script(FAILED, FAILED, Pass("idle"), Pass("applied"), STOPPED)
     # when
     with pytest.raises(ConsumerStopped) as raised:
-        anyio.run(keep_up, [stopping, failing], POLL)
+        anyio.run(keep_up, [partial(follow, stopping, POLL), partial(follow, failing, POLL)])
     # then
     assert raised.value is STOPPED.error
     assert (stopping.left, failing.left) == (0, 0)

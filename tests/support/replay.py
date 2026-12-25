@@ -106,6 +106,7 @@ class Prepared:
             compiler,
             projections=self.projections,
             journal=journal,
+            usecases={one.name: one for one in (self.record, *self.others.values())},
         )
 
 
@@ -313,6 +314,35 @@ def act() -> Changes:
 def tock() -> Prepared:
     """A use case that inserts rows of two entities whose keys the database makes."""
     return prepared(TOCKS, "", [])
+
+
+THEN: Final = """
+from platina import then
+
+
+@usecase
+def note(order: Order, count: int, day: date | None = None) -> Changes:
+    return Changes()
+
+
+@usecase
+def act(order: Order) -> Changes:
+    changed = order.set(Order.count.add(1))
+    for count in range(2):
+        changed += then(note.bind(order=Order.ref(order.id), count=count))
+    return changed
+"""
+"""A use case that two others follow."""
+
+
+def followed() -> Prepared:
+    return prepared(THEN, "order=Order.ref(key(11))", [[ORDER_ROW]])
+
+
+def followed_by_a_stranger() -> Prepared:
+    """The app does not have the use case that ``then`` names."""
+    given = followed()
+    return replace(given, others={})
 
 
 def load_only(

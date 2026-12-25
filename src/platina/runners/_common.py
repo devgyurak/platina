@@ -75,7 +75,12 @@ def facts(reply: driver.Reply, error_of: ErrorOf, deadline: Deadline, /) -> Repl
             error = error_of(fault)
             return StatementFailed(results, error, deadline.passed)
         case driver.Lost(fault=fault):
-            return ConnectionLost(results, error_of(fault))
+            return lost(results, error_of(fault))
+
+
+def lost(results: tuple[Result, ...], error: DatabaseError, /) -> ConnectionLost:
+    error.connection_lost = True
+    return ConnectionLost(results, error)
 
 
 def _result(one: driver.StatementResult, error_of: ErrorOf) -> Result:

@@ -524,9 +524,9 @@ Every `app.run` has a run ID (the caller's `idempotency_key`, or an automatic uu
 - A repeated call gets a `RunResult` with `already_done=True`: this run changed nothing. It carries the caller's key as `run_id` and the first run's `xid`. A first call whose answer to `COMMIT` was lost gets the same, because it cannot tell its own commit from that of a second one that waited for its claim. A key is a text of 1 to 255 printable characters, anything else a `UsageError` before the run (#22).
 - Equal arguments of one type have one fingerprint whatever they look like: `Decimal("1.0")` and `Decimal("1.00")`, one instant in two time zones, a set in another order. Numbers of different types differ, also when Python calls them equal (`1`, `1.0`, `True`); a list and a tuple of the same items are one, and so are a set and a frozenset. It is a hash with a version byte in front, so a later release can change the encoding without taking a repeated request for another one.
 - When the result of an earlier run cannot be read, the read is tried again as `ResolveClaim` is, and then ends in a `DatabaseError` that says that the run committed; a missing table or grant is reported at once. When the run was cleaned up between the claim and the read, the key is free, and the next attempt runs.
-- Both tables are cleaned up after a retention period (longer than the maximum period in which a rerun can happen): `platina expire-runs --days 30`, or `platina.migrate.expire_runs(dsn, older_than=...)`, which the user schedules (#22). It keeps at least a day, deletes in batches of 10,000 and does not hold up runs. A key that expired runs again. The IDs of jobs are left alone: a job can be older than its run, so they go with the jobs (#32).
+- Both tables are cleaned up after a retention period (longer than the maximum period in which a rerun can happen): `platina expire-runs --days 30`, or `platina.migrate.expire_runs(dsn, older_than=...)`, which the user schedules (#22). It keeps at least a day, deletes in batches of 10,000 and does not hold up runs. A key that expired runs again. The IDs of jobs are left alone: a job can be older than its run, so they go with the jobs: `platina expire-jobs` (§4.10).
 
-> **Internal append-only table rule**: `run_claim`, `run_result`, the outbox log and the job tables are **not read inside SERIALIZABLE transactions.** (The internal schema's version table is touched only by the command that applies the schema, never by a run; ADR-0009.) SERIALIZABLE takes read locks per B-tree leaf page, and with ever-increasing keys like uuid7 every INSERT lands on the rightmost page. Transactions that read that page form cycles in which each invalidates the others' reads, and unrelated commands get retried on serialization failures. Inside a SERIALIZABLE transaction the only operation on these tables is INSERT; reads happen in a separate READ COMMITTED transaction. (Consumer checkpoints and job leases are updated, but only in their own non-SERIALIZABLE transactions, §8.4.)
+> **Internal append-only table rule**: `run_claim`, `run_result`, the outbox log and the job table are **not read inside SERIALIZABLE transactions.** (The internal schema's version table is touched only by the command that applies the schema, never by a run; ADR-0009.) SERIALIZABLE takes read locks per B-tree leaf page, and with ever-increasing keys like uuid7 every INSERT lands on the rightmost page. Transactions that read that page form cycles in which each invalidates the others' reads, and unrelated commands get retried on serialization failures. Inside a SERIALIZABLE transaction the only operation on these tables is INSERT; reads happen in a separate READ COMMITTED transaction. (Consumer checkpoints and job leases are updated, but only in their own non-SERIALIZABLE transactions, §8.4.)
 
 #### Composition: steps only via `chain` (corresponds to JPA `REQUIRED`)
 
@@ -557,7 +557,6 @@ def checkout(order: PayableOrder, coupon: Annotated[Coupon, Load()],
 
 #### Separate transaction after commit (corresponds to JPA `REQUIRES_NEW`, `AFTER_COMMIT`)
 
-<!-- skip: next "`then` comes with #32" -->
 ```python
 @usecase
 def pay(order: PayableOrder, wallet: ChargeableWallet, now: Now = INJECTED) -> Changes:
@@ -567,7 +566,7 @@ def pay(order: PayableOrder, wallet: ChargeableWallet, now: Now = INJECTED) -> C
     )
 ```
 
-`then` is recorded in the outbox log as a command, and the job pipeline (§4.10) runs it in a new transaction after the commit. If the outer transaction rolls back, it is not recorded.
+`then` stores the use case as a job in the commit batch of its run ([ADR-0021](../adr/0021-jobs-of-then-and-process.md), #32), and the job pipeline (§4.10) runs it in a new transaction after the commit. If the outer transaction rolls back, nothing is stored. The arguments come back as they were: an entity as `Order.ref(...)`, plain values, enums, `@value` objects, dataclasses and collections of them. In a test, `result.then` of a step call lists the bound use cases, and two bounds are equal when they would run the same use case with the same arguments.
 
 #### Optimistic locking across requests
 
@@ -604,7 +603,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # run optio
 
 | Situation | Behavior |
 |---|---|
-| Domain exception (raised by the usecase) | Rollback, propagated as is, no retry (handling in the job runner: §4.10) |
+| Domain exception (raised by the usecase; `DomainError` is an optional base, #32) | Rollback, propagated as is, no retry (handling in the job runner: §4.10) |
 | 40001 serialization failure / 40P01 deadlock | Rollback, then retry from the beginning. `RetryExhausted` when the limit is exceeded |
 | The run's `timeout=` budget runs out: the deadline passes, a backoff would cross it, or a statement before `COMMIT` gets 57014 | Rollback, `RunTimeout`, no retry (ADR-0008) |
 | 23505 (run ID table) | Idempotent path: return the stored result |
@@ -839,13 +838,12 @@ def daily_revenue(e: OrderPaid) -> Ops[DailyRevenue]:                  # date-ke
 - The bodies run after the use case, in the order of its events. What they do to one row is one write; a body that returns `()` writes none.
 - The **async projection consumer** is a serial path. It reads the log in a separate READ COMMITTED transaction and commits the effect and the checkpoint together in a **REPEATABLE READ** transaction (the field operations are commutative and there is one consumer per checkpoint, so SERIALIZABLE is not needed). When a poison message arrives, it is not skipped; the consumer **stops and alerts.** Skipping would corrupt the read model.
 - **Running the consumers** ([ADR-0020](../adr/0020-consumers-of-the-event-log.md), #31): `platina work` runs every async projection of the app until it gets a signal; `await app.work(poll="1s")` does it in a process of your own. `await app.catch_up()` (`catch_up_sync`) applies what is committed and returns, for a test or a scheduled job. A second worker does no harm: a checkpoint moves only from the place its worker read.
-- **When one stops**, the others go on. The error says which event and why, in the log (`platina`) and to a plugin (`consumed`, §10.10); when all have stopped, `app.work()` raises `ConsumerStopped`. Started again, the consumer tries the same event. A database that is away does not stop it.
+- **When one stops**, the others go on. The error says which event and why, in the log (`platina`) and to a plugin (`consumed`, §10.10); when all have stopped, `app.work()` raises `ConsumerStopped`. Started again, the consumer tries the same event. A database that is away does not stop it. The same goes for the jobs of `then` and `@process`, when they cannot be taken from their table.
 - **The key of an async projection** is any field or function of the event; no run waits for the row, so `allow_hot_key` with it is a `SealError`.
 - `platina consumers list` shows how many events are left to each, `forget NAME` removes a consumer, and `skip NAME` puts one behind the events of now: an inline projection that becomes async needs it, because its read model has the old events already.
 
 #### then and process: the two-tier job pipeline
 
-<!-- skip: next "jobs come with #32" -->
 ```python
 @process(on=PaymentRequested)                       # the only place where external IO is allowed
 async def approve_payment(e: PaymentRequested, ctx: ProcessContext, pg: PgClient) -> Bound | None:
@@ -859,8 +857,9 @@ class InsufficientBalance(DomainError, retry_later=RetryLater(max_attempts=5, wi
 ```
 
 ```
-outbox log ─[log reader: xid watermark, READ COMMITTED]→ INSERT into per-handler job table (+ reader checkpoint, same transaction)
-job table ─[worker: acquire lease in a short READ COMMITTED transaction, SKIP LOCKED]→ run handler (external IO outside the transaction)
+outbox log ─[one reader per handler: xid watermark, READ COMMITTED]→ INSERT its jobs into the job table (+ its checkpoint, same statement)
+`then(...)` ─[the run's own commit batch]→ INSERT into the job table
+job table ─[worker: take jobs in a short READ COMMITTED transaction, SKIP LOCKED]→ run the handler (external IO outside the transaction)
            ─[dispatcher: run the returned use case with the job ID as the run ID. run_claim is the completion record]→ done
 ```
 
@@ -868,13 +867,18 @@ job table ─[worker: acquire lease in a short READ COMMITTED transaction, SKIP 
 - **External idempotency is needed separately.** If the external IO has finished but the dispatcher dies before committing, the job is redelivered and the external call is repeated. So the framework provides an event-based `ctx.idempotency_key`, and the rule is to use this key for external calls. For external APIs that do not accept an idempotency key, write the handler to "query the state first, then decide".
 - **Leases outside the transaction.** If a transaction holds a row lock while waiting for external IO, it stays open holding an xid, and the log reader's entire xid watermark stalls. Acquiring the lease and writing the completion record are each a short transaction.
 - **Completion record and fencing with `run_claim` alone.** The dispatcher uses the job ID as the run ID, so the `run_claim` INSERT, the first statement of the use case transaction, is itself the completion record. If a lease expires and two workers finish the same job, the later one gets 23505 and does nothing (if the earlier one is still in progress, it waits on the unique key until that is decided). Even when the handler returns `None`, the dispatcher commits a transaction containing only `run_claim` to record completion. It does not read a lease token, so the internal table rule holds.
-- **Ordering within an aggregate**: for each aggregate key, only the earliest job can be in progress (e.g. a `PaymentCancelled` for an order does not overtake its `PaymentRequested`).
+- **Ordering within an aggregate**: for each handler and aggregate key, only the earliest job can be in progress (e.g. a `PaymentCancelled` for an order does not overtake its `PaymentRequested`). A handler on two types of events, `on=(PaymentRequested, PaymentCancelled)`, keeps both in one order; two handlers have none between them. Events of an `ordered=False` type and the use cases of `then` do not wait for each other.
 - **Distinguishing failure kinds**:
-  - Transient errors (connection, `RunTimeout`, 40001 limit exceeded): retry with backoff.
-  - Domain exceptions: immediate dead-letter by default. They are retried later only when the exception type declares `retry_later=RetryLater(max_attempts, within)`. This setting only has meaning in the job runner; in an `app.run` called from HTTP, the exception propagates immediately. Beyond the limit: dead-letter.
-  - When the head job goes to dead-letter, **later jobs with that key are blocked too.** The damage is isolated to one aggregate. A "blocked keys" metric and operational tooling to resend or skip while leaving an audit record are provided together.
+  - Trouble with the database (connection, `RunTimeout`, `OutcomeUnknown`, 40001 limit exceeded): retried with backoff, 1 s doubling to 5 min, without a limit. It uses up none of the attempts below, but their time runs on. The handler is called again too, with the same key.
+  - Exceptions of a handler, its `timeout=` (30 s) included: retried within `retry=RetryLater(...)`, by default 15 attempts in 24 hours after the first failure.
+  - Exceptions of a use case: immediate dead-letter by default. They are retried later only when the exception type is a `DomainError` that declares `retry_later=RetryLater(max_attempts, within)`; the waits double and fill the time. This setting only has meaning in the job runner; in an `app.run` called from HTTP, the exception propagates immediately. Beyond the limit: dead-letter. A handler that raises a `DomainError` gets the same treatment.
+  - When the head job goes to dead-letter, **later jobs with that key are blocked too.** The damage is isolated to one aggregate. `platina jobs list` (`platina.migrate.count_jobs`) counts what waits, what is dead and the blocked keys; `platina jobs dead` lists the dead ones; `platina jobs retry N --reason ...` and `skip N --reason ...` decide, and leave who, when and why with the job. A plugin with `job_ended` is told about every attempt (§10.10).
 - `then` use cases run under SERIALIZABLE with use case semantics unchanged.
-- External dependencies such as `pg: PgClient` are registered with `app.provide(PgClient, factory)` and injected. Use cases have no such injection.
+- External dependencies such as `pg: PgClient` are registered with `app.provide(PgClient, factory)` and injected, one object per worker; a factory that returns an async context manager is closed at the end. A second `provide` replaces the first, as a test does with a fake. Use cases have no such injection.
+- **`platina work` does the jobs too**, up to `--jobs 10` at a time per handler, and so do `app.work()` and `app.catch_up()`; the last one does what is due, with everything that leads to. Any number of workers may run.
+- **A new handler starts at the beginning of the event log.** `platina consumers skip NAME` before its first start leaves the old events out.
+- **While a job waits**, its event and its use case keep their names and fields; a field or parameter that a release adds needs a default. What does not fit any more goes to dead-letter.
+- `platina expire-jobs --days 7`, scheduled by the user, removes the jobs that are done with their run IDs, and keeps at least a day.
 
 ### 4.11 Web framework integration (FastAPI example)
 
@@ -1106,7 +1110,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 
 ### 7.7 The cost of the infrastructure tables
 - Every command INSERTs a run ID row (with a caller key, 2 rows including the result row). Rows past the retention period need a cleanup job.
-- `then` and `@process` events are copied once more into per-handler job tables. This causes write amplification and cleanup cost.
+- `then` and `@process` events are copied once more into the job table, and a job is updated twice: about 1.6 KB of WAL per event and handler, over three times the event itself ([spike 0017](../spikes/0017-job-table.md)).
 - A single long-open write transaction holding back the xid watermark delays every consumer by that much.
 - These costs are the price of "removal over detection". In exchange for handling idempotency and commit resolution with a single run ID, and isolating poison messages with job tables, writes increase. The actual size is measured by the experiments in §9.
 
@@ -1555,11 +1559,11 @@ On highly contended tables, serialization failures and retries increase. Two kin
 
 **Job processing: the two-tier pipeline for then and @process**
 - Decision:
-  - **Log reader**: reads without gaps using the xid watermark, INSERTs into the per-handler job tables, and writes the reader checkpoint in the same transaction.
+  - **Log reader**: one per handler. It reads without gaps using the xid watermark, INSERTs into the job table `platina_internal.job`, and writes its checkpoint in the same statement. `then` INSERTs its job in the run that names it: it has one reader, so the detour through the log would only write it twice ([ADR-0021](../adr/0021-jobs-of-then-and-process.md), #32).
   - **Worker**: takes a lease with `SKIP LOCKED` in a short READ COMMITTED transaction, and does external IO outside the transaction.
   - **Dispatcher**: runs the use case returned by the handler with the job ID as the run ID. The first statement, the `run_claim` INSERT, is both the completion record and the fencing. If a lease expires and two workers finish the same job, the later one gets 23505 and does nothing. If the handler returns `None`, only `run_claim` is committed.
-  - **Ordering**: for each aggregate key, only the earliest job can be in progress.
-  - **Failures**: transient errors are retried with backoff. Domain exceptions go to dead-letter immediately by default, and are retried later only when the exception type declares `retry_later=RetryLater(max_attempts, within)` (beyond the limit: dead-letter). When the head job goes to dead-letter, later jobs with that key are blocked too. A "blocked keys" metric and resend/skip tooling that leaves an audit record are provided.
+  - **Ordering**: for each handler and aggregate key, only the earliest job can be in progress. A take looks at the first 200 due jobs. When many of them wait for an earlier one of their key, they are put aside, and the end of a job brings the next one back.
+  - **Failures**: trouble with the database is retried with backoff, without a limit; what a handler raises within its `retry=`. Exceptions of a use case go to dead-letter immediately by default, and are retried later only when the exception type declares `retry_later=RetryLater(max_attempts, within)` (beyond the limit: dead-letter). When the head job goes to dead-letter, later jobs with that key are blocked too. A "blocked keys" metric and resend/skip tooling that leaves an audit record are provided.
   - **@process returns a description.** It does not call `app.run`. External calls use the `ctx.idempotency_key` provided by the framework. For external APIs that do not accept an idempotency key, write the handler to query the state first, then decide.
 - History:
   1. One worker per consumer + ordered checkpoints applied to every consumer: slow external IO capped throughput at the number of partitions, and a single poison message blocked everything behind it.
@@ -1672,7 +1676,7 @@ Each was chosen to test a different part of the design. If something does not tr
 | 7 | Bulk expiry of unpaid orders | Set change, `emit_each` sequence numbers | Expressed, awkward as one use case per order; a set change does not express it |
 | 8 | Account transfer | Ledger, commutative increments | Not expressible: key reuse as in 1; increments into one row still conflict (ADR-0005) |
 | 9 | Profile edit | `expected_version`, `owned` children | Expressed |
-| 10 | Payment approval notification | `@process`, job pipeline, external idempotency key | Expressed, awkward: the notice is a second `@process`, not `then`; the transient-error rule is unstated |
+| 10 | Payment approval notification | `@process`, job pipeline, external idempotency key | Expressed, awkward: the notice is a second `@process`, not `then` |
 
 ### 9.5 Other measurements
 - [x] Pipeline effect: latency of sending load stages in one round trip compared with sequential execution (local / cross-region) ([spike 0016](../spikes/0016-prototype-measurements.md), #28: 3.0 to 3.8 times faster at 1 ms between client and server, 3.5 to 5 times at a distance, about 2 times on the same machine)
@@ -1680,7 +1684,7 @@ Each was chosen to test a different part of the design. If something does not tr
 - [ ] Overhead of read tracking (§10.8), when it is built: there is none so far, so spike 0016 could not measure it
 - [x] How often `Load.after` is actually needed and by how many stages it increases round trips ([spike 0016](../spikes/0016-prototype-measurements.md): three of spike 0002's ten use cases, one stage each)
 - [ ] Whether the verbosity of `.set(Column.to(...))` is acceptable in real use (measured by [spike 0016](../spikes/0016-prototype-measurements.md): 1.4 times the tokens of the same functions with attribute assignment; the judgement is the maintainer's)
-- [ ] Write amplification and cleanup cost of the run ID and job tables (split by #6: run-ID tables #72 - done, [spike 0013](../spikes/0013-run-id-table-cleanup.md): no partitions, a batched `DELETE`; outbox log #73 - done, [spike 0014](../spikes/0014-outbox-log-cleanup.md): no partitions, `PRIMARY KEY (xid, seq)` as the only index; job tables #32)
+- [ ] Write amplification and cleanup cost of the run ID and job tables (split by #6: run-ID tables #72, [spike 0013](../spikes/0013-run-id-table-cleanup.md): no partitions, a batched `DELETE`; outbox log #73, [spike 0014](../spikes/0014-outbox-log-cleanup.md): no partitions, `PRIMARY KEY (xid, seq)` as the only index; job table #32, [spike 0017](../spikes/0017-job-table.md): one table, jobs that wait for an earlier one are put aside. Its reproduction found three defects and a wrong limit, which were corrected; the corrected form is not reproduced yet)
 - [x] Seal time (at the scale of hundreds of use cases) ([spike 0016](../spikes/0016-prototype-measurements.md): about 60 ms for 500 use cases, linear)
 - [ ] Entity key generators ([ADR-0007](../adr/0007-ever-increasing-entity-keys.md), before it is decided; #65): uuid4 vs uuid7 insert rate and WAL bytes per insert with the primary-key index at about 1x and 10x `shared_buffers`; the false-conflict window of an ever-increasing key (spike 0003 C3 with the row read aged by N inserts); the 40001 and `RetryExhausted` rates of a "create a parent and its children" load with a real foreign key (spike 0003 A7 under concurrency), uuid7 vs uuid4
 
@@ -1694,7 +1698,7 @@ Started as a proposal reflecting the comment that the scope is too broad; decide
   - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md); done: use cases 3 and 5 of spike 0002 pass on PostgreSQL), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74; it gates nothing - until then it is not retried and surfaces as `DatabaseError`).
   - Schema tooling in Phase 1 ([spike 0004](../spikes/0004-alembic-round-trip.md)): Alembic generates what round-trips (create, add or drop a column, a type change, `version` triggers); the constraint and index naming rule is decided in 1b, before the first name is created; a shadow-schema catalog diff reports what Alembic cannot see. `platina check` runs it in CI in projects that use `platina migrate`, and it can also check the declared tables of a database Platina does not migrate. A rename, or a changed CHECK or partial index, is a hand-written migration that the drift report catches. The internal tables follow #63 ([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): versioned SQL in a dedicated schema, shipped only after #72).
   - `platina gen` accepts an existing database as its schema source (#24, `--existing`).
-- **Phase 2**: async projections (#31, done), `then` and `@process` with the job pipeline, batch use cases and set changes (#33; the set-level delete and `insert_all` follow [ADR-0010](../adr/0010-writes-beyond-set.md)), migration fidelity (renames, derived names, CHECK and partial-index changes, #70) and `platina pull` (#71). Phase 1 has no boundary with the outside world: the `@process` handlers that four of spike 0002's use cases need arrive here.
+- **Phase 2**: async projections (#31, done), `then` and `@process` with the job pipeline (#32, done), batch use cases and set changes (#33; the set-level delete and `insert_all` follow [ADR-0010](../adr/0010-writes-beyond-set.md)), migration fidelity (renames, derived names, CHECK and partial-index changes, #70) and `platina pull` (#71). Phase 1 has no boundary with the outside world: the `@process` handlers that four of spike 0002's use cases need arrive here.
 - **Later**: MySQL and MariaDB dialects, saga helpers, official free-threaded support, a public declaration API for custom column types (#88) and an explicit cast for comparing columns of different numeric types (#89)
 - Until `platina pull` lands, adoption step 0 (§6) is the query path alone, and a hand-written entity is checked against an existing schema by the drift check; §6 describes the end state.
 
@@ -2005,7 +2009,7 @@ There are no global signals. Plugins are registered explicitly with `App(plugins
 | `QueryTransformer` | Adds conditions to load and query ASTs (pure) | soft delete filter, tenant filter |
 | `Observer` | Observes run results (read-only, side effects allowed) | Metrics, logs, tracing |
 
-Built so far: `Observer` (#23). `run_ended(report: RunReport)` is called once per `app.run`, after it ended, also when it was cancelled; a call that is refused as wrong is no run. The report has the use case, the seconds, the error and an `Attempt` each time the transaction was tried: `outcome` (`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`; `unknown` is a commit whose answer was lost and that is not known to have happened), `sqlstate`, the `projections` it was to write and the `refused` ones, whose statement failed. A conflict that shows only at `COMMIT` belongs to no statement. What an observer raises is logged and changes nothing. A plugin with `consumed(report: ConsumerReport)` (`ConsumerObserver`, #31) is told each time a consumer has looked at the event log: `projection`, `outcome` (`applied`, `idle`, `moved`, `failed`, `stopped`), `events`, `seconds`, `error`, `lag` (the age of the oldest committed event that is not applied) and `held` (that of the oldest one that waits for an older open transaction).
+Built so far: `Observer` (#23). `run_ended(report: RunReport)` is called once per `app.run`, after it ended, also when it was cancelled; a call that is refused as wrong is no run. The report has the use case, the seconds, the error and an `Attempt` each time the transaction was tried: `outcome` (`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`; `unknown` is a commit whose answer was lost and that is not known to have happened), `sqlstate`, the `projections` it was to write and the `refused` ones, whose statement failed. A conflict that shows only at `COMMIT` belongs to no statement. What an observer raises is logged and changes nothing. A plugin with `consumed(report: ConsumerReport)` (`ConsumerObserver`, #31) is told each time a consumer has looked at the event log, or could not take its jobs (`projection` is then the handler, or `then`): `projection`, `outcome` (`applied`, `idle`, `moved`, `failed`, `stopped`), `events`, `seconds`, `error`, `lag` (the age of the oldest committed event that is not applied) and `held` (that of the oldest one that waits for an older open transaction). A plugin with `job_ended(report: JobReport)` (`JobObserver`, #32) is told after each attempt at a job: `job`, `handler`, `ending` (`done`, `later`, `dead`), `attempt`, `seconds`, `wait` and `error`.
 
 Transformation plugins are pure functions too, so they are applied deterministically in registration order and can be unit-tested.
 
@@ -2032,7 +2036,7 @@ PlatinaError
 ├── InvariantViolation        # an @invariant returned False for a row a step wrote (ADR-0016; not retried; field invariant)
 ├── NotFound                  # row of the root ref or of a required dependent load is missing
 ├── IdempotencyKeyReuse       # caller key reused with different arguments (#58; not retried, a client's mistake)
-├── ConsumerStopped           # an async projection met an event it cannot apply, and does not go past it (#31)
+├── ConsumerStopped           # a consumer of the event log met an event it cannot apply, or one of another server, or cannot take its jobs (#31, #32)
 ├── RunTimeout                # the run's timeout= budget ran out: deadline or 57014 before COMMIT (ADR-0008; not retried;
 │                             #   fields budget, stage "load" / "backoff" / "commit", sqlstate)
 ├── OutcomeUnknown            # connection lost during the commit, and nobody could tell whether it committed (#17; field run_id)
@@ -2050,7 +2054,7 @@ Besides the message, every exception has structured fields (`usecase`, `entity`,
 
 - The message is the only positional argument; the fields are keyword-only and read-only: `usecase: str | None` (the use case's registry name), `entity: type[object] | None` (the entity class), `field: str | None` (attribute path relative to `entity`, `"address.city"`), `location: SourceLocation | None` (`file`, `line`, `function`; `file` is the path from the top-level package, never absolute), `hint: str | None` (rendered as `Fix:`), and `details: tuple[tuple[str, str], ...]` for ordered lines the five fields cannot hold.
 - One internal signal sits outside the hierarchy: `platina.drivers.interface.SessionUnavailable` (no connection could be had: pool closed, timed out, connection refused) carries a driver fault and is never shown to users - whoever opens the driver or a session (the runner, `App` when it opens the pool) turns it into `database_error(e.fault, usecase=...)` ([ADR-0013](../adr/0013-psycopg-driver-replies.md)). `platina.core.engine.reading.NoRows` is a `UsageError` for users (a statement in `app.query` that gives no rows); its class only tells the reader that the block is over.
-- `DatabaseError` adds a required `sqlstate: str | None` (`None` for driver errors without one, such as a connection lost inside a pipeline); the original driver exception is its `__cause__`, not a field. `UniqueViolation` and `CheckViolation` fix it (`"23505"`, `"23514"`) and take no `sqlstate`; `ForeignKeyViolation` takes one of its two (`Literal["23503", "23001"]`). `platina.drivers.errors.database_error` builds them from the driver's fault with the use case the runner passes, adding `Constraint:` / `Table:` detail lines and never the server's `DETAIL` text, which holds key values ([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
+- `DatabaseError` adds a required `sqlstate: str | None` (`None` for driver errors without one, such as a connection lost inside a pipeline) and has `connection_lost`, which is true when the connection was lost or none could be had; the original driver exception is its `__cause__`, not a field. `UniqueViolation` and `CheckViolation` fix it (`"23505"`, `"23514"`) and take no `sqlstate`; `ForeignKeyViolation` takes one of its two (`Literal["23503", "23001"]`). `platina.drivers.errors.database_error` builds them from the driver's fault with the use case the runner passes, adding `Constraint:` / `Table:` detail lines and never the server's `DETAIL` text, which holds key values ([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - Every exception survives `pickle`, `copy` and `deepcopy` with all its fields (one `__reduce__` on `PlatinaError`).
 
 ---

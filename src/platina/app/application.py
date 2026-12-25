@@ -18,26 +18,32 @@ import anyio.to_thread
 from anyio.lowlevel import EventLoopToken, current_token
 
 from platina.app.config import Pool, TxDefaults, query_budget, settings_of
-from platina.app.observe import Plugin, observed, report_pass
+from platina.app.jobs import Runs, Worker
+from platina.app.observe import Plugin, observed, report_pass, report_take
 from platina.app.reading import Consistency, Reader, Reads, SyncReader, prepared
 from platina.app.registry import SealedRegistry, seal_modules
+from platina.app.services import Factory, Services, opened
 from platina.core.changes.bound import Bound, bound_arguments, bound_usecase
 from platina.core.engine.commands import Command, Reply
-from platina.core.engine.consume import Pass, consume
+from platina.core.engine.consume import consume
+from platina.core.engine.dialect import Job
+from platina.core.engine.jobs import Ended, Taken, settle
 from platina.core.engine.journal import Journal
+from platina.core.engine.passes import Pass
 from platina.core.engine.reading import run_query
 from platina.core.engine.result import RunResult
 from platina.core.engine.run import RunId, Sources, run_usecase
 from platina.core.errors import SealError, UsageError
 from platina.core.model.queries import Query
 from platina.core.plan.options import duration
+from platina.core.plan.processes import ProcessRecord
 from platina.core.plan.projections import ProjectionRecord
 from platina.drivers.errors import Constraints
 from platina.drivers.interface import AsyncSessionSource, SessionSource
 from platina.drivers.psycopg import AsyncPsycopgDriver, SyncPsycopgDriver, is_dsn
 from platina.drivers.psycopg.loop_end import close_with_loop, is_over
 from platina.drivers.shield import shielded
-from platina.outbox import Waiting, keep_up
+from platina.outbox import Jobs, Lane, Waiting, follow, keep_up, work_off
 from platina.runners import drive_async, drive_sync, held_async, held_sync, real_sources
 from platina.sql.dialects.postgresql.compiler import PostgresCompiler
 from platina.sql.dialects.postgresql.ddl import constraints
@@ -60,6 +66,9 @@ class _Run(NamedTuple):
 
 
 _LONGEST_KEY: Final = 255
+_THEN: Final = (None,)
+"""The lane of the use cases, beside those of the handlers."""
+_TOLD: Final = ("run_ended", "consumed", "job_ended")
 _POOL: Final = Pool()
 _DEFAULTS: Final = TxDefaults()
 
@@ -98,6 +107,23 @@ class App:
         self._sealer: int | None = None
         self._importing = ""
         self._sealed: _Sealed | None = None
+        self._factories: Final[dict[type[Any], Factory[Any]]] = {}
+
+    def provide[T](self, cls: type[T], factory: Factory[T], /) -> None:
+        """Say how to make the object that the ``@process`` handlers with a parameter of the class
+        ``cls`` get: ``app.provide(PgClient, lambda: PgClient(url))``. A worker makes one when it
+        starts and gives it to every call. When ``factory`` returns an async context manager, the
+        worker enters it, and leaves it at the end. A second call for a class replaces the first,
+        as a test does with a fake.
+
+        mypy refuses a ``Protocol`` or an abstract class for ``cls`` until its error code
+        ``type-abstract`` is disabled; a base class that is not abstract needs nothing."""
+        if not isinstance(cls, type) or not callable(factory):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise UsageError(
+                "app.provide(...) takes a class and a function that makes an object of it",
+                hint="`app.provide(PgClient, lambda: PgClient(url))`",
+            )
+        self._factories[cls] = factory
 
     @property
     def modules(self) -> tuple[str, ...]:
@@ -149,7 +175,10 @@ class App:
         """Run a use case in one transaction and return once it has committed. A second run with
         the same ``idempotency_key`` changes nothing and gets the result of the first.
         ``timeout`` replaces the use case's own budget for this run."""
-        engine, usecase, known, budget, journal = self._prepared(bound, idempotency_key, timeout)
+        return await self._run(self._prepared(bound, _run_id(idempotency_key, bound), timeout))
+
+    async def _run(self, prepared: _Run) -> RunResult:
+        engine, usecase, known, budget, journal = prepared
         with observed(self._observers, usecase, journal):
             source = await self._connections.for_async()
             return await drive_async(
@@ -160,7 +189,10 @@ class App:
         self, bound: Bound, /, *, idempotency_key: str | None = None, timeout: str | None = None
     ) -> RunResult:
         """:meth:`run` for a caller without an event loop."""
-        engine, usecase, known, budget, journal = self._prepared(bound, idempotency_key, timeout)
+        return self._run_sync(self._prepared(bound, _run_id(idempotency_key, bound), timeout))
+
+    def _run_sync(self, prepared: _Run) -> RunResult:
+        engine, usecase, known, budget, journal = prepared
         with observed(self._observers, usecase, journal):
             source = self._connections.for_sync()
             return drive_sync(engine, source, usecase=usecase, constraints=known, budget=budget)
@@ -215,43 +247,168 @@ class App:
             finally:
                 reads.end()
 
-    # ------------------------------------------------------------------- the consumers
+    # ------------------------------------------------------------------- the worker
 
-    async def work(self, *, poll: str = "1s") -> None:
-        """Keep the read models of ``mode="async"`` up to date, until the caller cancels:
-        ``platina work`` is this in a process of its own. Each projection has one consumer, which
-        looks for new events every ``poll``. One that meets an event it cannot apply stops there
-        and says so in the log of ``platina``, while the others go on; when all have stopped,
-        ``ConsumerStopped`` is raised. A second worker does no harm, and no work either: the one
-        that is faster moves a consumer on."""
-        every = duration(poll, "poll")
-        consumers = self._consumers("app.work")
-        source = await self._connections.for_async()
-        await keep_up([partial(self._advance, source, one) for one in consumers], every)
+    async def work(self, *, poll: str = "1s", jobs: int = 10) -> None:
+        """Do what is left to do after the commits, until the caller cancels: ``platina work`` is
+        this in a process of its own. It keeps the read models of ``mode="async"`` up to date,
+        calls the ``@process`` handlers and runs the use cases of ``then``. Each projection and each
+        handler looks for new events every ``poll``, and each handler, as all the use cases together,
+        has up to ``jobs`` jobs at a time.
+
+        A projection that meets an event it cannot apply stops there and says so in the log of
+        ``platina``, while the others go on; when all have stopped, ``ConsumerStopped`` is raised.
+        Any number of workers may run: a job is one worker's at a time, and a consumer is moved on
+        by the one that is faster."""
+        every, slots = duration(poll, "poll"), _slots(jobs)
+        sealed = self._ready_to_work("app.work")
+        async with self._worker(sealed) as worker:
+            source = await self._connections.for_async()
+            lanes: list[Lane] = [
+                partial(follow, partial(self._advance, source, one), every)
+                for one in sealed.registry.projections.consumed
+            ]
+            for one in (*sealed.registry.processes, *_THEN[: bool(sealed.registry.usecases)]):
+                lane = Jobs(
+                    None if one is None else partial(self._hand_out, source, worker, one),
+                    partial(self._take, source, worker, one),
+                    partial(worker.do, source),
+                )
+                lanes.append(partial(work_off, lane, slots, every))
+            await keep_up(lanes)
 
     async def catch_up(self, *, timeout: str = "30s") -> None:  # noqa: ASYNC109
-        """Apply every event that is committed, and return: for a test, or a scheduled job. An
-        event waits for the transactions that began before its own, so another connection's open
-        transaction may use up the ``timeout``."""
+        """Do everything that is left to do after the commits, and return: for a test, or a
+        scheduled job. The read models get every event that is committed, and the jobs that are
+        due are done one by one, with those that they lead to. When one failed, its error is
+        raised after the others were done; a job that waits to be tried again is left.
+
+        An event waits for the transactions that began before its own, so another connection's
+        open transaction may use up the ``timeout``."""
         waiting = Waiting(duration(timeout))
-        consumers = self._consumers("app.catch_up")
-        source = await self._connections.for_async()
-        for one in consumers:
-            ended = await self._advance(source, one)
-            while not waiting.ends(one.name, ended):
-                await anyio.sleep(waiting.pause(ended))
-                ended = await self._advance(source, one)
+        sealed = self._ready_to_work("app.catch_up")
+        failed: list[Exception] = []
+        async with self._worker(sealed) as worker:
+            source = await self._connections.for_async()
+            busy = True
+            while busy:
+                for one in sealed.registry.projections.consumed:
+                    ended = await self._advance(source, one)
+                    while not waiting.ends(f"the projection {one.name}", ended):
+                        await anyio.sleep(waiting.pause(ended))
+                        ended = await self._advance(source, one)
+                for handler in sealed.registry.processes:
+                    ended = await self._hand_out(source, worker, handler)
+                    while not waiting.ends(f"the handler {handler.name}", ended):
+                        await anyio.sleep(waiting.pause(ended))
+                        ended = await self._hand_out(source, worker, handler)
+                busy = False
+                for lane in (*sealed.registry.processes, *_THEN):
+                    while (taken := _held(await self._take(source, worker, lane, 1))) is not None:
+                        for job in taken:
+                            if waiting.over:
+                                await worker.give_back(source, job)
+                                waiting.require("the jobs were not done")
+                            busy = True
+                            failed += _failure(await worker.do(source, job))
+        if failed:
+            raise failed[0]
 
     def catch_up_sync(self, *, timeout: str = "30s") -> None:
-        """:meth:`catch_up` for a caller without an event loop."""
+        """:meth:`catch_up` for a caller without an event loop, in an app without ``@process``
+        handlers, which need one."""
         waiting = Waiting(duration(timeout))
-        consumers = self._consumers("app.catch_up")
+        sealed = self._ready_to_work("app.catch_up")
+        if sealed.registry.processes:
+            raise UsageError(
+                "the app has @process handlers, which need an event loop",
+                usecase="app.catch_up",
+                hint="`await app.catch_up()`, or `anyio.run(app.catch_up)`",
+            )
         source = self._connections.for_sync()
-        for one in consumers:
-            ended = self._advance_sync(source, one)
-            while not waiting.ends(one.name, ended):
-                time.sleep(waiting.pause(ended))
+        worker = self._working(sealed, {})
+        failed: list[Exception] = []
+        busy = True
+        while busy:
+            for one in sealed.registry.projections.consumed:
                 ended = self._advance_sync(source, one)
+                while not waiting.ends(f"the projection {one.name}", ended):
+                    time.sleep(waiting.pause(ended))
+                    ended = self._advance_sync(source, one)
+            busy = False
+            while (jobs := _held(self._take_sync(source, worker))) is not None:
+                for job in jobs:
+                    if waiting.over:
+                        drive_sync(settle(job, None, sealed.compiler), source, usecase=job.handler)
+                        waiting.require("the jobs were not done")
+                    busy = True
+                    failed += _failure(worker.do_sync(source, job))
+        if failed:
+            raise failed[0]
+
+    def _ready_to_work(self, name: str) -> _Sealed:
+        sealed = self._ready(name)
+        registry = sealed.registry
+        if not (registry.projections.consumed or registry.processes or registry.usecases):
+            raise UsageError(
+                "the app has no use case, no async projection and no @process handler, so there "
+                "is nothing to do",
+                usecase=name,
+            )
+        return sealed
+
+    @asynccontextmanager
+    async def _worker(self, sealed: _Sealed) -> AsyncGenerator[Worker]:
+        async with opened(self._factories, sealed.registry.processes) as services:
+            yield self._working(sealed, services)
+
+    def _working(self, sealed: _Sealed, services: Services) -> Worker:
+        registry = sealed.registry
+
+        async def run(bound: Bound, run_id: RunId) -> RunResult:
+            return await self._run(self._prepared(bound, run_id))
+
+        def run_sync(bound: Bound, run_id: RunId) -> RunResult:
+            return self._run_sync(self._prepared(bound, run_id))
+
+        return Worker(
+            sealed.compiler,
+            registry.usecases,
+            {one.name: one for one in registry.processes},
+            {info.name: info for info in registry.entities.events},
+            Runs(run, run_sync),
+            services,
+            self._sources().jitter,
+            query_budget(self._defaults, None),
+            self._observers,
+        )
+
+    async def _hand_out(
+        self, source: AsyncSessionSource, worker: Worker, handler: ProcessRecord
+    ) -> Pass:
+        began = time.monotonic()
+        ended = await drive_async(worker.reading(handler), source, usecase=handler.name)
+        report_pass(self._observers, handler.name, time.monotonic() - began, ended)
+        return ended
+
+    async def _take(
+        self,
+        source: AsyncSessionSource,
+        worker: Worker,
+        handler: ProcessRecord | None,
+        limit: int,
+    ) -> Taken:
+        name = "then" if handler is None else handler.name
+        began = time.monotonic()
+        taken = await drive_async(worker.taking(handler, limit), source, usecase=name)
+        report_take(self._observers, name, time.monotonic() - began, taken)
+        return taken
+
+    def _take_sync(self, source: SessionSource, worker: Worker) -> Taken:
+        began = time.monotonic()
+        taken = drive_sync(worker.taking(None, 1), source, usecase="then")
+        report_take(self._observers, "then", time.monotonic() - began, taken)
+        return taken
 
     async def _advance(self, source: AsyncSessionSource, consumer: ProjectionRecord) -> Pass:
         began = time.monotonic()
@@ -273,16 +430,6 @@ class App:
         registry, compiler, known = self._ready(consumer.name)
         return consume(consumer, registry.entities.event(consumer.event), compiler), known
 
-    def _consumers(self, name: str) -> tuple[ProjectionRecord, ...]:
-        found = self._ready(name).registry.projections.consumed
-        if not found:
-            raise UsageError(
-                "the app has no async projection, so there is nothing to consume",
-                usecase=name,
-                hint='declare one with `@projection(..., mode="async")`',
-            )
-        return found
-
     def _reading(
         self, query: Query[Any], timeout: str | None
     ) -> tuple[Generator[Command, Reply, list[object]], str, timedelta | None]:
@@ -299,7 +446,7 @@ class App:
             )
         return self._sealed
 
-    def _prepared(self, bound: Bound, key: str | None, timeout: str | None) -> _Run:
+    def _prepared(self, bound: Bound, run_id: RunId, timeout: str | None = None) -> _Run:
         name = _usecase_of(bound)
         registry, compiler, known = self._ready(name)
         record = registry.usecases.get(name)
@@ -314,12 +461,13 @@ class App:
         engine = run_usecase(
             record,
             bound_arguments(bound),
-            RunId(str(uuid7())) if key is None else RunId(_checked(key, name), "caller"),
+            run_id,
             settings,
             self._sources(),
             registry.entities,
             compiler,
             projections=registry.projections.inline,
+            usecases=registry.usecases,
             journal=journal,
         )
         return _Run(engine, name, known, settings.budget, journal)
@@ -519,13 +667,14 @@ def _observers(given: Sequence[Plugin]) -> tuple[Plugin, ...]:
     if not isinstance(given, Sequence):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise UsageError("App(plugins=...) is not a list", hint="`plugins=[TracingPlugin()]`")
     for one in given:
-        methods = [getattr(one, name, None) for name in ("run_ended", "consumed")]
+        methods = [getattr(one, name, None) for name in _TOLD]
         told = [method for method in methods if callable(method)]
         if not told or isinstance(one, type) or any(map(_waits, told)):
             raise UsageError(
                 f"App(plugins=...) lists {type(one).__qualname__}, which is not an Observer",
-                hint="give an object with a method `run_ended(self, report: RunReport) -> None` or "
-                "`consumed(self, report: ConsumerReport) -> None`, which is not `async`",
+                hint="give an object with a method `run_ended(self, report: RunReport) -> None`, "
+                "`consumed(self, report: ConsumerReport) -> None` or "
+                "`job_ended(self, report: JobReport) -> None`, which is not `async`",
             )
     return tuple(given)
 
@@ -533,6 +682,29 @@ def _observers(given: Sequence[Plugin]) -> tuple[Plugin, ...]:
 def _waits(method: object) -> bool:
     called = getattr(type(method), "__call__", None)  # noqa: B004 - of an object as a method
     return iscoroutinefunction(method) or iscoroutinefunction(called)
+
+
+def _slots(jobs: object) -> int:
+    if type(jobs) is int and jobs > 0:
+        return jobs
+    raise UsageError(f"jobs={jobs!r} is not a number of jobs", hint="`app.work(jobs=10)`")
+
+
+def _held(taken: Taken) -> tuple[Job, ...] | None:
+    """The jobs, or ``None`` when there is nothing to do now."""
+    if taken.error is not None:
+        raise taken.error
+    return taken.jobs if taken.jobs or taken.more else None
+
+
+def _failure(ended: Ended) -> list[Exception]:
+    return [] if ended.error is None else [ended.error]
+
+
+def _run_id(key: str | None, bound: Bound) -> RunId:
+    if key is None:
+        return RunId(str(uuid7()))
+    return RunId(_checked(key, _usecase_of(bound)), "caller")
 
 
 def _checked(key: object, usecase: str) -> str:

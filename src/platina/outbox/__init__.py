@@ -1,7 +1,7 @@
-"""Shell: the consumers of the append-only event log (design sections 4.10 and 8.4): those of the
-async projections; the dispatchers of ``then`` and ``@process`` come with #32.
+"""Shell: what a worker does after the commits (design sections 4.10 and 8.4): the consumers of the
+append-only event log, and the jobs of ``then`` and ``@process``.
 """
 
-from platina.outbox.consumers import Waiting, keep_up
+from platina.outbox.consumers import Jobs, Lane, Waiting, follow, keep_up, work_off
 
-__all__ = ["Waiting", "keep_up"]
+__all__ = ["Jobs", "Lane", "Waiting", "follow", "keep_up", "work_off"]

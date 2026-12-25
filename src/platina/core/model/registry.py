@@ -16,12 +16,15 @@ from typing import Any, Literal, cast
 from platina.core.errors import UsageError
 from platina.core.model.annotations import is_entity
 from platina.core.model.dto import is_dto
+from platina.core.model.processes import Process
 from platina.core.model.projections import Projection
 from platina.core.model.repository import Repository
 from platina.core.model.usecases import Usecase
 from platina.core.schema.types import is_event_class, is_value_class
 
-type _Kind = Literal["entity", "value", "event", "use case", "projection", "repository", "dto"]
+type _Kind = Literal[
+    "entity", "value", "event", "use case", "projection", "process", "repository", "dto"
+]
 
 _ARTICLE: dict[_Kind, str] = {
     "entity": "an entity class",
@@ -29,10 +32,11 @@ _ARTICLE: dict[_Kind, str] = {
     "event": "an @event class",
     "use case": "a @usecase",
     "projection": "a @projection",
+    "process": "an @process handler",
     "repository": "a Repository class",
     "dto": "a @dto class",
 }
-type _Declaration = type | Usecase[...] | Projection[Any, Any]
+type _Declaration = type | Usecase[...] | Projection[Any, Any] | Process[Any, ...]
 
 _PLURAL: dict[_Kind, str] = {
     "entity": "entity classes",
@@ -40,6 +44,7 @@ _PLURAL: dict[_Kind, str] = {
     "event": "event classes",
     "use case": "use cases",
     "projection": "projections",
+    "process": "@process handlers",
     "repository": "repositories",
     "dto": "@dto classes",
 }
@@ -47,8 +52,8 @@ _PLURAL: dict[_Kind, str] = {
 
 @dataclass(frozen=True, slots=True)
 class Registry:
-    """Entities, ``@value``, ``@event`` and ``@dto`` classes, use cases, Repository classes and
-    projections, each in collection order, no duplicates. A repository is its class: an instance holds nothing."""
+    """Entities, ``@value``, ``@event`` and ``@dto`` classes, use cases, Repository classes,
+    projections and ``@process`` handlers, each in collection order, no duplicates. A repository is its class: an instance holds nothing."""
 
     entities: tuple[type, ...] = ()
     values: tuple[type, ...] = ()
@@ -56,6 +61,7 @@ class Registry:
     usecases: tuple[Usecase[...], ...] = ()
     repositories: tuple[type, ...] = ()
     projections: tuple[Projection[Any, Any], ...] = ()
+    processes: tuple[Process[Any, ...], ...] = ()
     dtos: tuple[type, ...] = ()
 
     def __post_init__(self) -> None:
@@ -66,6 +72,7 @@ class Registry:
             ("use case", self.usecases),
             ("repository", self.repositories),
             ("projection", self.projections),
+            ("process", self.processes),
             ("dto", self.dtos),
         )
         for kind, items in slots:
@@ -90,8 +97,9 @@ class Registry:
             if _kind(item) is None:
                 raise UsageError(
                     f"{_label(item)} is not a declaration: a registry holds Entity subclasses, "
-                    "@value, @event and @dto classes, use cases, projections and Repository classes",
-                    hint="pass the classes, the use cases and the projections of the app",
+                    "@value, @event and @dto classes, use cases, projections, @process handlers and "
+                    "Repository classes",
+                    hint="pass the classes and the decorated functions of the app",
                 )
         return _registry(dict.fromkeys(declarations))
 
@@ -106,7 +114,7 @@ def collect(modules: Iterable[types.ModuleType], /) -> Registry:
     for module in modules:
         for item in vars(module).values():
             if (
-                isinstance(item, (type, Usecase, Projection))
+                isinstance(item, (type, Usecase, Projection, Process))
                 and _kind(cast("object", item)) is not None
                 and item.__module__ == module.__name__
                 and "." not in item.__qualname__
@@ -124,6 +132,7 @@ def _registry(found: Iterable[_Declaration]) -> Registry:
         usecases=tuple(item for item in found if isinstance(item, Usecase)),
         repositories=tuple(item for item in classes if _kind(item) == "repository"),
         projections=tuple(item for item in found if isinstance(item, Projection)),
+        processes=tuple(item for item in found if isinstance(item, Process)),
         dtos=tuple(item for item in classes if _kind(item) == "dto"),
     )
 
@@ -133,6 +142,8 @@ def _kind(item: object) -> _Kind | None:
         return "use case"
     if isinstance(item, Projection):
         return "projection"
+    if isinstance(item, Process):
+        return "process"
     if not isinstance(item, type):
         return None
     cls: type[object] = item

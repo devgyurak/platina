@@ -10,7 +10,6 @@ from uuid import UUID
 
 from platina.core.engine.result import CreatedKeys
 from platina.core.errors import UsageError
-from platina.core.schema.types import Id
 
 _TO_TEXT: Final[Mapping[type[object], Callable[[Any], str]]] = {
     int: str,
@@ -40,7 +39,7 @@ def stored(value: object, usecase: str, /) -> str:
     """The JSON of ``run_result``, to which the database adds the created keys; a ``UsageError`` for
     a value that could not come back."""
     try:
-        packed = _pack(value)
+        packed = pack(value, _no_other)
     except (TypeError, ValueError, RecursionError) as error:
         what = (
             error if isinstance(error, TypeError) else "value that is too large or nested too deep"
@@ -58,14 +57,23 @@ def restored(text: str, /) -> tuple[object, CreatedKeys]:
     """The value and the created keys ``stored`` was given."""
     found = json.loads(text)
     created = tuple((name, tuple(keys)) for name, keys in found.get("created", ()))
-    return _unpack(found["value"]), created
+    return unpack(found["value"], _no_kind), created
 
 
-def _pack(value: object) -> object:
-    """JSON's own ``null``, booleans and text as they are, anything else as ``[type, ...]``. The
+def _no_other(value: object) -> object:
+    raise TypeError(type(value).__qualname__)
+
+
+def _no_kind(kind: str, rest: Sequence[Any]) -> object:
+    raise KeyError(kind)
+
+
+def pack(value: object, other: Callable[[object], object], /) -> object:
+    """JSON that :func:`unpack` reads back, or a ``TypeError`` that names what has none. JSON's own ``null``, booleans and text as they are, anything else as ``[type, ...]``. The
     exact type decides, because an ``enum`` member would come back as its text; an ``Id`` is a
-    plain ``UUID`` at run time and comes back as one."""
-    cls: type[object] = UUID if isinstance(value, Id) else type(value)
+    plain ``UUID`` at run time and comes back as one. ``other`` packs what has another type, as a
+    list with a kind of its own first."""
+    cls = UUID if isinstance(value, UUID) else _class_of(value)
     if value is None or isinstance(value, bool):
         return value
     if cls is str:
@@ -74,14 +82,18 @@ def _pack(value: object) -> object:
             raise TypeError("text that PostgreSQL cannot hold")
         return text
     if cls is list or cls is tuple:
-        return [cls.__name__, *map(_pack, cast("list[object]", value))]
+        return [cls.__name__, *(pack(one, other) for one in cast("list[object]", value))]
     if cls is dict:
         pairs = cast("dict[object, object]", value).items()
-        return ["dict", *([_pack(key), _pack(one)] for key, one in pairs)]
+        return ["dict", *([pack(key, other), pack(one, other)] for key, one in pairs)]
     to_text = _TO_TEXT.get(cls)
     if to_text is None:
-        raise TypeError(cls.__qualname__)
+        return other(value)
     return [cls.__name__, to_text(cast("Any", value))]
+
+
+def _class_of(value: object) -> type[object]:
+    return type(value)
 
 
 def _encodable(text: str) -> bool:
@@ -92,16 +104,20 @@ def _encodable(text: str) -> bool:
     return True
 
 
-def _unpack(packed: Any) -> object:
+def unpack(packed: Any, other: Callable[[str, Sequence[Any]], object], /) -> object:
+    """The value :func:`pack` was given. ``other`` gets a kind it does not know, and what follows
+    it."""
     if not isinstance(packed, list):
         return packed
     kind, *rest = cast("Sequence[Any]", packed)
     match kind:
         case "list":
-            return [_unpack(one) for one in rest]
+            return [unpack(one, other) for one in rest]
         case "tuple":
-            return tuple(_unpack(one) for one in rest)
+            return tuple(unpack(one, other) for one in rest)
         case "dict":
-            return {_unpack(key): _unpack(one) for key, one in rest}
-        case _:
+            return {unpack(key, other): unpack(one, other) for key, one in rest}
+        case _ if kind in _FROM_TEXT:
             return _FROM_TEXT[kind](rest[0])
+        case _:
+            return other(kind, rest)

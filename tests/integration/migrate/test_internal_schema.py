@@ -40,6 +40,21 @@ def test_a_new_database_gets_every_step(database_dsn):
         ("event_log", "position", "integer", None),
         ("event_log", "payload", "jsonb", None),
         ("event_log", "stored_at", "timestamp with time zone", None),
+        ("job", "seq", "bigint", None),
+        ("job", "id", "uuid", None),
+        ("job", "handler", "text", "C"),
+        ("job", "type", "text", None),
+        ("job", "key", "text", "C"),
+        ("job", "payload", "jsonb", None),
+        ("job", "stored_at", "timestamp with time zone", None),
+        ("job", "due_at", "timestamp with time zone", None),
+        ("job", "attempts", "integer", None),
+        ("job", "failures", "integer", None),
+        ("job", "failed_at", "timestamp with time zone", None),
+        ("job", "dead_at", "timestamp with time zone", None),
+        ("job", "done_at", "timestamp with time zone", None),
+        ("job", "error", "text", None),
+        ("job", "history", "jsonb", None),
         ("run_claim", "id", "text", "C"),
         ("run_result", "id", "text", "C"),
         ("run_result", "fingerprint", "bytea", None),
@@ -170,6 +185,9 @@ def test_a_role_without_the_grants_is_told_and_with_them_runs(database_dsn):
         market.connected_as(dsn).run("run", moving(1))
         version = internal_schema_version(dsn)
         market.connected_as(dsn).run("run", seeing(21))
+        execute(dsn, "INSERT INTO platina_internal.job (handler, payload) VALUES ('x', '{}')")
+        execute(dsn, "UPDATE platina_internal.job SET done_at = now()")
+        execute(dsn, "DELETE FROM platina_internal.job")
     # then
     assert version == VERSION
     assert raised.value.sqlstate == "42501"
