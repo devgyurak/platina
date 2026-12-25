@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from functools import partial
 from time import monotonic
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 import psycopg
 from psycopg import AsyncCursor
@@ -33,11 +33,13 @@ from platina.drivers.psycopg._common import (
     IN_TRANSACTION,
     SESSION_SETTINGS,
     Abandon,
+    Connecting,
     Propagate,
     any_fault_of,
     connection_kwargs,
     copy_query_of,
     fault_of,
+    no_connection,
     query_of,
     unclean,
     verdict,
@@ -50,9 +52,10 @@ class AsyncPsycopgDriver:
     """A pool of autocommit connections; ``session()`` lends one out.
 
     Use as ``async with AsyncPsycopgDriver(dsn) as driver:``, which opens the pool (waiting for
-    ``min_size`` connections, at most ``timeout`` seconds) and closes it on exit. ``timeout`` also
-    bounds each ``session()``'s wait for a connection; ``max_size`` defaults to ``min_size``. ``adapters`` is copied when the driver is
-    built: what is registered on it later is not seen.
+    ``min_size`` connections, at most ``timeout`` seconds) and closes it on exit; ``start()`` and
+    ``close()`` do the same without the wait. ``timeout`` also bounds each ``session()``'s wait
+    for a connection; ``max_size`` defaults to ``min_size``. ``adapters`` is copied when the driver
+    is built: what is registered on it later is not seen.
     """
 
     def __init__(
@@ -65,9 +68,10 @@ class AsyncPsycopgDriver:
         timeout: float = 30.0,
     ) -> None:
         self._timeout = timeout
+        self._connecting = Connecting()
         self._pool: AsyncConnectionPool[InterruptibleConnection] = AsyncConnectionPool(
             conninfo,
-            connection_class=InterruptibleConnection,
+            connection_class=_reporting(self._connecting),
             min_size=min_size,
             max_size=max_size,
             kwargs=connection_kwargs(adapters),
@@ -84,7 +88,7 @@ class AsyncPsycopgDriver:
         except BaseException as e:
             await self._pool.close()  # an interrupted open would leave the pool connecting
             if isinstance(e, psycopg.Error):
-                raise SessionUnavailable(fault_of(e)) from e
+                raise SessionUnavailable(no_connection(e, self._connecting.failed)) from e
             raise
         return self
 
@@ -94,7 +98,20 @@ class AsyncPsycopgDriver:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        await self._pool.close()
+        await self.close()
+
+    async def start(self) -> None:
+        """Open the pool without waiting for a connection: the first ``session()`` waits."""
+        await self._pool.open(wait=False)
+
+    async def close(self) -> None:
+        """Close the pool. A connection that is lent is closed when it comes back."""
+        with shielded():
+            await self._pool.close()
+
+    async def drain(self) -> None:
+        """Close the idle connections; the pool opens others for them, unless it is closed next."""
+        await self._pool.drain()
 
     @asynccontextmanager
     async def session(self, max_wait: float | None = None, /) -> AsyncGenerator[AsyncSession]:
@@ -103,7 +120,8 @@ class AsyncPsycopgDriver:
         try:
             conn = await self._pool.getconn(limit)
         except psycopg.Error as e:
-            raise SessionUnavailable(fault_of(e)) from e
+            raise SessionUnavailable(no_connection(e, self._connecting.failed)) from e
+        self._connecting.done()  # an older failure is not why the next session gets none
         session, lent_at = _AsyncPsycopgSession(conn), monotonic()
         try:
             yield session
@@ -114,7 +132,7 @@ class AsyncPsycopgDriver:
                         # After a failover the idle ones are gone too. Not ``pool.check()``, which
                         # asks each of them and waits as long as the network takes to answer.
                         self._drained_at = monotonic()
-                        await self._pool.drain()
+                        await self.drain()
                 finally:
                     await _release(self._pool, conn)
 
@@ -218,8 +236,34 @@ async def _rows(cursor: AsyncCursor[TupleRow]) -> tuple[tuple[object, ...], ...]
         return UnreadableRows(any_fault_of(e))
 
 
+def _reporting(connecting: Connecting) -> type[InterruptibleConnection]:
+    class Reporting(InterruptibleConnection):
+        @classmethod
+        async def connect(cls, *args: Any, **kwargs: Any) -> Self:
+            try:
+                conn = await super().connect(*args, **kwargs)
+            except psycopg.Error as e:
+                connecting.missed(e)
+                raise
+            except BaseException as e:
+                # The pool logs it, and its traceback has the half-made connection, which would stay
+                # open for as long as a log handler keeps the record.
+                e.__traceback__ = None
+                raise
+            connecting.done()
+            return conn
+
+    return Reporting
+
+
 async def _configure(conn: InterruptibleConnection) -> None:
-    await conn.execute(SESSION_SETTINGS)
+    try:
+        await conn.execute(SESSION_SETTINGS)
+    except BaseException:
+        # The pool drops it as it is. When the event loop ends here, no later garbage collection may
+        # come, and the server would keep the connection.
+        await conn.close()
+        raise
 
 
 async def _release(

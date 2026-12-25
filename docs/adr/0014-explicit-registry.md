@@ -94,6 +94,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 
 **Left to #21: what a listed package imports.** `modules=["shop.billing"]` may name a package;
 the contract of point 3 holds either way, and the maintainer comments on #21.
+
+The two ways that were open:
 - (a) Seal imports the package and every submodule under it (`pkgutil`). The list stays short
   and names boundaries, as design 4.1 does. Cost: seal imports the package's test modules and
   `__main__` too, and when one of those imports fails, seal fails.
@@ -101,6 +103,17 @@ the contract of point 3 holds either way, and the maintainer comments on #21.
   depends on import side effects. Cost: the list grows with the modules; design 4.1 is amended
   (`modules=` then names Python modules, not boundaries); an entity in a module left off the
   list that no listed declaration names is silently absent (below).
+
+**Decided with #21 (Proposed, 2026-12-24): (a), without `__main__`: a package stands for itself
+and every module under it**, imported in the order of their names. Design 4.1 writes
+`modules=["shop.billing"]`, and with "only what is listed" a forgotten module is found when a use
+case of it first runs. The cost is that seal imports test modules kept inside the package; an
+import that fails there is a `SealError` that names the module and says to list the package's
+modules one by one. That is the way to leave a module out, so there is no `ignore=` option.
+Probed on CPython 3.14: `pkgutil.iter_modules` lists `__main__`, does not list a directory without
+an `__init__.py`, and works for a namespace package; `walk_packages` swallows an `ImportError` of a
+subpackage, so it is not used. A write of an entity outside the registry is a `UsageError` of the
+run, as is running a use case outside it.
 
 ## Consequences
 - **Easier:** each test builds its own registry, so tests stay independent on 8 threads; two
@@ -173,3 +186,4 @@ the contract of point 3 holds either way, and the maintainer comments on #21.
   classes a use case's parameters name. Same direction.
 - 2026-12-24 - amended in place with #14: Repositories are in the registry as their classes, found
   like every other class. Same direction.
+- 2026-12-24 - amended in place with #21 (Proposed): what a listed package imports.

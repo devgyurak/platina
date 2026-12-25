@@ -77,9 +77,10 @@ class _SyncHeldSession:
         try:
             session = self._session or self._acquire(bounded=command.bounded)
         except SessionUnavailable as unavailable:
+            error = database_error(unavailable.fault, usecase=self._usecase)
             if self._deadline.stops(command):
-                return DeadlineReached()
-            return ConnectionLost((), database_error(unavailable.fault, usecase=self._usecase))
+                return DeadlineReached(error)
+            return ConnectionLost((), error)
         if self._deadline.stops(command):  # the wait for a connection took the rest
             return DeadlineReached()
         statements = self._deadline.bind(command.statements)

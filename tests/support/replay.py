@@ -167,7 +167,9 @@ class Lost:
 
 @dataclass(frozen=True)
 class Late:
-    """The deadline had passed before the command."""
+    """The deadline had passed before the command. ``error`` is why no connection could be had."""
+
+    error: DatabaseError | None = None
 
 
 @dataclass(frozen=True)
@@ -270,7 +272,7 @@ class _Script:
     def answer(self, command: Command, fault: Fault | None) -> Reply:
         if isinstance(fault, Late):
             assert command.bounded, f"no deadline applies to {command}"
-            return DeadlineReached()
+            return DeadlineReached(fault.error)
         statements = statements_of(command)
         at = None if fault is None else fault.at % max(1, len(statements))
         results: list[Result] = []

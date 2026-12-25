@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=32872ddf9c33 translation-sha256=d38476b97e28 -->
+<!-- i18n: source=docs/design/design.md source-sha256=58a15125d876 translation-sha256=18f6cf4b2dc1 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -228,6 +228,10 @@ app.seal()   # 로드 계획·모듈 경계·불변식·프로젝션 키·DTO �
 
 - `App`은 설정과 레지스트리일 뿐이고, 커넥션은 `run`/`query` 호출 안에서만 잡힌다.
 - 같은 `App`이 async(`await app.run(...)`)와 sync(`app.run_sync(...)`) API를 모두 제공한다. 둘은 같은 엔진을 돌리는 별도 실행기다.
+- **적은 이름이 뜻하는 것**(#21): 모듈은 그 모듈 자신이고, 패키지는 자신과 그 아래의 모든 모듈이다. 이름 순서로 읽으며 `__main__`은 뺀다. `seal()`이 전부 import한다. import할 수 없는 모듈이 있으면 그 이름을 담은 `SealError`다. 앱이 import하지 말아야 할 모듈(테스트)을 담은 패키지는 모듈 단위로 적는다. 일부를 빼는 옵션은 없다. `__init__.py`가 없는 디렉터리는 패키지 아래의 모듈이 아니다. 아무도 적지 않은 모듈의 엔티티, 값, 유스케이스는 앱의 일부가 아니다. 그것을 가리키는 선언은 `SealError`이고, 그런 유스케이스를 실행하거나 그런 엔티티를 쓰면 `UsageError`다.
+- **`seal()`은 기동할 때 한 번 부른다**(#21): seal하지 않은 앱의 `run`은 `UsageError`다. 잘못을 첫 요청이 아니라 앱이 뜰 때 찾기 위해서다. 다시 부르면 같은 `SealedRegistry`를 준다. `seal()`이 import하는 모듈이 다시 `seal()`을 부르면 `SealError`다. 다른 스레드에서 부르면 먼저 부른 쪽을 최대 60초 기다리고, 그래도 끝나지 않으면 지금 import 중인 모듈을 알려 주는 `SealError`가 난다.
+- **커넥션**(#21): `run`과 `run_sync`는 풀을 하나씩 가지며, 첫 실행이 연다. 커넥션을 기다리는 시간은 그 실행의 예산에 든다. `await app.aclose()`는 둘 다 닫고 `app.close()`는 `run_sync`의 것을 닫는다. `async with app:`과 `with app:`도 블록 끝에서, 취소로 끝날 때도, 같은 일을 한다. `run`의 풀은 그것을 연 이벤트 루프의 것이고 그 루프가 끝날 때 닫히므로, 다음 루프에서 앱을 다시 실행할 수 있다. (`asyncio.run`과 달리 태스크를 취소하지 않고 닫은 루프는 커넥션을 가비지 컬렉터에 남긴다.) 같은 시각에 다른 루프에서 실행하면 `UsageError`다. 실행은 커넥션을 최대 30초 기다리고, 예산이 더 짧으면 예산만큼 기다린다. 에러는 마지막 접속 시도가 실패한 이유를 알려 준다. fork된 프로세스는 자기 커넥션을 새로 연다. 그래서 gunicorn 같은 서버가 워커를 fork하기 전에 앱을 seal해도, 이미 사용했어도 괜찮다. `run`에 준 `timeout=`이 유스케이스의 것보다, 유스케이스의 것이 `TxDefaults`보다 앞선다.
+- `replicas=`는 쿼리 경로(#24)와 함께 온다. `app.query`와 `app.read`도 그렇다. 그 전에는 실행할 쿼리 서술이 없다.
 
 ### 4.2 엔티티, 값 객체, 이벤트
 
@@ -1580,7 +1584,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - **Phase 1a - Core execution path**: 순수 유스케이스와 실행 엔진, PostgreSQL 방언, 실행 ID(#9-#22), 그다음 릴리스 파이프라인과 동작하는 0.0.1(#44, #30).
   - 종료 조건: [스파이크 0002](../spikes/0002-use-cases-on-paper.md)의 유스케이스 6(주문 병합, 루트 삭제), 8(계좌 이체, 새 루트 INSERT), 9(프로필 편집)가 PostgreSQL 위 통합 테스트로 로드 배치 1회와 커밋 배치 1회 안에서, 재시도와 실행 ID를 갖춘 SERIALIZABLE로 통과한다.
   - 그것이 막고 있는 구현 이슈보다 먼저: #49와 #51을 위한 타입 스파이크(완료: [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md))와 #9의 비교 결정을 위한 타입 스파이크([스파이크 0008](../spikes/0008-null-comparison-shapes.md)); 결정 #48, #54, #57, #58, #59, #60, #61, #63, #76, #91과 #48, #57, #59, #60의 형태를 위한 별도 타입 스파이크(완료: [스파이크 0007](../spikes/0007-phase-1a-type-shapes.md); 메인테이너가 2026-11-26에 `owns_many`, 새 루트의 owned 자식에 대한 후보 B, `Entity.where`의 필수 술어를 정했다. 첫 번째 후속 ADR인 [ADR-0010](../adr/0010-writes-beyond-set.md)(2026-11-26 수락, `.set` 너머의 쓰기, #57과 #60)은 §4.2-4.4 / 4.6 / 4.8 / 4.12 / 8.2 / 8.3 / 10.7 / 10.12를 바꾸고 1a 종료 조건의 유스케이스 6, 8, 9를 막고 있다. 두 번째인 [ADR-0011](../adr/0011-row-set-loads.md)(2026-11-26 수락됨, #59)은 §4.7과 §8.2의 의존 로드를 바꾸고, 상수 술어를 쓴 부분 `.where` 로드는 유지한다), 그리고 이 결정들이 요구하는 ADR(그중 하나는 #61의 실행 예산); #65 이후의 ADR-0007; #63이 스키마를 고정하기 전에 실행 ID 테이블의 정리 비용(#72). 이 결정들이 구현 이슈에 더하는 것은 각 결정을 따른다.
-  - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. outbox가 들어오기 전(#23)까지 이벤트를 내는 유스케이스는 조용히 버리지 않고 거부한다. 시점(seal 또는 실행)은 #21에서 정한다.
+  - `expected_version`, `VersionMismatch`, owned 자식 변경 시 루트 `version` 증가는 #11, #13, #15, #17에 속한다. outbox가 들어오기 전(#23)까지 이벤트를 내는 유스케이스는 조용히 버리지 않고 거부한다. 거부는 실행할 때 한다(#21). seal은 함수가 무엇을 돌려줄지 볼 수 없기 때문이다.
 - **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27), §9.5 측정(#28), 테스트로서의 문서 예제(#29). 종료 조건: 도입 3단계(§6).
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
@@ -1879,7 +1883,7 @@ ChangeSet
 - 선언은 아무것도 등록하지 않는다. seal 때 `app`이 `App(modules=[...])`의 모듈을 import하고, 그 모듈들이 정의한 선언(엔티티, 값, 이벤트, Repository, 유스케이스, `Module(...)` 선언)으로 불변 `Registry`를 만든다([ADR-0014](../adr/0014-explicit-registry.md)). seal의 순수 검사는 그것을 인자로 받는다.
 - `seal()`은 검증을 모두 통과하면 **불변 `SealedRegistry`**를 만든다. 레지스트리 밖의 클래스는 앱의 일부가 아니다. free-threaded 환경에서도 런타임에 공유되는 메타데이터에 락이 필요 없다.
 - seal 검증 단계: ① 엔티티·관계·제약 해석(지연 어노테이션 평가) → ② 로드 계획 해석·컴파일 → ③ 모듈 경계 → ④ 불변식과 집합 변경 충돌 → ⑤ DTO·`@query` 매핑 → ⑥ (선택) DB 카탈로그와의 drift 비교.
-- 단계가 있는 곳(ADR-0001, ADR-0012): 순수 검사(①, ③, ④, ⑤ 중 SQL이 필요 없는 부분)와 그것이 읽는 `Registry`는 `core/model`에 있다. `app`이 seal을 조립하며 SQL이 필요한 단계(②는 `platina.sql`을 거쳐, ⑥은 껍데기에서)를 돌린 뒤 `SealedRegistry`를 만들고, `SealedRegistry`는 `app`에 있다. 그 고정된 엔티티 메타데이터는 `core/schema`의 것이고 seal된 유스케이스 기록은 `core/plan`의 것이다. `outbox`, `migrate`, `codegen`은 `SealedRegistry`가 아니라 이 부분들을 받는다. 공개 이름은 `platina/__init__.py`가 `core`, `sql`, `app`에서만 재수출한다.
+- 단계가 있는 곳(ADR-0001, ADR-0012): 순수 검사(①, ③, ④, ⑤ 중 SQL이 필요 없는 부분)와 그것이 읽는 `Registry`는 `core/model`에 있다. `app`이 seal을 조립해 `SealedRegistry`를 만들고, `SealedRegistry`는 `app`에 있다. 로드 계획은 seal에서 정해지고, 계획의 SQL 텍스트는 처음 쓸 때 컴파일해 캐시한다(#21). seal이 검사하지 않은 잘못이 거기서 새로 나올 수 없기 때문이다. ⑥단계는 껍데기에서 돈다. 그 고정된 엔티티 메타데이터는 `core/schema`의 것이고 seal된 유스케이스 기록은 `core/plan`의 것이다. `outbox`, `migrate`, `codegen`은 `SealedRegistry`가 아니라 이 부분들을 받는다. 공개 이름은 `platina/__init__.py`가 `core`, `sql`, `app`에서만 재수출한다.
 
 ### 10.10 확장 지점: 명시적 플러그인
 

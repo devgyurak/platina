@@ -67,6 +67,16 @@ class Drivers(Protocol):
 
 
 @contextmanager
+def collecting_nothing() -> Iterator[None]:
+    """No garbage collection in the block, which would close connections that nobody closed."""
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
+@contextmanager
 def open_drivers(variant: Variant) -> Iterator[Drivers]:
     """A ``Drivers`` of ``variant``; every driver it opened is closed on exit."""
     with ExitStack() as stack:
@@ -472,6 +482,22 @@ def kept_after(driver: SessionSource, loses: Statement) -> int:
         assert isinstance(reply, Lost), reply
     with driver.session() as one, driver.session() as other:
         return len(before & {backend_pid(one), backend_pid(other)})
+
+
+def note_failure(source: SessionSource, message: str) -> None:
+    """As if an attempt of the pool to connect had failed some time ago."""
+    driver: Any = source.source if isinstance(source, _AsyncSource) else source
+    driver._connecting.missed(psycopg.OperationalError(message))
+
+
+def why_unavailable(source: SessionSource, max_wait: float) -> str:
+    """What a session that cannot be had says."""
+    try:
+        with source.session(max_wait):
+            pass
+    except SessionUnavailable as error:
+        return error.fault.message
+    raise AssertionError("there was a connection")
 
 
 def seconds_until_unavailable(driver: SessionSource, max_wait: float) -> float:

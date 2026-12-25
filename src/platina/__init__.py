@@ -7,15 +7,17 @@ constraints ``Check``, ``Index`` and ``@invariant`` (design section 4.2, ADR-000
 ADR-0010) - and #13's changes: ``insert``, ``emit``, ``Changes``, ``@step`` and ``chain`` (design
 sections 4.4 and 4.6) - and #94's use cases: ``@usecase`` with its options, ``bind``, ``Now`` and
 ``INJECTED`` (design section 4.5) - and #14's load declarations ``Load`` and ``Profile`` (design
-section 4.7). The rest of the surface (``App``, ...) is sketched in docs/design/design.md section 4
-and lands item by item through the feature loop.
+section 4.7) - and #21's ``App``. The rest of the surface is sketched in docs/design/design.md
+section 4 and lands item by item through the feature loop.
 """
 
+from platina.app import App, Pool, SealedRegistry, TxDefaults
 from platina.core.changes.bound import Bound
 from platina.core.changes.chain import chain
 from platina.core.changes.changes import Changes, StepResult
 from platina.core.changes.types import SetOp
 from platina.core.changes.writes import emit, insert
+from platina.core.engine.result import ConsistencyToken, RunResult
 from platina.core.errors import (
     ChainClosed,
     CheckViolation,
@@ -71,6 +73,7 @@ __all__ = [
     "INJECTED",
     "REPEATABLE_READ",
     "SERIALIZABLE",
+    "App",
     "Bound",
     "ChainClosed",
     "Changes",
@@ -81,6 +84,7 @@ __all__ = [
     "CommitCycle",
     "ConcurrencyError",
     "ConflictingWrites",
+    "ConsistencyToken",
     "DatabaseError",
     "Entity",
     "Finder",
@@ -99,6 +103,7 @@ __all__ = [
     "Owned",
     "OwnedRelation",
     "PlatinaError",
+    "Pool",
     "Profile",
     "Rel",
     "RelColumn",
@@ -107,11 +112,14 @@ __all__ = [
     "Repository",
     "Retry",
     "RetryExhausted",
+    "RunResult",
     "RunTimeout",
     "SealError",
+    "SealedRegistry",
     "SetOp",
     "SourceLocation",
     "StepResult",
+    "TxDefaults",
     "UniqueViolation",
     "UnloadedReference",
     "UsageError",

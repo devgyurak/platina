@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=2c9187d71a18 translation-sha256=c9836135e805 -->
+<!-- i18n: source=README.md source-sha256=b9a4cdc185d1 translation-sha256=7dba3fcd8d84 -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -29,15 +29,16 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 
 ## 상태
 
-**설계 확정, 구현 진행 중.** 엔티티와 유스케이스, 그 변경은 데이터베이스 없이 선언하고 테스트할 수 있다.
-로드와 커밋은 아직 없으므로 위 코드는 목표 문법이며 동작하는 API가 아니다. Platina는 `anyio`와, libpq를
+**만드는 중이며, 릴리스한 것은 없다.** `App`이 PostgreSQL에서 유스케이스를 실행한다. 로드와 쓰기,
+재시도를 포함한 SERIALIZABLE, 비동기와 동기를 모두 지원한다([`tests/market`](tests/market/)이 작은 예제
+애플리케이션이다). 이벤트, 쿼리, 멱등 키, 마이그레이션은 아직 없고, 모든 실행에 필요한 실행 ID 테이블의
+DDL도 아직 제공하지 않는다. 문법은 설계 문서의 것이며 아직 바뀔 수 있다. Platina는 `anyio`와, libpq를
 번들하지 않은 `psycopg[pool]`에 의존한다. 그 옆에 `psycopg[binary]`를 설치하거나 시스템
 libpq 14+를 둔다([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). 실험은
 [`docs/spikes/`](docs/spikes/)에 있고, 그중에는 타입 표면([`docs/spikes/0001-type-surface.md`](docs/spikes/0001-type-surface.md)),
 종이 위에 옮긴 실제 유스케이스 10개([`docs/spikes/0002-use-cases-on-paper.md`](docs/spikes/0002-use-cases-on-paper.md)),
 SSI 동시성([`docs/spikes/0003-ssi-internal-tables.md`](docs/spikes/0003-ssi-internal-tables.md)),
 Alembic 왕복([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alembic-round-trip.md))이 있다.
-설계 문서의 나머지 측정이 프로토타입의 나머지보다 먼저다.
 
 - 설계 문서: [`docs/design/design.md`](docs/design/design.md) (한국어: [`design-KO.md`](docs/design/design-KO.md))
 - 현재 아키텍처: [`docs/architecture.md`](docs/architecture.md)
@@ -47,7 +48,7 @@ Alembic 왕복([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alemb
 
 ## 개발
 
-[uv](https://docs.astral.sh/uv/)가 필요하고, 통합 테스트에는 Docker가 필요하다.
+[uv](https://docs.astral.sh/uv/)가 필요하고, 통합 테스트에는 Docker, free-threaded 테스트에는 시스템 libpq가 필요하다.
 
 ```bash
 uv sync              # 의존성 (libpq는 `binary` 그룹의 psycopg-binary에서)

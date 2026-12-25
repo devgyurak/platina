@@ -1,7 +1,7 @@
 """The run options of ``@usecase``: isolation, retry and the time budget (design 4.6, 8.3).
 
 Plain data, below both the declarations and the engine (ADR-0012). An option that is not stated is
-``None`` and takes the app's default at seal (``TxDefaults``, #21).
+``None`` and takes the app's default when it runs (``TxDefaults``, #21).
 """
 
 import enum

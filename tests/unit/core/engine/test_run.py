@@ -247,6 +247,22 @@ def test_an_event_is_refused_until_events_are_stored():
     assert trace.names == ["Pipeline", "Rollback"]
 
 
+def test_a_row_of_an_entity_outside_the_app_is_refused():
+    # given: imported, not defined, by the app's module
+    given = prepared(
+        "from platina import insert\nfrom tests.support.commits import Node\n"
+        "@usecase\ndef act() -> Changes:\n    return insert(Node())\n",
+        "",
+    )
+    # when
+    trace = replay(given)
+    # then
+    assert isinstance(trace.error, UsageError)
+    assert "Node is not an entity of this app" in str(trace.error)
+    assert "tests.support.commits" in str(trace.error)
+    assert trace.names == ["Pipeline", "Rollback"]
+
+
 def test_rows_that_cannot_be_read_end_the_run():
     # given
     unreadable = CheckViolation("not a date")
@@ -280,6 +296,19 @@ def test_a_deadline_ends_the_run_and_says_where(point, stage, fault, sqlstate):
     assert (error.stage, error.sqlstate, error.budget) == (stage, sqlstate, BUDGET)
     assert not trace.open
     assert not trace.committed
+
+
+def test_a_deadline_without_a_connection_says_why_there_was_none():
+    # given
+    refused = DatabaseError("cannot connect: no such host", sqlstate=None)
+    # when
+    trace = replay(pay(), {0: Late(refused)}, settings=BUDGETED)
+    # then
+    assert isinstance(trace.error, RunTimeout)
+    assert trace.error.__cause__ is refused
+    assert trace.error.sqlstate is None
+    assert "Database: cannot connect: no such host" in str(trace.error)
+    assert "raise `timeout=`" not in str(trace.error)
 
 
 def test_a_deadline_after_a_retry_says_where_the_new_attempt_was():

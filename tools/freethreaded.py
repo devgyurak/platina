@@ -203,7 +203,7 @@ def _is_counter(nodeid: str) -> bool:
     return nodeid.split("::", 1)[0] == COUNTER_TEST
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)  # pluggy keeps plugins in a set
 class Recorder:
     """pytest plugin: records what ``problems_after`` judges."""
 
