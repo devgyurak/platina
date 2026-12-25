@@ -309,6 +309,34 @@ def test_a_load_function_that_returns_other_than_it_declares_is_reported(body, d
     )
 
 
+ROW_SET = "def those(order: Order) -> RowSet[Item]:\n    return "
+MATCHING = f"{ROW_SET}Item.where(Item.order_id == order.id, Item.count > order.count)\n"
+
+
+def test_a_row_set_gives_the_rows_that_match_or_none():
+    # when
+    items = got(_items_after(MATCHING, "those", [item_row(21), item_row(22)]))
+    none = got(_items_after(MATCHING, "those", []))
+    # then
+    assert (numbers_of(items), none) == ([21, 22], ())
+
+
+@pytest.mark.parametrize(
+    ("returned", "got"),
+    [
+        ("[Item.ref(key(21))]", "returned list"),
+        ("None", "returned None"),
+        ("Wallet.where(Wallet.order_id == order.id)", "returned rows of Wallet"),
+    ],
+)
+def test_a_load_function_that_returns_no_row_set_is_reported(returned, got):
+    # when
+    trace = replay(_items_after(f"{ROW_SET}{returned}\n", "those", []))
+    # then
+    assert isinstance(trace.error, UsageError)
+    assert f"those(...), which loads items, {got}, not a row set of Item" in str(trace.error)
+
+
 def test_an_exception_of_a_load_function_leaves_unchanged():
     # given
     before = "def broken(order: Order) -> list[Item]:\n    raise LookupError('mine')\n"
@@ -317,6 +345,18 @@ def test_an_exception_of_a_load_function_leaves_unchanged():
     # then
     assert isinstance(trace.error, LookupError)
     assert trace.names == ["Pipeline", "Rollback"]
+
+
+def test_a_mistake_in_a_load_function_says_what_was_being_loaded():
+    # given
+    before = "def broken(order: Order) -> list[Item]:\n    return Item.where(order.id == None)\n"
+    # when
+    trace = replay(_items_after(before, "broken", []))
+    # then
+    assert isinstance(trace.error, UsageError)
+    assert "  In: broken(...), which loads items\n" in str(trace.error)
+    assert trace.error.usecase is not None
+    assert trace.error.location is not None
 
 
 def _items_after(before, name, rows):

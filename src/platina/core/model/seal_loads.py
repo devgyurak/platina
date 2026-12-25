@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import NoReturn
 
+from platina.core.changes.types import RowSet
 from platina.core.errors import SealError
 from platina.core.expr.nodes import (
     Compare,
@@ -61,6 +62,8 @@ class Rows:
     entity: type[object]
     many: bool
     optional: bool
+    row_set: bool = False
+    """A function returns the condition of the rows, not their refs."""
 
 
 def seal_repositories(registry: Registry, entities: EntityMap, /) -> None:
@@ -374,13 +377,15 @@ class _PlanSeal:
         result = _result(function, label, evaluated, report)
         if result.entity is not rows.entity or result.many is not rows.many:
             report.fail(
-                f"{self._label(one)} is {_written(rows)}, but {label} returns {_written(result)}",
+                f"{self._label(one)} is {_written(rows)}, but {label} returns {_returns(result)}",
                 f"declare the parameter {_expected(result)}",
             )
         if result.many and load.missing_ok:
             report.fail(
                 f'{label} returns several rows and takes missing="none"',
-                "leave out the keys that may have no row, and remove missing=",
+                "remove it: a row set may be empty"
+                if result.row_set
+                else "leave out the keys that may have no row, and remove missing=",
             )
         if not rows.many and not rows.optional and (result.optional or load.missing_ok):
             why = "may return None" if result.optional else 'has missing="none"'
@@ -401,6 +406,7 @@ class _PlanSeal:
             one.name,
             rows.entity,
             rows.many,
+            result.row_set,
             function,
             arguments,
             result.optional,
@@ -576,9 +582,14 @@ def _result(
     entity = _item(rest[0], exactly=False) if len(rest) == 1 and not optional else None
     if entity is not None:
         return Rows(entity, many=True, optional=False)
+    if len(rest) == 1 and not optional and typing.get_origin(rest[0]) is RowSet:
+        (item,) = typing.get_args(rest[0])
+        if annotations.is_entity(item):
+            return Rows(typing.cast(type[object], item), many=True, optional=False, row_set=True)
     report.fail(
         f"{label} returns {inspect.formatannotation(annotation)}, which does not name one entity",
-        "return one ref (`Wallet` or `Wallet | None`) or a list of refs (`list[Variant]`)",
+        "return one ref (`Wallet` or `Wallet | None`), a list of refs (`list[Variant]`) or the "
+        "rows that match (`RowSet[SeatHold]`)",
     )
 
 
@@ -594,6 +605,10 @@ def _written(rows: Rows) -> str:
     if rows.many:
         return f"Sequence[{name}]"
     return f"{name} | None" if rows.optional else name
+
+
+def _returns(result: Rows) -> str:
+    return f"RowSet[{result.entity.__qualname__}]" if result.row_set else _written(result)
 
 
 def _expected(result: Rows) -> str:

@@ -61,6 +61,7 @@ REPOSITORY_NAMES = [
 CHANGE_NAMES = [
     ("Changes", "platina.core.changes.changes"),
     ("StepResult", "platina.core.changes.changes"),
+    ("RowSet", "platina.core.changes.types"),
     ("SetOp", "platina.core.changes.types"),
     ("chain", "platina.core.changes.chain"),
     ("emit", "platina.core.changes.writes"),

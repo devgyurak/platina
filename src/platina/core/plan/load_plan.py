@@ -51,12 +51,14 @@ class WhenLoad:
 
 @dataclass(frozen=True, slots=True)
 class AfterLoad:
-    """``Load.after``: the rows of the refs ``function`` returns for the values of ``arguments``.
-    ``many``: a list, whose order and duplicates the result keeps."""
+    """``Load.after``: the rows of the refs, or of the row set, that ``function`` returns for the
+    values of ``arguments``. ``many``: a list, whose order and duplicates the result keeps;
+    ``row_set``: the rows that match, by key, perhaps none."""
 
     parameter: str
     entity: type[object]
     many: bool
+    row_set: bool
     function: Callable[..., object]
     arguments: tuple[str, ...]
     optional: bool

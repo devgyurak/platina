@@ -127,6 +127,29 @@ def test_loaded_rows_arrive_as_snapshots(driver, database_dsn):
     assert numbers_of(again) == [23, 21]
 
 
+def test_the_rows_of_a_row_set_arrive_by_key_with_their_relations(driver, database_dsn):
+    # given: rows stored in another order
+    given = load_only(
+        "order: Order, some: Annotated[Sequence[Item], "
+        "Load.after(matching).load(Item.allocations)] = INJECTED, "
+        "none: Annotated[Sequence[Item], Load.after(nothing)] = INJECTED, now: Now = INJECTED",
+        "order=Order.ref(key(11))",
+        [],
+        before="def matching(order: Order, now: Now) -> RowSet[Item]:\n"
+        "    return Item.where(Item.order_id == order.id, Item.count >= order.count,\n"
+        "        Item.created_at <= now)\n"
+        "def nothing(order: Order) -> RowSet[Item]:\n"
+        "    return Item.where(Item.count.in_(*[]))\n",
+        names="some, none",
+    )
+    # when
+    run_on(driver, with_tables(database_dsn, given).engine())
+    # then
+    ((some, none),) = given.calls
+    assert (numbers_of(some), none) == ([22, 23], ())
+    assert numbers_of(some[0].allocations) == [32, 31]
+
+
 @pytest.mark.parametrize("settings", [SETTINGS, BUDGETED])
 @pytest.mark.parametrize("run_id", [RUN, CALLER])
 def test_the_keys_the_database_made_and_the_returned_value_come_back(

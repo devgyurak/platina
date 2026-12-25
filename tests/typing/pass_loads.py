@@ -21,6 +21,7 @@ from platina import (
     Profile,
     Rel,
     Repository,
+    RowSet,
     fk,
     many_to_one,
     one_to_many,
@@ -29,7 +30,6 @@ from platina import (
     pk,
     usecase,
 )
-from platina.core.changes.types import RowSet
 from platina.core.model.loads import LoadAfter, LoadFunction, LoadRecursive, LoadWhen
 from platina.core.plan.paths import FilteredPath, LoadPath, NestedPath, RelationSize
 
@@ -98,7 +98,7 @@ def sequence_of(order: Order, now: Now) -> Sequence[Item]:
 
 
 def row_set(order: Order) -> RowSet[Item]:
-    return RowSet()
+    return Item.where(Item.count > order.count)
 
 
 alone = Load()  # the row without its relations
@@ -149,6 +149,8 @@ def declarations() -> None:
     assert_type(Load.after(items_of), LoadAfter[Item])
     assert_type(Load.after(sequence_of), LoadAfter[Item])
     assert_type(Load.after(row_set), LoadAfter[Item])
+    assert_type(Load.after(row_set).load(Item.order), LoadFunction)
+    assert_type(row_set(Order.stub()), RowSet[Item])
     assert_type(Load.after(items_of).load(Item.order, Item.order), LoadFunction)
     assert_type(roles, LoadRecursive)
 

@@ -15,14 +15,9 @@ from typing import Any, Final, Never, TypeIs, TypeVar, cast
 from platina.core.errors import UsageError
 from platina.core.expr.nodes import (
     Aggregate,
-    And,
-    Compare,
-    InValues,
-    IsNull,
     Node,
-    Not,
-    Or,
     Param,
+    columns_read,
     conjunction,
 )
 from platina.core.expr.operand import Expr
@@ -236,7 +231,7 @@ class _Build:
             self._check_field(name, one, outer)
         self._check_groups()
         where = conjunction(given.where)
-        for ref in _refs(where):
+        for ref in columns_read(where):
             self._require(ref, {root, *(join.target for join in joins)})
         node = SelectColumns(
             columns=given.columns,
@@ -355,21 +350,6 @@ class _Build:
 def _is_key(ref: ColumnRef) -> bool:
     layout = layout_of(ref.owner)
     return ref.part is None and layout.names[layout.key] == ref.name
-
-
-def _refs(node: Node) -> list[ColumnRef]:
-    """The columns a condition reads."""
-    match node:
-        case And(parts) | Or(parts):
-            return [ref for part in parts for ref in _refs(part)]
-        case Not(part):
-            return _refs(part)
-        case Compare(_, left, right):
-            return [left, right] if isinstance(right, ColumnRef) else [left]
-        case IsNull(ref) | InValues(ref):
-            return [ref]
-        case _:
-            raise TypeError(f"{type(node).__qualname__} is not a condition of a query")
 
 
 # --------------------------------------------------------------------------- what was given

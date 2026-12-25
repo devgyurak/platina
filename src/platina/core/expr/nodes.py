@@ -129,3 +129,18 @@ def _flattened(parts: Iterable[Node]) -> Iterator[Node]:
             yield from _flattened(part.parts)
         else:
             yield part
+
+
+def columns_read(condition: Node, /) -> list[ColumnRef]:
+    """The columns a condition reads."""
+    match condition:
+        case And(parts) | Or(parts):
+            return [ref for part in parts for ref in columns_read(part)]
+        case Not(part):
+            return columns_read(part)
+        case Compare(_, left, right):
+            return [left, right] if isinstance(right, ColumnRef) else [left]
+        case IsNull(ref) | InValues(ref):
+            return [ref]
+        case _:
+            raise TypeError(f"{type(condition).__qualname__} is not a condition")

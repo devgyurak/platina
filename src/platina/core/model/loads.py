@@ -176,7 +176,8 @@ class Load(_Paths):
     @staticmethod
     def after(function: Callable[..., object], /, *, missing: Missing = "error") -> LoadAfter[Any]:
         """The rows a pure, typed function names from loaded rows and bound values, one load
-        stage after its arguments: one ref or ``None``, or a list of refs. Its arguments are the
+        stage after its arguments: one ref or ``None``, a list of refs, or the row set of
+        ``Entity.where(...)``. Its arguments are the
         use case's parameters of the same names."""
         if not inspect.isfunction(function) or function.__name__ == "<lambda>":
             raise UsageError(

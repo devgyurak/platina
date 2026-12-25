@@ -19,6 +19,7 @@ from tests.support.replay import (
     points,
     points_of,
     replay,
+    row_set,
     tick,
 )
 
@@ -26,6 +27,7 @@ POINTS = points(BUDGETED)
 CALLER_POINTS = points(BUDGETED, CALLER)
 EVENT_POINTS = points_of(BUDGETED, CALLER, eventful(), eventful_and_more())
 TICK_POINTS = points(BUDGETED, CALLER, tick())
+ROW_SET_POINTS = points(BUDGETED, given=row_set())
 
 
 def test_the_points_are_every_statement_of_the_run():
@@ -54,6 +56,20 @@ def test_a_conflict_at_any_statement_ends_in_one_commit(command, at, sqlstate):
     after_commit = (command, at) == POINTS[-1]
     assert trace.committed
     assert trace.attempts() == 2 - after_commit
+
+
+@pytest.mark.parametrize("sqlstate", ["40001", "40P01"])
+@pytest.mark.parametrize(("command", "at"), ROW_SET_POINTS)
+def test_a_retry_asks_the_function_of_a_row_set_again_with_a_later_clock(command, at, sqlstate):
+    # given
+    given = row_set()
+    # when
+    trace = replay(given, {command: Fails(sqlstate, at)}, settings=BUDGETED)
+    # then
+    after_commit = (command, at) == ROW_SET_POINTS[-1]
+    assert_consistent(trace)
+    assert trace.attempts() == 2 - after_commit
+    assert len(set(given.calls)) == len(given.calls) == 2 - (after_commit or command == 0)
 
 
 @pytest.mark.parametrize("committed", [True, False])
