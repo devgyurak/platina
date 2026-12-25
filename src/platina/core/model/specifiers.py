@@ -104,10 +104,12 @@ def embedded[T](*, prefix: str) -> Col[T]:  # pyright: ignore[reportInvalidTypeV
     return Col(FieldSpec("embedded", prefix=prefix))
 
 
-def version_column(*, init: Literal[False] = False) -> Col[int]:
-    """The optimistic-lock version, bumped by the engine (design section 4.6)."""
+def version_column(*, trigger: bool = False, init: Literal[False] = False) -> Col[int]:
+    """The optimistic-lock version, bumped by the engine (design section 4.6). ``trigger=True``
+    for a table that other programs write too: a trigger of the database then bumps it for every
+    ``UPDATE`` that does not, and ``platina migrate`` creates it."""
     del init
-    return Col(FieldSpec("version"))
+    return Col(FieldSpec("version", trigger=trigger))
 
 
 @overload

@@ -2,7 +2,7 @@
 
 import random
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Final
@@ -19,8 +19,8 @@ from platina.core.engine.commands import (
 )
 from platina.core.engine.dialect import CompiledSQL
 from platina.core.engine.run import Sources
+from platina.core.errors import DatabaseError
 from platina.drivers import interface as driver
-from platina.drivers.errors import database_error
 
 _LONGEST: Final = (2**31 - 1) / 1000
 """Seconds PostgreSQL's ``statement_timeout`` can have, almost 25 days. A longer budget is kept by
@@ -61,20 +61,24 @@ class Deadline:
         return with_budget(statements, timedelta(seconds=min(remaining, _LONGEST)))
 
 
-def facts(reply: driver.Reply, usecase: str, deadline: Deadline, /) -> Reply:
+type ErrorOf = Callable[[driver.DatabaseFault], DatabaseError]
+"""The public error for a driver's fault in this run."""
+
+
+def facts(reply: driver.Reply, error_of: ErrorOf, deadline: Deadline, /) -> Reply:
     """The driver's reply as the engine reads it."""
-    results = tuple(_result(one, usecase) for one in reply.results)
+    results = tuple(_result(one, error_of) for one in reply.results)
     match reply:
         case driver.Completed():
             return Ran(results)
         case driver.Failed(fault=fault):
-            error = database_error(fault, usecase=usecase)
+            error = error_of(fault)
             return StatementFailed(results, error, deadline.passed)
         case driver.Lost(fault=fault):
-            return ConnectionLost(results, database_error(fault, usecase=usecase))
+            return ConnectionLost(results, error_of(fault))
 
 
-def _result(one: driver.StatementResult, usecase: str) -> Result:
+def _result(one: driver.StatementResult, error_of: ErrorOf) -> Result:
     if isinstance(one.rows, driver.UnreadableRows):
-        return Result(one.status, database_error(one.rows.fault, usecase=usecase))
+        return Result(one.status, error_of(one.rows.fault))
     return Result(one.status, one.rows)

@@ -43,8 +43,25 @@ class Slots:
         found = [int(index) for index in _SLOT.findall(sql)]
         return Template(_SLOT.sub("%s", sql), tuple((at, self._binds[at]) for at in found))
 
+    def written_out(
+        self, sql: str, values: Sequence[object], literal: Callable[[object], str], /
+    ) -> str:
+        """``sql`` with its values as literals, for a statement that takes no parameters: the
+        driver does not read it, so a ``%`` is not doubled."""
+
+        def value(found: re.Match[str]) -> str:
+            at = int(found[1])
+            return literal(self._binds[at](values[at]))
+
+        return _SLOT.sub(value, sql.replace("%%", "%"))
+
 
 def quoted(name: str, /) -> str:
     """An identifier, always quoted: seal accepts names that are valid only so (``select``,
     ``Users`` beside ``users``). The driver reads a ``%`` even inside quotes."""
-    return '"' + name.replace('"', '""').replace("%", "%%") + '"'
+    return identifier(name).replace("%", "%%")
+
+
+def identifier(name: str, /) -> str:
+    """:func:`quoted` for a statement that takes no parameters."""
+    return '"' + name.replace('"', '""') + '"'

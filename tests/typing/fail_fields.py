@@ -80,6 +80,7 @@ def misuse(
     Code()  # expect-error[reportCallIssue, call-arg]: a specifier without a default leaves the field required (field_specifiers)
     assert Money(amount=Decimal(1)) < Price(amount=Decimal(1))  # expect-error[reportOperatorIssue, operator]: order is per class
     Money(amount=Decimal(1), rate=1)  # expect-error[reportCallIssue, call-arg]: rate is not a field
+    version_column(trigger="yes")  # expect-error[reportArgumentType, arg-type]: trigger= is a bool
     v: Col[str] = version_column()  # expect-error[reportAssignmentType, assignment]: version_column() is a Col[int]
     Money.amount = Decimal(2)  # expect-error[reportAttributeAccessIssue, assignment]: class access is a Column, not assignable
     m.extra = 1  # expect-error[reportAttributeAccessIssue, attr-defined]: a value has no other attributes

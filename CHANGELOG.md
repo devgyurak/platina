@@ -571,6 +571,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - `Changes.returning(v)` gives the caller of a use case a value, such as the ID of a new row, as
   `result.value`; `result.created(Tick)` gives the keys the database made. `c.run(...)` returns the
   value of its step. A run with an idempotency key stores both, and a repeated request gets them.
+- `platina migrate new / up / down / status` with the extra `platina[migrate]` (#25, ADR-0017):
+  Alembic migrations from the declarations, including checks, indexes, two tables that refer to
+  each other and Platina's own tables. `platina.migrate.drift.compare_schema` compares a database
+  with the declarations, also one that another tool migrates.
+- `ForeignKeyViolation`, `UniqueViolation` and `CheckViolation` of a run name the entity and,
+  except for a check, the field, for constraints with the names `platina migrate` gives them.
+- `version_column(trigger=True)`: a database trigger bumps the version for other programs' writes.
 - `examples/quickstart.py`, which `make test-wheel` and CI run with the built wheel installed in an
   empty environment (#30).
 - Integration tests copy their database from a template where several share one, and run in 4

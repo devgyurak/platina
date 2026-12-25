@@ -543,11 +543,18 @@ dependencies = [
     { name = "psycopg", extra = ["pool"] },
 ]
 
+[package.optional-dependencies]
+migrate = [
+    { name = "alembic" },
+    { name = "sqlalchemy" },
+]
+
 [package.dev-dependencies]
 binary = [
     { name = "psycopg", extra = ["binary"] },
 ]
 dev = [
+    { name = "alembic" },
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "mypy" },
@@ -557,6 +564,7 @@ dev = [
     { name = "pytest-xdist" },
     { name = "pyyaml" },
     { name = "ruff" },
+    { name = "sqlalchemy" },
 ]
 spike = [
     { name = "alembic" },
@@ -565,13 +573,17 @@ spike = [
 
 [package.metadata]
 requires-dist = [
+    { name = "alembic", marker = "extra == 'migrate'", specifier = ">=1.19.2" },
     { name = "anyio", specifier = ">=4.8" },
     { name = "psycopg", extras = ["pool"], specifier = ">=3.3" },
+    { name = "sqlalchemy", marker = "extra == 'migrate'", specifier = ">=2.0.44" },
 ]
+provides-extras = ["migrate"]
 
 [package.metadata.requires-dev]
 binary = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3" }]
 dev = [
+    { name = "alembic", specifier = ">=1.19.2" },
     { name = "hypothesis", specifier = ">=6.170" },
     { name = "import-linter", specifier = ">=2.17" },
     { name = "mypy", specifier = ">=1.18" },
@@ -581,10 +593,11 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.17" },
+    { name = "sqlalchemy", specifier = ">=2.0.44" },
 ]
 spike = [
-    { name = "alembic", specifier = ">=1.16" },
-    { name = "sqlalchemy", specifier = ">=2.0" },
+    { name = "alembic", specifier = ">=1.19.2" },
+    { name = "sqlalchemy", specifier = ">=2.0.44" },
 ]
 
 [[package]]

@@ -7,8 +7,8 @@ as a Python-only invariant over those fields (design 8.2 "Marking Python-only in
 lambdas are stored unevaluated: they name columns of classes that may be defined later, and the
 owner of each column is not checked by types (design 8.2 "Where the owner is checked"), so seal
 evaluates and checks them (#9 part E3, maintainer 2026-12-01). An invariant runs at the end of a
-step that writes one of its fields (ADR-0016, ``changes.invariants``); whether a set change may touch its fields is seal stage ④ (#83 / #33). An index's name,
-``unique=`` and a partial index are #25 / #70's.
+step that writes one of its fields (ADR-0016, ``changes.invariants``); whether a set change may touch its fields is seal stage ④ (#83 / #33). An index's name
+is the database's matter (ADR-0017); ``unique=`` and a partial index are #70's.
 """
 
 import functools

@@ -4,6 +4,7 @@ import os
 import threading
 import weakref
 from collections.abc import Callable, Generator, Sequence
+from datetime import timedelta
 from functools import partial
 from types import TracebackType
 from typing import Final, NamedTuple, Self, cast
@@ -18,15 +19,31 @@ from platina.app.registry import SealedRegistry, seal_modules
 from platina.core.changes.bound import Bound, bound_arguments, bound_usecase
 from platina.core.engine.commands import Command, Reply
 from platina.core.engine.result import RunResult
-from platina.core.engine.run import RunId, RunSettings, run_usecase
+from platina.core.engine.run import RunId, run_usecase
 from platina.core.errors import SealError, UsageError
+from platina.drivers.errors import Constraints
 from platina.drivers.psycopg import AsyncPsycopgDriver, SyncPsycopgDriver, is_dsn
 from platina.drivers.psycopg.loop_end import close_with_loop, is_over
 from platina.drivers.shield import shielded
 from platina.runners import drive_async, drive_sync, real_sources
 from platina.sql.dialects.postgresql.compiler import PostgresCompiler
+from platina.sql.dialects.postgresql.ddl import constraints
 
-type _Engine = Generator[Command, Reply, RunResult]
+
+class _Sealed(NamedTuple):
+    registry: SealedRegistry
+    compiler: PostgresCompiler
+    constraints: Constraints
+
+
+class _Run(NamedTuple):
+    """What a runner takes."""
+
+    engine: Generator[Command, Reply, RunResult]
+    usecase: str
+    constraints: Constraints
+    budget: timedelta | None
+
 
 _LONGEST_KEY: Final = 255
 _POOL: Final = Pool()
@@ -64,7 +81,7 @@ class App:
         self._sealing: Final = threading.Lock()
         self._sealer: int | None = None
         self._importing = ""
-        self._sealed: tuple[SealedRegistry, PostgresCompiler] | None = None
+        self._sealed: _Sealed | None = None
 
     def seal(self) -> SealedRegistry:
         """Import the modules and check every declaration; ``SealError`` at the first mistake.
@@ -91,8 +108,9 @@ class App:
                     registry = seal_modules(self._modules, self._imports)
                 finally:
                     self._sealer = None
-                self._sealed = registry, PostgresCompiler(registry.entities)
-            return self._sealed[0]
+                entities = registry.entities
+                self._sealed = _Sealed(registry, PostgresCompiler(entities), constraints(entities))
+            return self._sealed.registry
         finally:
             self._sealing.release()
 
@@ -110,27 +128,25 @@ class App:
         """Run a use case in one transaction and return once it has committed. A second run with
         the same ``idempotency_key`` changes nothing and gets the result of the first.
         ``timeout`` replaces the use case's own budget for this run."""
-        engine, usecase, settings = self._engine(bound, idempotency_key, timeout)
+        engine, usecase, known, budget = self._prepared(bound, idempotency_key, timeout)
         source = await self._pools.for_async()
-        return await drive_async(engine, source, usecase=usecase, budget=settings.budget)
+        return await drive_async(engine, source, usecase=usecase, constraints=known, budget=budget)
 
     def run_sync(
         self, bound: Bound, /, *, idempotency_key: str | None = None, timeout: str | None = None
     ) -> RunResult:
         """:meth:`run` for a caller without an event loop."""
-        engine, usecase, settings = self._engine(bound, idempotency_key, timeout)
+        engine, usecase, known, budget = self._prepared(bound, idempotency_key, timeout)
         source = self._pools.for_sync()
-        return drive_sync(engine, source, usecase=usecase, budget=settings.budget)
+        return drive_sync(engine, source, usecase=usecase, constraints=known, budget=budget)
 
-    def _engine(
-        self, bound: Bound, key: str | None, timeout: str | None
-    ) -> tuple[_Engine, str, RunSettings]:
+    def _prepared(self, bound: Bound, key: str | None, timeout: str | None) -> _Run:
         name = _usecase_of(bound)
         if self._sealed is None:
             raise UsageError(
                 "the app is not sealed", usecase=name, hint="call `app.seal()` once, at startup"
             )
-        registry, compiler = self._sealed
+        registry, compiler, known = self._sealed
         record = registry.usecases.get(name)
         if record is None:
             raise UsageError(
@@ -148,7 +164,7 @@ class App:
             registry.entities,
             compiler,
         )
-        return engine, name, settings
+        return _Run(engine, name, known, settings.budget)
 
     # ------------------------------------------------------------------- the connections
 

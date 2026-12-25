@@ -218,7 +218,8 @@ class Compiler(ABC):
     # ------------------------------------------------------------------- conditions
 
     def condition(self, node: Node, alias: str, slots: Slots, /) -> str:
-        """A condition over the row ``alias``. What it returns can stand beside ``AND``."""
+        """A condition over the row ``alias``, or over the one row of a ``CHECK`` when it is
+        empty. What it returns can stand beside ``AND``."""
         match node:
             case Compare(op, left, Param()):
                 of = self._info(left).type
@@ -266,7 +267,8 @@ class Compiler(ABC):
         return ", ".join(f"{alias}.{quoted(column.name)}" for column in info.columns)
 
     def column(self, ref: ColumnRef, alias: str, /) -> str:
-        return f"{alias}.{quoted(self._info(ref).name)}"
+        name = quoted(self._info(ref).name)
+        return f"{alias}.{name}" if alias else name
 
     def table(self, ref: ColumnRef, /) -> str:
         return quoted(self._entities.entity(ref.owner).table)

@@ -121,6 +121,20 @@ def test_database_error_details_name_the_constraint_and_table(
     assert exc.details == details
 
 
+@pytest.mark.parametrize("sqlstate", ["23505", "23514", "23503", "23P01"])
+def test_database_error_of_a_known_constraint_has_its_entity_and_field(sqlstate):
+    # given
+    failure = fault(sqlstate, constraint="uq__orders__number", table="orders")
+    # when
+    known = database_error(
+        failure, usecase="pay", constraints={"uq__orders__number": (dict, "number")}
+    )
+    unknown = database_error(failure, usecase="pay", constraints={"other": (dict, "number")})
+    # then
+    assert (known.entity, known.field) == (dict, "number")
+    assert (unknown.entity, unknown.field) == (None, None)
+
+
 def test_database_error_renders_no_line_for_the_server_detail_text():
     # given: the cause's text carries "DETAIL:  Key (number)=(42) already exists."
     failure = fault(

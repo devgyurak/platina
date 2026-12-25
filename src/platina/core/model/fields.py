@@ -71,6 +71,7 @@ class FieldSpec:
     generated: Generated | None = None
     target: Callable[[], type[object]] | None = None
     prefix: str | None = None
+    trigger: bool = False
 
 
 type Reader = Callable[[object, str], object]

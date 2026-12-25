@@ -84,7 +84,7 @@ class Order(Entity, table="orders", aggregate_root=True):
         lambda: Item.order_id,  # owned children (ADR-0010)
         order_by=lambda: Item.position,
     )
-    version: Col[int] = version_column()
+    version: Col[int] = version_column(trigger=True)
     created_at: Col[datetime] = column(server_default=server_now())
 
     class Meta:
