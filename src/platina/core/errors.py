@@ -12,6 +12,7 @@ This module is the bottom of the core: it imports nothing from ``platina``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Final, Literal
 
 __all__ = [
@@ -27,9 +28,11 @@ __all__ = [
     "ModuleBoundaryError",
     "MovedSnapshotAccess",
     "NotFound",
+    "OutcomeUnknown",
     "PlatinaError",
     "RelationNotLoaded",
     "RetryExhausted",
+    "RunTimeout",
     "SealError",
     "SourceLocation",
     "UniqueViolation",
@@ -208,6 +211,73 @@ class InvariantViolation(PlatinaError):
             details=details,
         )
         self.invariant: Final = invariant
+
+
+class RunTimeout(PlatinaError):
+    """The run's ``timeout=`` budget ran out (ADR-0008). Nothing was committed, and the run is not
+    retried.
+
+    ``stage`` is where the deadline was seen: ``"load"``, ``"backoff"`` (the last conflict is the
+    ``__cause__``) or ``"commit"``. ``sqlstate`` is ``"57014"`` when the server cancelled a
+    statement, and ``None`` when the deadline passed between two round trips.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        /,
+        *,
+        budget: timedelta,
+        stage: Literal["load", "backoff", "commit"],
+        sqlstate: str | None = None,
+        usecase: str | None = None,
+        entity: type[object] | None = None,
+        field: str | None = None,
+        location: SourceLocation | None = None,
+        hint: str | None = None,
+        details: tuple[tuple[str, str], ...] = (),
+    ) -> None:
+        super().__init__(
+            message,
+            usecase=usecase,
+            entity=entity,
+            field=field,
+            location=location,
+            hint=hint,
+            details=details,
+        )
+        self.budget: Final = budget
+        self.stage: Final = stage
+        self.sqlstate: Final = sqlstate
+
+
+class OutcomeUnknown(PlatinaError):
+    """The connection was lost during the commit, and the database could not be asked afterwards
+    whether it committed. The run ``run_id`` either took effect once or not at all."""
+
+    def __init__(
+        self,
+        message: str,
+        /,
+        *,
+        run_id: str,
+        usecase: str | None = None,
+        entity: type[object] | None = None,
+        field: str | None = None,
+        location: SourceLocation | None = None,
+        hint: str | None = None,
+        details: tuple[tuple[str, str], ...] = (),
+    ) -> None:
+        super().__init__(
+            message,
+            usecase=usecase,
+            entity=entity,
+            field=field,
+            location=location,
+            hint=hint,
+            details=details,
+        )
+        self.run_id: Final = run_id
 
 
 class ConcurrencyError(PlatinaError):

@@ -1,0 +1,396 @@
+"""One ``app.run``: a generator that asks for I/O and decides what its outcome means (design 4.6,
+10.5; ADR-0002, ADR-0008).
+
+It yields a command, is sent the reply and goes on; a runner never throws into it. An attempt is one
+transaction: load the stages, call the use case, write and commit. What ends an attempt early is
+an :class:`_Ended`, decided on after the attempt; any other exception is the caller's and leaves
+through a rollback (a ``StopIteration`` as the cause of the ``RuntimeError`` that Python makes of
+it in a generator). A generator that is closed (the runner was cancelled) asks for nothing more:
+the runner's session ends the transaction.
+"""
+
+from collections.abc import Callable, Generator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from itertools import count
+from typing import Final, Literal
+
+from platina.core.changes.changes import StepResult, record_of
+from platina.core.engine.commands import (
+    Command,
+    CommitBatch,
+    ConnectionLost,
+    DeadlineReached,
+    FreshLsn,
+    Pipeline,
+    Ran,
+    Reply,
+    ResolveClaim,
+    Result,
+    Rollback,
+    Sleep,
+    StatementFailed,
+)
+from platina.core.engine.dialect import CompiledSQL, Dialect
+from platina.core.engine.result import ConsistencyToken, RunResult
+from platina.core.errors import (
+    DatabaseError,
+    OutcomeUnknown,
+    RetryExhausted,
+    RunTimeout,
+    UsageError,
+)
+from platina.core.plan.declared import declarations_shown
+from platina.core.plan.options import Isolation, Retry
+from platina.core.plan.selects import stage_selects
+from platina.core.plan.snapshots import LoadedRows, Table, named_rows, stage_values
+from platina.core.plan.usecases import UsecaseRecord
+from platina.core.planner.commit import plan_commit
+from platina.core.schema.entities import EntityMap
+from platina.core.snapshot.ids import IdSource, installed
+
+RESOLVE_TRIES: Final = 8
+RESOLVE_WAIT: Final = Retry(base_ms=100, cap_ms=5_000)
+"""How a commit of unknown outcome is asked about: long enough for a short failover, and then an
+``OutcomeUnknown`` instead of a run that never ends."""
+
+_CONFLICTS: Final = frozenset({"40001", "40P01"})
+
+
+@dataclass(frozen=True, slots=True)
+class RunId:
+    """``auto``: made for this run, known to nobody else. ``job``: the ID of a job that another
+    worker may have completed."""
+
+    key: str
+    kind: Literal["auto", "job"] = "auto"
+
+
+@dataclass(frozen=True, slots=True)
+class RunSettings:
+    """The options of a run with the app's defaults filled in."""
+
+    isolation: Isolation
+    retry: Retry
+    budget: timedelta | None
+
+
+@dataclass(frozen=True, slots=True)
+class Sources:
+    """What the core may not make itself (ADR-0002): new IDs, the time (aware, UTC) and a random
+    number from 0 up to 1."""
+
+    ids: IdSource
+    clock: Callable[[], datetime]
+    jitter: Callable[[], float]
+
+
+def run_usecase(
+    record: UsecaseRecord,
+    arguments: Mapping[str, object],
+    run_id: RunId,
+    settings: RunSettings,
+    sources: Sources,
+    entities: EntityMap,
+    dialect: Dialect,
+    /,
+) -> Generator[Command, Reply, RunResult]:
+    """Run ``record`` with the bound ``arguments`` until it commits or fails."""
+    return _Run(record, arguments, run_id, settings, sources, entities, dialect).drive()
+
+
+# --------------------------------------------------------------------------- how an attempt ends
+
+
+class _Ended(Exception):
+    """An attempt ended without its result."""
+
+
+class _Conflict(_Ended):
+    """Rolled back; the same run may succeed from the start."""
+
+    def __init__(self, error: DatabaseError) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+class _Deadline(_Ended):
+    def __init__(self, error: DatabaseError | None = None) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+class _Claimed(_Ended):
+    """The run ID is taken: a run with it committed."""
+
+    def __init__(self, error: DatabaseError) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+class _Unknown(_Ended):
+    """The connection was lost before the result of ``COMMIT`` arrived."""
+
+    def __init__(self, error: DatabaseError, events: Sequence[object]) -> None:
+        super().__init__(error)
+        self.error = error
+        self.events = events
+
+
+class _Run:
+    def __init__(
+        self,
+        record: UsecaseRecord,
+        arguments: Mapping[str, object],
+        run_id: RunId,
+        settings: RunSettings,
+        sources: Sources,
+        entities: EntityMap,
+        dialect: Dialect,
+    ) -> None:
+        self._record = record
+        self._arguments = arguments
+        self._run_id = run_id
+        self._settings = settings
+        self._sources = sources
+        self._entities = entities
+        self._dialect = dialect
+        self._stage: Literal["load", "commit"] = "load"
+        self._open = False
+        """Whether the session may have a transaction to roll back."""
+
+    def drive(self) -> Generator[Command, Reply, RunResult]:
+        for attempt in count(1):
+            try:
+                return (yield from self._attempt())
+            except _Ended as end:
+                ended = end
+            except Exception:
+                yield from self._rollback()
+                raise
+            # Outside the ``except``: what is yielded or raised here has its own cause.
+            yield from self._rollback()
+            match ended:
+                case _Claimed(error=error):
+                    if self._run_id.kind == "job":
+                        token = yield from self._fresh_token(None)
+                        return RunResult(self._run_id.key, token, already_done=True)
+                    raise error
+                case _Deadline(error=error):
+                    raise self._timeout(self._stage, error) from error
+                case _Unknown(error=error, events=events):
+                    if (yield from self._committed_after_all(error)):
+                        token = yield from self._fresh_token(None)
+                        if self._run_id.kind == "job":
+                            # Perhaps by another worker, which waited for this one's claim.
+                            return RunResult(self._run_id.key, token, already_done=True)
+                        return RunResult(self._run_id.key, token, events)
+                    self._require_attempts(attempt, error)
+                case _Conflict(error=error):
+                    self._require_attempts(attempt, error)
+                    wait = _backoff(self._settings.retry, attempt, self._sources.jitter())
+                    if isinstance((yield Sleep(wait)), DeadlineReached):
+                        raise self._timeout("backoff", None) from error
+                case _:
+                    raise AssertionError(ended)
+        raise AssertionError("attempts are not limited by the loop")
+
+    # ------------------------------------------------------------------- an attempt
+
+    def _attempt(self) -> Generator[Command, Reply, RunResult]:
+        self._stage = "load"
+        values = yield from self._load()
+        returned = self._invoke(values)
+        self._stage = "commit"
+        return (yield from self._commit(returned))
+
+    def _invoke(self, values: Mapping[str, object]) -> StepResult:
+        arguments = {one.name: values[one.name] for one in self._record.parameters}
+        with installed(self._sources.ids), declarations_shown(self._record):
+            return self._record.invoke(arguments)
+
+    def _load(self) -> Generator[Command, Reply, dict[str, object]]:
+        now = self._sources.clock()
+        injected = {one.name: now for one in self._record.parameters if one.injected == "now"}
+        values = {**self._arguments, **injected}
+        for number, stage in enumerate(self._record.loads.stages):
+            with declarations_shown(self._record):
+                refs = named_rows(self._record, stage, values)
+            selects = stage_selects(stage, refs, self._entities)
+            first = number == 0
+            tables: Sequence[Table] = ()
+            if first or selects:
+                head = (
+                    (self._begin(), *self._budget(), self._dialect.claim(self._run_id.key))
+                    if first
+                    else self._budget()
+                )
+                reads = [self._dialect.read(one.node) for one in selects]
+                reply = yield Pipeline((*head, *reads))
+                results = self._ran(reply, claim_at=len(head) - 1 if first else None)
+                tables = [_rows(result) for result in results[len(head) :]]
+            loaded = LoadedRows.of(selects, tables)
+            values.update(stage_values(self._record, stage, refs, loaded, self._entities))
+        return values
+
+    def _commit(self, returned: StepResult) -> Generator[Command, Reply, RunResult]:
+        changes = record_of(returned)
+        if changes.events:
+            # Until #23 stores them. An event that is lost silently would be worse.
+            raise UsageError(
+                "the use case emitted an event, and this version does not store events yet",
+                usecase=self._record.name,
+                location=self._record.location,
+                hint="return the changes without `emit(...)`",
+            )
+        plan = plan_commit(changes, self._entities)
+        before = (
+            *self._budget(),
+            *(self._dialect.write(statement) for statement in plan.statements),
+            self._dialect.transaction_id(),
+        )
+        commit_at = len(before)
+        reply = yield CommitBatch((*before, self._dialect.commit(), self._dialect.position()))
+        events = tuple(changes.events)
+        if isinstance(reply, ConnectionLost) and len(reply.results) <= commit_at:
+            self._open = False
+            raise _Unknown(reply.error, events)
+        if isinstance(reply, DeadlineReached) or len(reply.results) <= commit_at:
+            self._ran(reply, claim_at=None)
+            raise AssertionError("a round trip that ran has a result for every statement")
+        # COMMIT was answered: the transaction is over, whatever came after it.
+        self._open = False
+        if reply.results[commit_at].status != "COMMIT":
+            raise DatabaseError(
+                f"COMMIT was answered with {reply.results[commit_at].status}: nothing was written",
+                sqlstate=None,
+                usecase=self._record.name,
+            )
+        xid = _text(reply.results[commit_at - 1])
+        if isinstance(reply, Ran):
+            token = ConsistencyToken(xid, _text(reply.results[commit_at + 1]))
+        else:
+            token = yield from self._fresh_token(xid)
+        return RunResult(self._run_id.key, token, events)
+
+    def _ran(self, reply: Reply, *, claim_at: int | None) -> tuple[Result, ...]:
+        """The results of a round trip before ``COMMIT``, or how the attempt ends."""
+        match reply:
+            case Ran(results):
+                self._open = True
+                return results
+            case DeadlineReached():
+                raise _Deadline
+            case ConnectionLost(error=error):
+                # Before COMMIT is sent nothing can have been written.
+                self._open = False
+                raise error
+            case StatementFailed(error=error):
+                self._open = True
+                state = error.sqlstate
+                if state == "23505" and reply.at == claim_at:
+                    raise _Claimed(error)
+                if state in _CONFLICTS or (state == "23505" and self._settings.retry.on_unique):
+                    raise _Conflict(error)
+                if state == "57014" and reply.deadline_passed and self._settings.budget:
+                    raise _Deadline(error)
+                raise error
+
+    # ------------------------------------------------------------------- between attempts
+
+    def _committed_after_all(self, lost: DatabaseError) -> Generator[Command, Reply, bool]:
+        """Whether the lost commit took effect: a second claim of the ID waits for the first
+        transaction to end, and fails if it committed (ADR-0008 Decision 6)."""
+        error = lost
+        for attempt in range(RESOLVE_TRIES):
+            if attempt:
+                wait = _backoff(RESOLVE_WAIT, attempt, self._sources.jitter())
+                yield Sleep(wait, bounded=False)
+            claim = self._dialect.claim(self._run_id.key)
+            reply = yield ResolveClaim((self._begin(), claim))
+            self._open = not isinstance(reply, ConnectionLost)
+            yield from self._rollback()
+            match reply:
+                case Ran():
+                    return False
+                case StatementFailed(error=DatabaseError(sqlstate="23505")) if reply.at == 1:
+                    return True
+                case StatementFailed() | ConnectionLost():
+                    error = reply.error
+                case DeadlineReached():
+                    raise AssertionError("the deadline does not apply to ResolveClaim")
+        raise OutcomeUnknown(
+            "the connection was lost during the commit, and the database could not be asked "
+            "whether it committed",
+            run_id=self._run_id.key,
+            usecase=self._record.name,
+            hint="read the rows it writes before running it again: it took effect once or not at "
+            "all",
+        ) from error
+
+    def _fresh_token(self, xid: str | None) -> Generator[Command, Reply, ConsistencyToken]:
+        """A position not before the commit. The run is committed, so a failure here is not one
+        of the run: the token says that the position is not known."""
+        reply = yield FreshLsn((self._dialect.transaction_id(), self._dialect.position()))
+        if not isinstance(reply, Ran):
+            return ConsistencyToken(xid, None)
+        later, lsn = reply.results
+        return ConsistencyToken(xid if xid is not None else _text(later), _text(lsn))
+
+    def _rollback(self) -> Generator[Command, Reply]:
+        if self._open:
+            self._open = False
+            yield Rollback((self._dialect.rollback(),))
+
+    def _require_attempts(self, attempt: int, error: DatabaseError) -> None:
+        if attempt < self._settings.retry.max_attempts:
+            return
+        raise RetryExhausted(
+            f"the run did not commit in {attempt} attempt(s): other transactions kept "
+            "conflicting with it"
+            if error.sqlstate in _CONFLICTS
+            else f"the run did not commit in {attempt} attempt(s)",
+            usecase=self._record.name,
+            hint="run it again later, or raise `retry=Retry(max_attempts=...)`",
+        ) from error
+
+    def _timeout(
+        self, stage: Literal["load", "backoff", "commit"], error: DatabaseError | None
+    ) -> RunTimeout:
+        budget = self._settings.budget
+        if budget is None:
+            raise AssertionError("a run without a budget has no deadline")
+        return RunTimeout(
+            f"the run's budget of {budget / timedelta(seconds=1):g}s ran out ({stage})",
+            budget=budget,
+            stage=stage,
+            sqlstate=None if error is None else error.sqlstate,
+            usecase=self._record.name,
+            hint="nothing was committed; raise `timeout=`, or load less",
+        )
+
+    # ------------------------------------------------------------------- statements
+
+    def _begin(self) -> CompiledSQL:
+        return self._dialect.begin(self._settings.isolation)
+
+    def _budget(self) -> tuple[CompiledSQL, ...]:
+        return () if self._settings.budget is None else (self._dialect.budget(),)
+
+
+def _rows(result: Result) -> Sequence[tuple[object, ...]]:
+    if isinstance(result.rows, DatabaseError):
+        raise result.rows
+    return result.rows
+
+
+def _text(result: Result) -> str | None:
+    """The one value of a position query, or ``None`` when it could not be read."""
+    return None if isinstance(result.rows, DatabaseError) else str(result.rows[0][0])
+
+
+def _backoff(retry: Retry, attempt: int, jitter: float) -> float:
+    """Seconds to wait after ``attempt``: random up to a limit that doubles (full jitter)."""
+    # The exponent is limited: the cap is reached long before a float would overflow.
+    limit: int = min(retry.cap_ms, retry.base_ms * 2 ** min(attempt - 1, 32))
+    return jitter * limit / 1000

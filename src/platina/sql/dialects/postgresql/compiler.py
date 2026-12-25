@@ -5,7 +5,8 @@ from functools import partial
 from types import MappingProxyType
 from typing import Final
 
-from platina.core.engine.dialect import DialectCapabilities
+from platina.core.engine.dialect import CompiledSQL, DialectCapabilities, RemainingMs
+from platina.core.plan.options import Isolation
 from platina.core.planner.commit import DeleteFrom, DeleteRows, InsertRows, UpdateRows
 from platina.core.schema.entities import ColumnInfo
 from platina.core.schema.mapping import ColumnKind, ColumnType
@@ -20,6 +21,10 @@ CAPABILITIES: Final = DialectCapabilities(
     copy=True,
     ssi=True,
 )
+
+INTERNAL: Final = "platina_internal"
+"""The schema of Platina's own tables (ADR-0009): not a likely name of a role, whose own schema
+comes first on the default ``search_path``. #63 ships the schema and settles the name."""
 
 _TYPES: Final[Mapping[ColumnKind, str]] = MappingProxyType(
     {
@@ -89,6 +94,27 @@ class PostgresCompiler(Compiler):
             return last
         parts = ", ".join(f"d{at} AS ({one})" for at, one in enumerate(others))
         return f"WITH {parts} {last}"
+
+    # ------------------------------------------------------------------- the transaction
+
+    def begin(self, isolation: Isolation, /) -> CompiledSQL:
+        return CompiledSQL(f"BEGIN ISOLATION LEVEL {isolation.value}")
+
+    def budget(self) -> CompiledSQL:
+        return CompiledSQL(
+            "SELECT set_config('statement_timeout', %s, true)", (RemainingMs.REMAINING_MS,)
+        )
+
+    def claim(self, run_id: str, /) -> CompiledSQL:
+        return CompiledSQL(f"INSERT INTO {INTERNAL}.run_claim (id) VALUES (%s)", (run_id,))
+
+    def transaction_id(self) -> CompiledSQL:
+        return CompiledSQL("SELECT pg_current_xact_id()::text")
+
+    def position(self) -> CompiledSQL:
+        """The insert position: the write position can be behind a commit that did not wait for
+        its flush (design 8.4)."""
+        return CompiledSQL("SELECT pg_current_wal_insert_lsn()::text")
 
     def _delete_from(self, target: DeleteFrom, slots: Slots) -> str:
         return (

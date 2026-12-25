@@ -31,6 +31,8 @@ EXCEPTION_NAMES: Final = (
     "CommitCycle",
     "NotFound",
     "InvariantViolation",
+    "RunTimeout",
+    "OutcomeUnknown",
     "ConcurrencyError",
     "RetryExhausted",
     "VersionMismatch",

@@ -68,7 +68,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    `42501` (insufficient privilege, e.g. no `USAGE` on the schema) on **any** internal-table
    statement - the engine knows which statements those are, by position in the round trip - is
    mapped to a `DatabaseError` (SQLSTATE kept) whose message says the internal schema is missing,
-   old or not granted, and whose `hint` names the command to run or the grant needed. The
+   old or not granted, and whose `hint` names the command to run or the grant needed (with #63,
+   which ships the schema and the command; #17 raises the plain `DatabaseError`). The
    application role needs `USAGE` on the schema, `INSERT` on the tables a run writes and `SELECT`
    on `run_result` for the replay path; the apply command prints them. The version comparison
    (shipped version against the version table) is part of `platina check`, which also reports a

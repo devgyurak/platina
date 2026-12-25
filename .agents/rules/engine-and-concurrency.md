@@ -28,7 +28,8 @@ been wrong on paper (design section 9), so prefer a measurement over an argument
    (`IdempotencyKeyReuse`, #58); replayed tokens fetch a fresh LSN. An unknown outcome is
    resolved first by `ResolveClaim` (a claim of the same run ID; not an attempt, not bounded by
    the deadline): `23505` -> the replay path; success -> `Rollback`, then a normal attempt from
-   `BEGIN` and the claim (ADR-0008 Decision 6). Only then may a deadline or the retry limit end
+   `BEGIN` and the claim (ADR-0008 Decision 6); no answer in 8 tries -> `OutcomeUnknown` with the
+   run ID. Only then may a deadline or the retry limit end
    the run.
 3. **Inside SERIALIZABLE, internal tables are INSERT only** (`run_claim`, `run_result`, outbox
    log, job tables, checkpoints): no read, no UPDATE - B-tree leaf-page predicate locks on

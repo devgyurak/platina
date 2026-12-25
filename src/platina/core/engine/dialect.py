@@ -5,10 +5,18 @@ give data, ``Node``s and ``Statement``s, and name no dialect.
 """
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Protocol
 
 from platina.core.expr.nodes import Node
+from platina.core.plan.options import Isolation
 from platina.core.planner.commit import Statement
+
+
+class RemainingMs(Enum):
+    """The parameter a runner replaces with what is left of the budget (``commands.with_budget``)."""
+
+    REMAINING_MS = "REMAINING_MS"
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,3 +54,27 @@ class Dialect(Protocol):
     def write(self, statement: Statement, /) -> CompiledSQL:
         """A statement of a commit plan."""
         ...
+
+    def begin(self, isolation: Isolation, /) -> CompiledSQL: ...
+
+    def budget(self) -> CompiledSQL:
+        """Limit each later statement of the transaction to what is left of the run's budget.
+        Its one parameter is ``REMAINING_MS``."""
+        ...
+
+    def claim(self, run_id: str, /) -> CompiledSQL:
+        """Insert the run ID: a unique violation when a run with it committed. Never a read
+        (design 8.3, the internal-table rule)."""
+        ...
+
+    def transaction_id(self) -> CompiledSQL:
+        """One row with the ID of the current transaction, as text."""
+        ...
+
+    def position(self) -> CompiledSQL:
+        """One row with the log position everything committed so far is before, as text."""
+        ...
+
+    def commit(self) -> CompiledSQL: ...
+
+    def rollback(self) -> CompiledSQL: ...

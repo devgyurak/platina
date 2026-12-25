@@ -28,8 +28,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
     18, `runtime-config-client`). The per-Execute behaviour dates from PostgreSQL 11 (release
     notes: "make statement_timeout apply to each Execute message separately, not to all commands
     before Sync"), and `finish_xact_command` disabling the timer before the commit work is older
-    still; the observations are from 18.6 only, and the PostgreSQL 14-18 integration matrix of
-    #17 pins them. psycopg sends no Sync between
+    still; the observations are from 18.6 only, and the integration tests run on other versions
+    with #38. psycopg sends no Sync between
     pipelined statements (`_pipeline_base.py`, `_enqueue_sync`). Observed: three
     `pg_sleep(0.6)` in one pipeline under `SET LOCAL statement_timeout = '1s'` completed in 1.81 s
     without error; one `pg_sleep(1.2)` got `57014` at 1.00 s.
@@ -104,7 +104,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
      (the async runner's cancel scope; a watchdog calling psycopg's `cancel_safe()` in the sync
      runner) is decided with #17, after pg-researcher has established what psycopg leaves on the
      connection when a pipeline is interrupted. The runner's own deadline is told apart from an
-     outer cancellation, which still propagates.
+     outer cancellation, which still propagates. **#17 (Proposed): there is none for now.** The
+     server-side bound ends a statement before `COMMIT`; an anyio cancel scope was seen to close
+     the connection while the server went on to commit (#17's comment), so it cannot be used.
 3. **One error for both sides.** `RunTimeout` sits directly under `PlatinaError` (a deadline is
    neither a conflict nor a database fault; the client-side deadline has no SQLSTATE). Its own
    fields (ADR-0006): `budget: timedelta`, `stage: Literal["load", "backoff", "commit"]` and
@@ -141,6 +143,17 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
      closes the gap for `RetryExhausted` after a `CommitUnknown` on the last attempt.
    - Decided by the maintainer on 2026-11-26, over continuing in the resolving transaction
      (Alternatives).
+   - **Amended with #17 (Proposed, 2026-12-24): `ResolveClaim` can fail too** - no connection, a
+     server that is starting up, any error but `23505`. It is tried up to 8 times, with waits
+     whose limit doubles from 100 ms to 5 s (full jitter; the deadline does not apply), about 11 s
+     of waiting at most besides the tries themselves. Then the run ends with **`OutcomeUnknown`**, directly under
+     `PlatinaError`, with the run ID as `run_id`. Repeating without a limit would keep a caller
+     waiting as long as the database is down; ending at the first failure would give up during the
+     failover that most often causes the unknown outcome. The numbers are a judgement, not a
+     measurement. A `FreshLsn` that fails is no error: the run is committed, and the token's
+     position is `None`.
+   - For a **job ID**, a `23505` here does not say whose commit it was, because another worker may
+     have waited for the claim: the run is `already_done`.
 7. **No `lock_timeout` option and no retry of `55P03` in Phase 1** (#61; revisit with #64). A user
    who sets `lock_timeout` themselves gets `DatabaseError(55P03)`.
 
@@ -157,7 +170,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - The engine's replay tests inject `DeadlineReached` at every yield point like any database error,
   and the per-statement `CommitBatch` reply with the error before, at and after `COMMIT`; after a
   `CommitUnknown`, no injected deadline may produce `RunTimeout` or `RetryExhausted`.
-- `RunTimeout` is added to `platina.core.errors` with #17; until then 10.12 lists it as decided.
+- `RunTimeout` is in `platina.core.errors` since #17.
 - One `set_config` per round trip inside the pipelines that already exist: no extra round trip.
 - `set_config` at the head of round trip 1 fixes the transaction's snapshot before the claim, so
   a claim that waits on a concurrent run with the same ID does so on a snapshot taken before the
@@ -167,7 +180,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   before `COMMIT` (Decision 2): a connection default no longer cuts a run short inside its
   budget, and an operator who relies on a short default for runs needs a short `timeout=`.
 - If the server stops answering, neither runner can end the run by itself: the server bounds each
-  statement, and interrupting a round trip in flight is #17's (Decision 2). `ResolveClaim` may
+  statement, and a round trip in flight is not interrupted (Decision 2). `ResolveClaim` may
   wait without limit on the earlier transaction (it is unbounded by design, Decision 6).
 - `timeout=` on `app.run` is a run option, not an async-function timeout (ruff `ASYNC109`, spike
   0001 L3): an outer `anyio.fail_after` around `app.run` is a cancellation (rollback unless the
@@ -219,3 +232,6 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   answered and removed.
 - 2026-11-26 - accepted by the maintainer, on the condition that the decisions above (Decisions 2,
   3 and 6) are in the text.
+- 2026-12-24 - amended with #17 (Proposed): `ResolveClaim` is tried up to 8 times and then the run
+  ends with `OutcomeUnknown`; a job's lost commit is `already_done`; no runner interrupts a round
+  trip in flight; the version matrix of the facts is #38's.

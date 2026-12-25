@@ -59,6 +59,8 @@ class AfterLoad:
     many: bool
     function: Callable[..., object]
     arguments: tuple[str, ...]
+    optional: bool
+    """The function may return ``None``."""
     missing_ok: bool
     paths: tuple[RelationLoad, ...]
 

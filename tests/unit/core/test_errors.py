@@ -1,6 +1,7 @@
 """The exception hierarchy of design section 10.12 and its fields and rendering (ADR-0006)."""
 
 import dataclasses
+from datetime import timedelta
 
 import pytest
 
@@ -19,9 +20,11 @@ from platina.core.errors import (
     ModuleBoundaryError,
     MovedSnapshotAccess,
     NotFound,
+    OutcomeUnknown,
     PlatinaError,
     RelationNotLoaded,
     RetryExhausted,
+    RunTimeout,
     SealError,
     SourceLocation,
     UniqueViolation,
@@ -84,6 +87,8 @@ FULL_INSTANCES = [
     CommitCycle("m", entity=Order),
     NotFound("m", usecase="pay", entity=Order),
     InvariantViolation("m", invariant="paid", usecase="pay", entity=Order, hint="h"),
+    RunTimeout("m", budget=timedelta(seconds=2), stage="commit", sqlstate="57014", usecase="pay"),
+    OutcomeUnknown("m", run_id="run-1", usecase="pay", hint="h"),
     ConcurrencyError("m", usecase="pay"),
     RetryExhausted("m", usecase="pay", hint="h"),
     VersionMismatch("m", usecase="edit", entity=Order),
@@ -218,6 +223,8 @@ SECTION_4_13_EXAMPLES = [
         (CommitCycle, UsageError),
         (NotFound, PlatinaError),
         (InvariantViolation, PlatinaError),
+        (RunTimeout, PlatinaError),
+        (OutcomeUnknown, PlatinaError),
         (ConcurrencyError, PlatinaError),
         (RetryExhausted, ConcurrencyError),
         (VersionMismatch, ConcurrencyError),
@@ -623,3 +630,20 @@ def test_an_invariant_violation_names_its_invariant():
     exc = InvariantViolation("Order breaks its invariant paid", invariant="paid", entity=Order)
     # then
     assert (exc.invariant, exc.args) == ("paid", ("Order breaks its invariant paid",))
+
+
+# --------------------------------------------------------------------------- the end of a run
+
+
+def test_a_run_timeout_says_what_ran_out_and_where():
+    # when
+    exc = RunTimeout("m", budget=timedelta(seconds=2), stage="backoff")
+    # then
+    assert (exc.budget, exc.stage, exc.sqlstate) == (timedelta(seconds=2), "backoff", None)
+
+
+def test_an_unknown_outcome_carries_the_run_id():
+    # when
+    exc = OutcomeUnknown("m", run_id="run-1")
+    # then
+    assert (exc.run_id, exc.args) == ("run-1", ("m",))
