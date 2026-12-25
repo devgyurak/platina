@@ -15,7 +15,6 @@ annotations (``tests/support/string_annotations.py`` is the module that has that
 """
 
 import copy
-import re
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
@@ -35,7 +34,6 @@ from platina import (
     version_column,
 )
 from platina.core.errors import UsageError
-from platina.core.expr.pred import Pred
 from platina.core.model.entity import Layout
 from platina.core.snapshot.ids import IdSource, installed
 from tests.support.fields import FreshModule, Money
@@ -238,44 +236,6 @@ def layout_of(cls: type[object]) -> Layout:
     """The layout ``Entity`` recorded for ``cls`` when it was declared."""
     layout: Layout = cls.__dict__["__platina_layout__"]
     return layout
-
-
-# --------------------------------------------------------------------------- pending methods
-
-_ISSUE = re.compile(r"#\d+")
-
-
-def _pending_calls(order: Order) -> dict[str, Callable[[], object]]:
-    return {
-        "ref": lambda: Order.ref(ORDER_KEY),
-        "where": lambda: Order.where(cast(Pred[Order], None)),
-        "stub": Order.stub,
-        "set": order.set,
-        "delete": order.delete,
-    }
-
-
-def pending_message(name: str) -> str:
-    """The ``NotImplementedError`` text of ``Order.<name>`` (called on a loaded order)."""
-    call = _pending_calls(Order.stub())[name]
-    try:
-        call()
-    except NotImplementedError as error:
-        return str(error)
-    raise AssertionError(f"Order.{name} did not raise NotImplementedError")
-
-
-def pending_entity_methods() -> dict[str, str]:
-    """``{name: "#<issue>"}`` for each of the five ``Entity`` methods that still raises
-    ``NotImplementedError`` (ADR-0003, maintainer 2026-11-30)."""
-    pending: dict[str, str] = {}
-    for name, call in _pending_calls(Order.stub()).items():
-        try:
-            call()
-        except NotImplementedError as error:
-            found = _ISSUE.search(str(error))
-            pending[name] = "?" if found is None else found.group()
-    return pending
 
 
 # --------------------------------------------------------------------------- malformed entities

@@ -900,7 +900,7 @@ def test_a_relation_that_was_not_loaded_shows_what_was_declared(parameters, rows
     # then
     assert isinstance(trace.error, RelationNotLoaded)
     assert trace.error.usecase == "shop.usecases.run_act"
-    assert trace.error.details == (("Actual load declaration", declared),)
+    assert trace.error.details[-1] == ("Actual load declaration", declared)
     assert trace.names == ["Pipeline", "Rollback"]
 
 

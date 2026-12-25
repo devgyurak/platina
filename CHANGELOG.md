@@ -614,6 +614,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   database with the declarations, in a project with `migrations` or with `--dsn`. It reports every
   problem at once and exits with 1. A foreign key with `ON DELETE RESTRICT` between rows that one
   statement may delete is one, also where another tool migrates (ADR-0010).
+- Row sets as loads (#83, ADR-0011): `Entity.where(pred, *preds)` describes the rows that match, and
+  a `Load.after` function declared `-> RowSet[E]` (exported) loads them in its stage, by key and
+  perhaps none, with the relations of `Load.after(fn).load(...)`. The parameter is declared
+  `Sequence[E]`. Use cases 3 (coupon) and 5 (seat reservation) of spike 0002 run on PostgreSQL.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

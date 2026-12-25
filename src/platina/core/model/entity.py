@@ -22,19 +22,18 @@ What a new entity holds:
   row gives the relations that were loaded and raises ``RelationNotLoaded`` for the others; on a
   new entity reading one is a ``UsageError``.
 
-``ref`` and ``stub`` build a ref and a loaded snapshot (``stubs``), ``set`` and ``delete`` a
-``Changes``. ``where`` has its final signature, so a field with this name is a type error; until its
-issue delivers it, it raises ``NotImplementedError`` naming the issue (design 10.8).
+``ref`` and ``stub`` build a ref and a loaded snapshot (``stubs``). ``where``, ``set`` and
+``delete`` are methods, so a field with one of these names is a type error (design 10.8).
 """
 
 import annotationlib
 import types
 from collections.abc import Callable
-from typing import Any, Never, Self, cast, dataclass_transform
+from typing import TYPE_CHECKING, Any, Never, Self, cast, dataclass_transform
 from uuid import UUID
 
 from platina.core.changes.changes import Changes
-from platina.core.changes.types import Op, RelOp, RowSet
+from platina.core.changes.types import Op, RelOp, RowSet, build_row_set
 from platina.core.changes.writes import delete_row, set_row
 from platina.core.errors import UsageError
 from platina.core.expr.pred import Pred
@@ -44,7 +43,7 @@ from platina.core.model.constraints import checked_invariants, checked_meta, unp
 from platina.core.model.fields import Col, FieldSpec, column_ref, is_column
 from platina.core.model.instances import column_reader, install_members, relation_reader
 from platina.core.model.kinds import FieldKind
-from platina.core.model.layout import LAYOUT, Layout
+from platina.core.model.layout import LAYOUT, Layout, layout_of
 from platina.core.model.locations import location_of
 from platina.core.model.relations import Owned, Rel, RelationSpec, is_relation_field
 from platina.core.model.specifiers import (
@@ -63,7 +62,6 @@ from platina.core.snapshot.shape import SHAPE, InvariantShape, RelationShape, Ro
 from platina.core.snapshot.storage import STATE
 
 RESERVED = ("ref", "where", "stub", "set", "delete")
-PENDING = types.MappingProxyType({"where": "#83"})
 
 _GENERATED = (
     "__init__",
@@ -121,10 +119,19 @@ class Entity:
         one (design 4.6)."""
         return build_ref(cls, id, expected_version)
 
-    @classmethod
-    def where(cls, pred: Pred[Self], /, *preds: Pred[Self]) -> RowSet[Self]:
-        """The rows of this entity that match every predicate (ADR-0011, #83)."""
-        raise _pending(cls, "where")
+    if TYPE_CHECKING:
+
+        @classmethod
+        def where(cls, pred: Pred[Self], /, *preds: Pred[Self]) -> RowSet[Self]: ...
+
+    else:  # an unpacked list may be empty, which no checker sees
+
+        @classmethod
+        def where(cls, /, *preds):
+            """The rows of this entity that match every predicate, as a description: a
+            ``Load.after`` function returns it to load them (ADR-0011)."""
+            layout_of(cls)  # refuses Entity itself
+            return build_row_set(cls, preds)
 
     @classmethod
     def stub(cls, **fields: object) -> Self:
@@ -142,12 +149,6 @@ class Entity:
         """The change that deletes this loaded row and, for an aggregate root, every row of its
         owned relations, loaded or not (ADR-0010)."""
         return delete_row(self)
-
-
-def _pending(cls: type[object], name: str) -> NotImplementedError:
-    return NotImplementedError(
-        f"{cls.__qualname__}.{name} is not implemented yet; it arrives with {PENDING[name]}"
-    )
 
 
 # --------------------------------------------------------------------------- class creation

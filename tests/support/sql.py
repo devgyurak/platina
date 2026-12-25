@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from platina import Col, Entity, Id, column, embedded, pk, value
+from platina.core.changes.types import RowSet
 from platina.core.engine.dialect import CompiledSQL
 from platina.core.expr.nodes import Node
 from platina.core.expr.refs import ColumnRef
@@ -33,7 +34,7 @@ from platina.drivers.interface import (
 )
 from platina.sql.compiler.text import Slots
 from platina.sql.dialects.postgresql.compiler import PostgresCompiler
-from tests.support.commits import SEALED
+from tests.support.commits import SEALED, key
 from tests.support.loads import ACT, shop
 from tests.support.seal import seal_classes
 from tests.support.statements import BEGIN, COMMIT
@@ -51,6 +52,10 @@ class Shop:
     plan: LoadPlan
     compiler: PostgresCompiler
 
+    def selects_of(self, row_set: RowSet[Any], parameter: str) -> tuple[LoadSelect, ...]:
+        """The statements of stage 2, whose only load is ``parameter``."""
+        return stage_selects(self.plan.stages[1], {parameter: row_set}, self.entities)
+
     def selects(self, refs: Refs, *, stage: int = 1) -> tuple[LoadSelect, ...]:
         loads = self.plan.stages[stage - 1]
         classes = {load.parameter: load.entity for load in loads}
@@ -59,6 +64,18 @@ class Shop:
             for name, rows in refs.items()
         }
         return stage_selects(loads, given, self.entities)
+
+
+def row_set_reads(row_set: str, load: str = "") -> dict[str, CompiledSQL]:
+    """Each statement of a ``Load.after`` that returns ``row_set``, as in :func:`reads`."""
+    sealed = sealed_shop(
+        "order: Order, rows: Annotated[Sequence[Item], LOAD] = INJECTED",
+        before=f"def rows_of(order: Order) -> RowSet[Item]:\n    return {row_set}\n\n"
+        f"LOAD = Load.after(rows_of){load}",
+    )
+    vars(sealed.module)["key"] = key
+    selects = sealed.selects_of(sealed.module.rows_of(None), "rows")
+    return {filled(one): _short(sealed, sealed.compiler.read(one.node)) for one in selects}
 
 
 def sealed_shop(parameters: str, **given: Any) -> Shop:

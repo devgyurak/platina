@@ -6,7 +6,16 @@ from platina.core.engine.dialect import CompiledSQL
 from platina.core.expr.nodes import And, Compare, Param
 from platina.core.expr.refs import ColumnRef
 from platina.core.expr.selects import SelectRows
-from tests.support.sql import ODD, GreedyCompiler, Odd, odd_compiler, reads, sealed_shop
+from tests.support.commits import key
+from tests.support.sql import (
+    ODD,
+    GreedyCompiler,
+    Odd,
+    odd_compiler,
+    reads,
+    row_set_reads,
+    sealed_shop,
+)
 
 FOUND = 'SELECT t.* FROM "orders" AS t WHERE t."id" = %s::uuid'
 
@@ -161,6 +170,27 @@ def test_refs_by_different_columns_are_one_statement():
         'WHERE (t."id" = ANY(%s::uuid[]) OR t."number" = ANY(%s::bigint[]))',
         (["K", "L"], [7]),
     )
+
+
+def test_a_row_set_is_its_predicate_by_key_and_its_relations_follow_in_the_stage():
+    # when
+    found = row_set_reads(
+        "Item.where(Item.order_id == key(1), Item.count.in_(*[]), Item.note.is_null())",
+        ".load(Item.allocations)",
+    )
+    # then
+    where = '"order_id" = %s::uuid AND {0}."count" = ANY(%s::bigint[]) AND {0}."note" IS NULL'
+    values = (key(1), [])
+    assert found == {
+        "rows": CompiledSQL(
+            f'SELECT t.* FROM "items" AS t WHERE t.{where.format("t")} ORDER BY t."id"', values
+        ),
+        "rows.allocations": CompiledSQL(
+            'SELECT t.* FROM "allocations" AS t WHERE t."item_id" IN (SELECT ti."id" '
+            f'FROM "items" AS ti WHERE ti.{where.format("ti")}) ORDER BY t."at", t."id"',
+            values,
+        ),
+    }
 
 
 def test_a_recursive_load_reads_one_step_more_than_allowed():

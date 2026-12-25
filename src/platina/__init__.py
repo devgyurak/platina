@@ -26,7 +26,7 @@ from platina.app import (
 from platina.core.changes.bound import Bound
 from platina.core.changes.chain import chain
 from platina.core.changes.changes import Changes, StepResult
-from platina.core.changes.types import SetOp
+from platina.core.changes.types import RowSet, SetOp
 from platina.core.changes.writes import emit, insert
 from platina.core.engine.journal import Attempt
 from platina.core.engine.result import ConsistencyToken, RunResult
@@ -135,6 +135,7 @@ __all__ = [
     "Repository",
     "Retry",
     "RetryExhausted",
+    "RowSet",
     "RunReport",
     "RunResult",
     "RunTimeout",

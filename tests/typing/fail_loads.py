@@ -12,13 +12,13 @@ from platina import (
     Owned,
     Profile,
     Rel,
+    RowSet,
     fk,
     many_to_one,
     owns_many,
     parent_fk,
     pk,
 )
-from platina.core.changes.types import RowSet
 from platina.core.model.loads import LoadAfter
 
 
@@ -56,7 +56,7 @@ def items_of(order: Order) -> list[Item]:
 
 
 def row_set(order: Order) -> RowSet[Item]:
-    return RowSet()
+    return Item.where(Item.count > order.count)
 
 
 def paths() -> None:
@@ -92,6 +92,8 @@ def declarations() -> None:
     Load.after(user_wallet, missing="no")  # expect-error[reportArgumentType, call-overload]
     Load.after(items_of, missing="none")  # expect-error[reportArgumentType, call-overload]
     Load.after(row_set, missing="none")  # expect-error[reportArgumentType, call-overload]
+    Load.after(row_set).load(Order.user)  # expect-error[reportArgumentType, arg-type]
+    RowSet()  # expect-error[reportCallIssue, call-arg]
     Load.after(user_wallet).load(Order.user)  # expect-error[reportArgumentType, arg-type]
     Load.after(user_wallet).load(Wallet.user_id)  # expect-error[reportArgumentType, arg-type]
     after.load()  # expect-error[reportUnknownMemberType, reportAttributeAccessIssue, attr-defined]

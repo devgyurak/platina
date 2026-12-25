@@ -7,7 +7,9 @@ snapshot: the transaction is at least REPEATABLE READ.
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
+from platina.core.changes.types import RowSet
 from platina.core.expr.nodes import Compare, InValues, Node, Or, Param, conjunction
 from platina.core.expr.refs import ColumnRef
 from platina.core.expr.selects import (
@@ -40,8 +42,12 @@ class LoadSelect:
     node: Node
 
 
+type Named = Mapping[str, Sequence[RefRow] | RowSet[Any]]
+"""The rows each parameter names: by refs, or by the condition of a row set."""
+
+
 def stage_selects(
-    stage: Sequence[ParameterLoad], refs: Mapping[str, Sequence[RefRow]], entities: EntityMap, /
+    stage: Sequence[ParameterLoad], refs: Named, entities: EntityMap, /
 ) -> tuple[LoadSelect, ...]:
     """The statements of ``stage``. ``refs`` has the refs of each parameter the caller or a
     ``Load.after`` names rows for; a parameter without any reads nothing, nor does what continues
@@ -53,7 +59,7 @@ class _Stage:
     def __init__(
         self,
         stage: Sequence[ParameterLoad],
-        refs: Mapping[str, Sequence[RefRow]],
+        refs: Named,
         entities: EntityMap,
     ) -> None:
         self._stage = {load.parameter: load for load in stage}
@@ -66,7 +72,9 @@ class _Stage:
                 case RootLoad(name, entity, _, paths) | AfterLoad(name, entity, paths=paths):
                     rows = self._rows(name)
                     if rows is not None:
-                        yield LoadSelect(name, (), SelectRows(entity, rows, ()))
+                        by_key = isinstance(load, AfterLoad) and load.row_set
+                        order = ((self._key(entity).name,),) if by_key else ()
+                        yield LoadSelect(name, (), SelectRows(entity, rows, order))
                         yield from self._relations(name, (), entity, rows, paths)
                 case WhenLoad(name, _, source, condition, column, equals):
                     rows = self._rows(source)
@@ -87,6 +95,8 @@ class _Stage:
                 return None
             return InSelect(load.column, load.equals, conjunction((source, load.condition)))
         refs = self._refs.get(parameter, ())
+        if isinstance(refs, RowSet):
+            return refs.where
         return _named(refs) if refs else None
 
     # ------------------------------------------------------------------- relations

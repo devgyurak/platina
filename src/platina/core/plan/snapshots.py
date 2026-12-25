@@ -8,8 +8,9 @@ the database answered into a value per parameter. A row that has to exist and do
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, TypeIs, cast
 
+from platina.core.changes.types import RowSet
 from platina.core.errors import DatabaseError, NotFound, UsageError, VersionMismatch
 from platina.core.plan.load_plan import (
     AfterLoad,
@@ -27,7 +28,7 @@ from platina.core.snapshot.partial import CountedRows, ExistingRows, FilteredRow
 from platina.core.snapshot.shape import shape_of
 from platina.core.snapshot.storage import LoadedRow, RefRow, instance_of, state_of
 
-type Refs = Mapping[str, tuple[RefRow, ...]]
+type Refs = Mapping[str, tuple[RefRow, ...] | RowSet[Any]]
 type Table = Sequence[tuple[object, ...]]
 
 
@@ -37,15 +38,27 @@ type Table = Sequence[tuple[object, ...]]
 def named_rows(
     record: UsecaseRecord, stage: Sequence[ParameterLoad], values: Mapping[str, object], /
 ) -> Refs:
-    """The refs of each parameter of ``stage``: the one the caller bound, or those its
-    ``Load.after`` function returns for the values loaded so far."""
-    found: dict[str, tuple[RefRow, ...]] = {}
+    """What names the rows of each parameter of ``stage``: the ref the caller bound, or the refs or
+    the row set its ``Load.after`` function returns for the values loaded so far."""
+    found: dict[str, tuple[RefRow, ...] | RowSet[Any]] = {}
     for load in stage:
         match load:
             case RootLoad(name):
                 found[name] = _bound(record, load, values[name])
-            case AfterLoad(name, _, _, function, arguments):
-                returned = function(**{one: values[one] for one in arguments})
+            case AfterLoad(name, function=function, arguments=arguments):
+                try:
+                    returned = function(**{one: values[one] for one in arguments})
+                except UsageError as error:
+                    called = getattr(function, "__qualname__", "the function")
+                    raise type(error)(
+                        *error.args,
+                        usecase=error.usecase or record.name,
+                        entity=error.entity,
+                        field=error.field,
+                        location=error.location or record.location,
+                        hint=error.hint,
+                        details=(*error.details, ("In", f"{called}(...), which loads {name}")),
+                    ).with_traceback(error.__traceback__) from error.__cause__
                 found[name] = _returned(record, load, returned)
             case WhenLoad() | RecursiveLoad():
                 pass
@@ -67,8 +80,12 @@ def _bound(record: UsecaseRecord, load: RootLoad, value: object) -> tuple[RefRow
     return (ref,)
 
 
-def _returned(record: UsecaseRecord, load: AfterLoad, value: object) -> tuple[RefRow, ...]:
-    """The refs that the function of a ``Load.after`` returned."""
+def _returned(
+    record: UsecaseRecord, load: AfterLoad, value: object
+) -> tuple[RefRow, ...] | RowSet[Any]:
+    """What the function of a ``Load.after`` returned."""
+    if load.row_set:
+        return _row_set(record, load, value)
     if not load.many:
         if value is None and load.optional:
             return ()
@@ -76,6 +93,28 @@ def _returned(record: UsecaseRecord, load: AfterLoad, value: object) -> tuple[Re
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
         raise _no_ref(record, load, _described(value))
     return tuple(_returned_ref(record, load, one) for one in cast("Sequence[object]", value))
+
+
+def _row_set(record: UsecaseRecord, load: AfterLoad, value: object) -> RowSet[Any]:
+    if _is_row_set(value):
+        if value.entity is load.entity:
+            return value
+        got = f"rows of {value.entity.__qualname__}"
+    else:
+        got = _described(value)
+    name = getattr(load.function, "__qualname__", "the function")
+    entity = load.entity.__qualname__
+    raise _usage(
+        record,
+        load,
+        f"{name}(...), which loads {load.parameter}, returned {got}, not a row set of {entity}",
+        f"return `{entity}.where(...)`; for no row, a condition that none matches",
+    )
+
+
+# Takes ``object`` on purpose: a function may return anything.
+def _is_row_set(value: object) -> TypeIs[RowSet[Any]]:
+    return isinstance(value, RowSet)
 
 
 def _returned_ref(record: UsecaseRecord, load: AfterLoad, value: object) -> RefRow:
@@ -159,15 +198,22 @@ class _Builder:
     def value(self, load: ParameterLoad) -> object:
         match load:
             case RootLoad(name):
-                return self._one(load, self._refs[name], missing_ok=False)
+                return self._one(load, self._named(name), missing_ok=False)
             case AfterLoad(name, many=False, missing_ok=missing_ok):
-                return self._one(load, self._refs[name], missing_ok=missing_ok)
+                return self._one(load, self._named(name), missing_ok=missing_ok)
+            case AfterLoad(name, row_set=True):
+                return tuple(self._entities_at(load.entity, (name,), load.paths))
             case AfterLoad(name):
-                return self._several(load, self._refs[name])
+                return self._several(load, self._named(name))
             case WhenLoad():
                 return self._conditional(load)
             case RecursiveLoad():
                 return self._tree(load)
+
+    def _named(self, parameter: str) -> tuple[RefRow, ...]:
+        refs = self._refs[parameter]
+        assert isinstance(refs, tuple)
+        return refs
 
     def _one(
         self, load: RootLoad | AfterLoad, refs: Sequence[RefRow], *, missing_ok: bool

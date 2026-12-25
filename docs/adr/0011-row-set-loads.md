@@ -300,3 +300,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   exactly `Sequence[E]` (the function may return any subtype); duplicates of a list are kept;
   `.load` is written once, by type; `.count()` / `.exists()` stay at the top. The column `match=`
   finds a row by is the primary key or `unique=True`. Same direction.
+- 2026-12-25 - built with #83, no change of direction: a row set is equal and hashed by its entity
+  and its predicates in the order written, and has no truth value.

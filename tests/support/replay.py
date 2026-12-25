@@ -161,6 +161,29 @@ def act(
     )
 
 
+def row_set() -> Prepared:
+    """A second stage that reads the rows a function describes, with the clock; the function notes
+    each of its calls."""
+    return prepared(
+        """
+def late_items(order: Order, now: Now) -> RowSet[Item]:
+    CALLS.append(now)
+    return Item.where(Item.order_id == order.id, Item.created_at < now)
+
+
+@usecase
+def act(
+    order: Order,
+    late: Annotated[Sequence[Item], Load.after(late_items).load(Item.allocations)] = INJECTED,
+    now: Now = INJECTED,
+) -> Changes:
+    return order.set(Order.count.add(len(late)))
+""",
+        "order=Order.ref(key(11))",
+        [[ORDER_ROW], [(key(21), key(11), 1, None, START, 4)], []],
+    )
+
+
 def noting(note: str = "'x'") -> Prepared:
     """An event that needs no order, and nothing else."""
     return prepared(

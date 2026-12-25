@@ -469,7 +469,12 @@ def test_a_declaration_that_does_not_fit_its_parameter_is_refused(parameters, me
         ("def fn(order: Order) -> list[Wallet | User]: ...", "does not name one entity"),
         ("def fn(order: Order) -> list[Wallet | None]: ...", "does not name one entity"),
         ("def fn(order: Order) -> list[Wallet] | None: ...", "does not name one entity"),
-        ("def fn(order: Order) -> RowSet[Wallet]: ...", "does not name one entity"),
+        ("def fn(order: Order) -> RowSet[Entity]: ...", "does not name one entity"),
+        ("def fn(order: Order) -> RowSet[Wallet] | None: ...", "does not name one entity"),
+        (
+            "def fn(order: Order) -> RowSet[Wallet]: ...",
+            "but Load.after(fn) returns RowSet[Wallet]",
+        ),
         ("def fn(order: Order) -> 'Wallet': ...", "quotes a type inside an annotation"),
         ("def fn(order: Order) -> Missing: ...", "an annotation cannot be evaluated"),
         ("def fn(*order: Order) -> Wallet: ...", "which no name binds to"),
@@ -503,8 +508,21 @@ def test_missing_none_does_not_apply_to_several_rows():
     # given
     load = 'Load.after(items_of, missing="none")'
     # when / then
-    with pytest.raises(SealError, match="returns several rows and takes missing="):
+    with pytest.raises(SealError, match="returns several rows and takes missing=") as raised:
         record_of_act(f"order: Order, i: Annotated[Sequence[Item], {load}] = INJECTED")
+    assert raised.value.hint == "leave out the keys that may have no row, and remove missing="
+
+
+def test_missing_none_does_not_apply_to_a_row_set():
+    # given
+    load = 'Load.after(items_where, missing="none")'
+    before = "def items_where(order: Order) -> RowSet[Item]: ..."
+    # when / then
+    with pytest.raises(SealError, match="returns several rows and takes missing=") as raised:
+        record_of_act(
+            f"order: Order, i: Annotated[Sequence[Item], {load}] = INJECTED", before=before
+        )
+    assert raised.value.hint == "remove it: a row set may be empty"
 
 
 # --------------------------------------------------------------------------- repositories
