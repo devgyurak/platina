@@ -13,6 +13,7 @@ from platina.core.schema.mapping import ColumnKind, ColumnType
 from platina.sql.compiler.compiler import Compiler
 from platina.sql.compiler.text import Slots, quoted
 from platina.sql.compiler.values import bound_all
+from platina.sql.dialects.postgresql.internal import INTERNAL
 
 CAPABILITIES: Final = DialectCapabilities(
     update_returning=True,
@@ -21,10 +22,6 @@ CAPABILITIES: Final = DialectCapabilities(
     copy=True,
     ssi=True,
 )
-
-INTERNAL: Final = "platina_internal"
-"""The schema of Platina's own tables (ADR-0009): not a likely name of a role, whose own schema
-comes first on the default ``search_path``. #63 ships the schema and settles the name."""
 
 _TYPES: Final[Mapping[ColumnKind, str]] = MappingProxyType(
     {
