@@ -10,6 +10,7 @@ import socket
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import copy
 from decimal import Decimal
 from functools import partial
 from threading import Barrier, Thread, Timer
@@ -23,8 +24,9 @@ from psycopg.conninfo import make_conninfo
 
 from platina import App, Bound, Id, Pool, RunResult
 from platina.drivers.psycopg import async_, sync_
-from tests.market.models import Account, Address, Item, Order, User
-from tests.market.usecases import AddressInput
+from platina.migrate import apply_internal_schema
+from tests.market.models import Account, Address, Item, Money, Order, User
+from tests.market.usecases import AddressInput, transfer
 from tests.support.commits import key
 from tests.support.drivers import collecting_nothing
 from tests.support.schema import create_tables, store, stored
@@ -58,9 +60,7 @@ class Market:
         self.app = self.another_app()
         self.entities = self.app.seal().entities
         create_tables(dsn, self.entities)
-        with psycopg.connect(dsn) as conn:
-            conn.execute("CREATE SCHEMA platina_internal")
-            conn.execute("CREATE TABLE platina_internal.run_claim (id text PRIMARY KEY)")
+        apply_internal_schema(dsn)
         store(
             dsn,
             self.entities,
@@ -130,6 +130,13 @@ class Market:
             while (found := self.connections()) != expected and monotonic() < end:
                 sleep(0.02)
         return found
+
+    def connected_as(self, dsn: str) -> Market:
+        """The same database through another conninfo."""
+        other = copy(self)
+        other.app = App(dsn=dsn, modules=["tests.market"])
+        other.app.seal()
+        return other
 
     def execute(self, statement: LiteralString) -> None:
         with psycopg.connect(self.dsn) as conn:
@@ -472,6 +479,13 @@ def run_in_two_loops(app: App, bound: Bound) -> None:
     """A run in one event loop, and one in another without closing the app in between."""
     run_in_a_loop(app, bound)
     run_in_a_loop(app, bound)
+
+
+def moving(amount: int, src: int = 41, dst: int = 42) -> Bound:
+    """A transfer between two accounts."""
+    return transfer.bind(
+        src=Account.ref(key(src)), dst=Account.ref(key(dst)), amount=Money(amount=Decimal(amount))
+    )
 
 
 def stored_address(number: int, line1: str, city: str) -> AddressInput:

@@ -20,7 +20,7 @@ from platina import (
     VersionMismatch,
 )
 from platina.drivers.psycopg import async_
-from tests.market.models import Account, Address, Item, Leg, Money, Order, Transfer, User
+from tests.market.models import Address, Item, Leg, Order, Transfer, User
 from tests.market.usecases import (
     AddressInput,
     CannotMerge,
@@ -30,7 +30,6 @@ from tests.market.usecases import (
     ProfilePatch,
     edit_profile,
     merge,
-    transfer,
 )
 from tests.support.cancellation import (
     WAIT_FOR_THE_LOCK,
@@ -49,6 +48,7 @@ from tests.support.market import (
     leave,
     messages_of,
     most_connections,
+    moving,
     round_trips,
     run_ids,
     run_in_a_loop,
@@ -73,14 +73,6 @@ def market(database_dsn):
 
 def merging(src=22, dst=21, user_id=None):
     return merge.bind(src=Order.ref(key(src)), dst=Order.ref(key(dst)), user_id=user_id)
-
-
-def moving(amount, src=41, dst=42):
-    return transfer.bind(
-        src=Account.ref(key(src)),
-        dst=Account.ref(key(dst)),
-        amount=Money(amount=Decimal(amount)),
-    )
 
 
 def editing(patch, version=1):

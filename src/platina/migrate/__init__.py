@@ -1,3 +1,9 @@
-"""Shell, optional extra ``platina[migrate]``: the sealed entity map -> SQLAlchemy ``MetaData``, Alembic,
-drift checks. The only package that may import sqlalchemy/alembic (guard A103).
+"""Shell: schema tooling. ``internal`` creates Platina's own tables and needs no extra (ADR-0009).
+The rest is the optional extra ``platina[migrate]``: the sealed entity map -> SQLAlchemy
+``MetaData``, Alembic, drift checks; the only package that may import sqlalchemy/alembic (guard
+A103), and never from this module.
 """
+
+from platina.migrate.internal import apply_internal_schema, internal_schema_version
+
+__all__ = ["apply_internal_schema", "internal_schema_version"]

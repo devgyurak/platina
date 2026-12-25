@@ -66,12 +66,11 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 3. **No separate startup check.** The first table statement of every run, the claim INSERT,
    already touches an internal table. A `42P01` (undefined table), `42703` (undefined column) or
    `42501` (insufficient privilege, e.g. no `USAGE` on the schema) on **any** internal-table
-   statement - the engine knows which statements those are, by position in the round trip - is
+   statement of an attempt - the engine knows which statements those are, by position in the round trip - is
    mapped to a `DatabaseError` (SQLSTATE kept) whose message says the internal schema is missing,
-   old or not granted, and whose `hint` names the command to run or the grant needed (with #63,
-   which ships the schema and the command; #17 raises the plain `DatabaseError`). The
+   old or not granted, and whose `hint` names the command to run or the grant needed. The
    application role needs `USAGE` on the schema, `INSERT` on the tables a run writes and `SELECT`
-   on `run_result` for the replay path; the apply command prints them. The version comparison
+   on `run_result` for the replay path (Decision 5 says how it gets them). The version comparison
    (shipped version against the version table) is part of `platina check`, which also reports a
    dedicated schema that is the connection's default schema. Whether a database ahead of the
    shipped version is accepted (a rolling deploy) is open (below).
@@ -81,6 +80,36 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    spike 0004 H6) and changing it later is a table rewrite.
    **Answered for the run-ID tables (Proposed, 2026-12-25):** no partitions
    ([spike 0013](../spikes/0013-run-id-table-cleanup.md)). The keys are #63's.
+
+**Amended with #63 (Proposed, 2026-12-24)** - what was open, after spike 0013:
+5. **Names.** The schema is `platina_internal`. The command is `platina internal-schema` with
+   `print`, `apply` and `version`; the function is `platina.migrate.apply_internal_schema(dsn)`.
+   Without `--dsn` the command reads libpq's environment variables, so that no password has to be
+   an argument. `--grant-to ROLE` adds the grants of the role the application connects as:
+   `apply` executes them and `print` writes them with the rest. They are `USAGE` on the schema,
+   `SELECT`, `INSERT` and `DELETE` on the tables of runs (`DELETE` for the cleanup) and `SELECT`
+   on the version. A schema of this name that is already there is used as it is, whoever owns it:
+   a role that may create schemas in the database is trusted.
+6. **No partitions** (spike 0013). A batched `DELETE` of 2,000,000 expired claims took 2 to 4 s
+   beside 400 claims a second, and delayed them by nothing that could be told from noise. `DROP TABLE` of a partition is quicker, but it
+   waits for every open run and every new run waits behind it; `DETACH ... CONCURRENTLY` avoids
+   that and allows no default partition, and then a run whose ID has no partition fails.
+7. **Keys.** `run_claim` is one column, `id text COLLATE "C"`. An automatic run ID is its uuid7,
+   whose order is that of time, so a cleanup deletes a range of the key and needs no column or
+   index for the age. A caller's key is stored as `key:<key>` and a job's ID as `job:<id>`: both
+   sort after every uuid7, and neither can be taken for an ID of another kind. The time in a job's
+   ID is that of the job, which can wait long before it runs, so its claim can be younger than
+   its ID says; it is removed with the job (#32) and not by age. The age of a caller's claim is that of its row in
+   `run_result` (`stored_at`, indexed). `run_result` holds the fingerprint, the result as `jsonb`
+   and the `xid` of the commit, which a replayed token needs.
+8. **Steps.** Each is one `DO` block that looks at the version and raises it, all in one
+   transaction under an advisory lock, so `psql`, another migration tool and `apply` run the same
+   text, any number of times. The text is a `READ COMMITTED` transaction of its own (`BEGIN` to
+   `COMMIT`); a tool that wraps a migration in its transaction takes the steps without these two
+   lines. The version table has one row (`only_row boolean PRIMARY KEY`).
+   A released step is never changed. A later step keeps the release before it working, and what no
+   supported release uses goes in a step after that; so a database ahead of the library is
+   accepted and `apply` leaves it alone.
 
 ## Consequences
 - A core-only install can create and upgrade what `app.run` needs; `platina[migrate]` users keep
@@ -134,3 +163,6 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   Consequences) are in the text; #63 stays open for the items listed there.
 - 2026-12-25 - spike 0013 (#72) answers Decision 4 for `run_claim` and `run_result`: no partitions. For
   the maintainer to accept.
+- 2026-12-24 - amended in place with #63 and spike 0013 (Proposed): Decisions 5-8 settle the names,
+  partitioning, the keys, the steps and "one release ahead". The Alembic operation and the refusal
+  to autogenerate are #25's, `platina check` is #26's.

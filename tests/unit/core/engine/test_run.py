@@ -197,6 +197,27 @@ def test_any_other_error_is_raised_as_it_is_after_a_rollback(point, sqlstate):
     assert trace.names == [*HAPPY[: point + 1], "Rollback"]
 
 
+@pytest.mark.parametrize(
+    ("sqlstate", "hint"),
+    [
+        ("42P01", "`platina internal-schema apply` creates"),
+        ("42703", "`platina internal-schema apply` creates"),
+        ("42501", "--grant-to <this role>"),
+    ],
+)
+def test_platina_s_own_tables_are_named_when_the_claim_cannot_use_them(sqlstate, hint):
+    # when
+    trace = replay(pay(), {0: Fails(sqlstate, at=1)})
+    # then
+    error = trace.error
+    assert isinstance(error, DatabaseError)
+    assert (error.sqlstate, error.usecase) == (sqlstate, "shop.usecases.run_act")
+    assert "Platina's own tables" in str(error)
+    assert hint in str(error.hint)
+    assert isinstance(error.__cause__, DatabaseError)
+    assert str(error.__cause__.args[0]) in str(error)
+
+
 @pytest.mark.parametrize("point", [0, 1])
 def test_a_connection_lost_before_the_commit_batch_wrote_nothing(point):
     # when

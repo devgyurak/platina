@@ -559,6 +559,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   pass on PostgreSQL (`tests/market`). A closed app, or an event loop that ends as `asyncio.run` ends it, leaves no connection
   on the server; a forked process opens its own; a run that got no connection says why. `import
   platina` now imports psycopg, so it needs a libpq.
+- Platina's own tables (#63, ADR-0009): `platina internal-schema apply` creates and upgrades them,
+  `print` writes the SQL for another tool and `version` compares; `apply_internal_schema(dsn)` in
+  `platina.migrate` is the same as a function. A run on a database without them is a
+  `DatabaseError` that names the command, or the missing grant.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

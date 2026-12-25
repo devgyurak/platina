@@ -55,6 +55,9 @@ RESOLVE_WAIT: Final = Retry(base_ms=100, cap_ms=5_000)
 """How a commit of unknown outcome is asked about: long enough for a short failover, and then an
 ``OutcomeUnknown`` instead of a run that never ends."""
 
+_NO_INTERNAL_TABLE: Final = frozenset({"42P01", "42703", "42501"})
+"""A table or column that is not there, or that this role may not use."""
+
 _CONFLICTS: Final = frozenset({"40001", "40P01"})
 
 
@@ -310,6 +313,8 @@ class _Run:
                     raise _Conflict(error)
                 if state == "57014" and reply.deadline_passed and self._settings.budget:
                     raise _Deadline(error)
+                if reply.at == claim_at and state in _NO_INTERNAL_TABLE:
+                    raise _no_internal_table(error, self._record.name) from error
                 raise error
 
     # ------------------------------------------------------------------- between attempts
@@ -414,3 +419,16 @@ def _backoff(retry: Retry, attempt: int, jitter: float) -> float:
     # The exponent is limited: the cap is reached long before a float would overflow.
     limit: int = min(retry.cap_ms, retry.base_ms * 2 ** min(attempt - 1, 32))
     return jitter * limit / 1000
+
+
+def _no_internal_table(error: DatabaseError, usecase: str) -> DatabaseError:
+    """Every run writes its ID first, so this is where a missing step shows (ADR-0009)."""
+    if error.sqlstate == "42501":
+        message = "this role may not use Platina's own tables"
+        hint = "as their owner: `platina internal-schema apply --grant-to <this role>`"
+    else:
+        message = "Platina's own tables are missing from this database, or older than this release"
+        hint = "`platina internal-schema apply` creates and upgrades them"
+    return DatabaseError(
+        f"{message}: {error.args[0]}", sqlstate=error.sqlstate, usecase=usecase, hint=hint
+    )
