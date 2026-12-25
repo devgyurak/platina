@@ -33,6 +33,7 @@ from tests.support.drivers import (
     kept_after,
     leave_after_the_backend_died,
     lose_a_connection,
+    note_failure,
     pool_warnings,
     register_upper_text,
     renewed_between_two_losses,
@@ -41,6 +42,7 @@ from tests.support.drivers import (
     session_pid,
     terminated_sessions,
     upper_text_adapters,
+    why_unavailable,
 )
 from tests.support.network import network_to
 from tests.support.statements import BEGIN, SQL, TERMINATE_OWN_BACKEND, insert_item
@@ -376,3 +378,14 @@ def test_connections_lent_before_the_pool_was_renewed_do_not_renew_it_again(driv
     fresh, lent = renewed_between_two_losses(source, database_dsn)
     # then: the connection made after the first loss is still in the pool
     assert fresh in lent
+
+
+def test_an_old_failure_to_connect_is_not_why_the_pool_is_empty(drivers, database_dsn):
+    # given: the pool has connected again since
+    source = drivers.open(database_dsn, max_size=1)
+    note_failure(source, "yesterday")
+    # when
+    with source.session():
+        message = why_unavailable(source, 0.05)
+    # then
+    assert "yesterday" not in message

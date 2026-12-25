@@ -191,6 +191,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    psycopg, that change installs a system libpq in the free-threaded job instead of importing the
    driver lazily; the sync runner on 3.14t stays unsupported (design 8.6). Pipeline mode needs
    client libpq 14+ (design 6).
+   **#21 (2026-12-24):** done as decided: `import platina` imports the driver, and the
+   free-threaded job installs `libpq5`.
 9. **One internal exception outside the hierarchy.** Failing to get a connection at all (pool
    closed or timed out, connection refused) raises `SessionUnavailable(fault)` from `session()` and
    from opening the driver. It is not a `PlatinaError` and never reaches users: whoever opens the

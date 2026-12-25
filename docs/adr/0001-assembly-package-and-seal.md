@@ -26,9 +26,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - **Seal is split by purity:** `core/model` (the declarations, ADR-0012) keeps the pure checks
   that need no SQL (entities, relations, constraints, module boundaries, invariant-vs-set-change
   conflicts, projection keys) and the `Registry` (ADR-0014); `app` orchestrates seal: core checks ->
-  load-plan compilation through `platina.sql` -> optional catalog drift check (shell) -> the
-  immutable `SealedRegistry`, which lives in `app`. Its frozen entity metadata is `core/schema`'s
-  and its sealed use-case records are `core/plan`'s, so the packages below `app` receive those
+  load-plan compilation through `platina.sql` (amended with #21, below) -> optional catalog drift
+  check (shell) -> the immutable `SealedRegistry`, which lives in `app`. Its frozen entity metadata is
+  `core/schema`'s and its sealed use-case records are `core/plan`'s, so the packages below `app` receive those
   parts, never the `SealedRegistry` (ADR-0012).
 - **`outbox` receives the executor; it never imports `runners`.** `outbox` declares a small
   Protocol for "execute this bound use case under this run ID and return the result"; `app`
@@ -73,3 +73,10 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   metadata), and the `SealedRegistry` is placed in `app`. The split by purity is unchanged.
 - 2026-12-01 - amended in place after ADR-0014: `core/model` holds the `Registry`, an explicit
   object seal builds from the app's modules, not a mutable registry. Same direction.
+- 2026-12-24 - #21 built `App`, `seal`, `run` and `run_sync`; `query` and `read` come with the
+  query descriptions of #24.
+- 2026-12-25 - amended in place with #21, for the maintainer to accept: **seal does not compile
+  SQL.** Seal resolves every load plan, and that is where a mistake of the user can be; the compiler
+  turns a resolved plan into text and cannot refuse one. The text is made at a statement's first use
+  and cached. Compiling at seal would make starting an app slower by the statements it never uses, and
+  find nothing more. If the compiler ever refuses a plan, that check belongs to seal.

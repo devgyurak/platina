@@ -1,4 +1,9 @@
-"""Assembly point (ADR-0001): ``App`` (configuration and registry), ``seal()``
-orchestration (core validation, then load-plan compilation through ``platina.sql``) and the
-``run`` / ``query`` entry points that hand engine generators to the runners.
+"""Assembly point (ADR-0001): ``App``, its configuration, seal and the runs that hand an engine
+to the runners.
 """
+
+from platina.app.application import App
+from platina.app.config import Pool, TxDefaults
+from platina.app.registry import SealedRegistry
+
+__all__ = ["App", "Pool", "SealedRegistry", "TxDefaults"]

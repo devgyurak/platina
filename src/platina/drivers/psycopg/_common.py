@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, LiteralString
 
 import psycopg
 from psycopg import errors, pq
 from psycopg.adapt import AdaptersMap
+from psycopg.conninfo import conninfo_to_dict
 
 from platina.drivers.interface import (
     Completed,
@@ -114,6 +115,40 @@ def any_fault_of(error: Exception) -> DatabaseFault:
         schema=None,
         cause=error.with_traceback(None),
     )
+
+
+def is_dsn(given: object, /) -> bool:
+    """Whether ``given`` is a connection string that libpq can read. Nothing is connected."""
+    if not isinstance(given, str):
+        return False
+    try:
+        conninfo_to_dict(given)
+    except psycopg.Error:
+        return False
+    return True
+
+
+class Connecting:
+    """Why the last attempt of a pool to connect failed; ``None`` once one succeeds. The pool tries
+    in the background and only logs it."""
+
+    def __init__(self) -> None:
+        self.failed: psycopg.Error | None = None
+
+    def done(self) -> None:
+        self.failed = None
+
+    def missed(self, error: psycopg.Error) -> None:
+        self.failed = error.with_traceback(None)
+
+
+def no_connection(waited: psycopg.Error, last: psycopg.Error | None, /) -> DatabaseFault:
+    """The fault of a session that could not be opened: why the last attempt to connect failed,
+    when one did, because the pool only says that nobody got a connection in time."""
+    if last is None:
+        return fault_of(waited)
+    waited.__cause__ = last
+    return replace(fault_of(last), message=f"cannot connect: {str(last).strip()}", cause=waited)
 
 
 SESSION_SETTINGS: Final = (

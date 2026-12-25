@@ -28,9 +28,11 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 
 ## Status
 
-**Design settled, implementation under way.** Entities, use cases and their changes can be declared
-and tested without a database; nothing loads or commits yet, so the code above is the target
-syntax, not a working API. Platina depends on `anyio` and on `psycopg[pool]` without a
+**Under construction; nothing is released.** `App` runs use cases on PostgreSQL: loads, writes,
+SERIALIZABLE with retries, async and sync ([`tests/market`](tests/market/) is a small
+application). Events, queries, idempotency keys and migrations are not built yet, and the table
+of run IDs that every run needs has no shipped DDL so far. The syntax is that of the design
+document; it can still change. Platina depends on `anyio` and on `psycopg[pool]` without a
 bundled libpq: install `psycopg[binary]` next to it, or a system libpq 14+
 ([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). The experiments are in
 [`docs/spikes/`](docs/spikes/), among them the type surface
@@ -38,8 +40,7 @@ bundled libpq: install `psycopg[binary]` next to it, or a system libpq 14+
 paper ([`docs/spikes/0002-use-cases-on-paper.md`](docs/spikes/0002-use-cases-on-paper.md)), SSI
 concurrency ([`docs/spikes/0003-ssi-internal-tables.md`](docs/spikes/0003-ssi-internal-tables.md))
 and the Alembic round trip
-([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alembic-round-trip.md)); the remaining
-measurements of the design document come before the rest of the prototype.
+([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alembic-round-trip.md)).
 
 - Design document: [`docs/design/design.md`](docs/design/design.md)
 - Current architecture: [`docs/architecture.md`](docs/architecture.md)
@@ -49,7 +50,7 @@ measurements of the design document come before the rest of the prototype.
 
 ## Development
 
-Requires [uv](https://docs.astral.sh/uv/) and, for integration tests, Docker.
+Requires [uv](https://docs.astral.sh/uv/) and, for integration tests, Docker; the free-threaded tests need a system libpq.
 
 ```bash
 uv sync              # dependencies (libpq from psycopg-binary, the `binary` group)

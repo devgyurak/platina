@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from functools import partial
 from time import monotonic
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 import psycopg
 from psycopg import Cursor
@@ -34,11 +34,13 @@ from platina.drivers.psycopg._common import (
     IN_TRANSACTION,
     SESSION_SETTINGS,
     Abandon,
+    Connecting,
     Propagate,
     any_fault_of,
     connection_kwargs,
     copy_query_of,
     fault_of,
+    no_connection,
     query_of,
     unclean,
     verdict,
@@ -51,9 +53,10 @@ class SyncPsycopgDriver:
     """A pool of autocommit connections; ``session()`` lends one out.
 
     Use as ``with SyncPsycopgDriver(dsn) as driver:``, which opens the pool (waiting for
-    ``min_size`` connections, at most ``timeout`` seconds) and closes it on exit. ``timeout`` also
-    bounds each ``session()``'s wait for a connection; ``max_size`` defaults to ``min_size``. ``adapters`` is copied when the driver is
-    built: what is registered on it later is not seen.
+    ``min_size`` connections, at most ``timeout`` seconds) and closes it on exit; ``start()`` and
+    ``close()`` do the same without the wait. ``timeout`` also bounds each ``session()``'s wait
+    for a connection; ``max_size`` defaults to ``min_size``. ``adapters`` is copied when the driver
+    is built: what is registered on it later is not seen.
     """
 
     def __init__(
@@ -66,9 +69,10 @@ class SyncPsycopgDriver:
         timeout: float = 30.0,
     ) -> None:
         self._timeout = timeout
+        self._connecting = Connecting()
         self._pool: ConnectionPool[PlainConnection] = ConnectionPool(
             conninfo,
-            connection_class=PlainConnection,
+            connection_class=_reporting(self._connecting),
             min_size=min_size,
             max_size=max_size,
             kwargs=connection_kwargs(adapters),
@@ -85,7 +89,7 @@ class SyncPsycopgDriver:
         except BaseException as e:
             self._pool.close()  # an interrupted open would leave the pool connecting
             if isinstance(e, psycopg.Error):
-                raise SessionUnavailable(fault_of(e)) from e
+                raise SessionUnavailable(no_connection(e, self._connecting.failed)) from e
             raise
         return self
 
@@ -95,7 +99,20 @@ class SyncPsycopgDriver:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        self._pool.close()
+        self.close()
+
+    def start(self) -> None:
+        """Open the pool without waiting for a connection: the first ``session()`` waits."""
+        self._pool.open(wait=False)
+
+    def close(self) -> None:
+        """Close the pool. A connection that is lent is closed when it comes back."""
+        with unshielded():
+            self._pool.close()
+
+    def drain(self) -> None:
+        """Close the idle connections; the pool opens others for them, unless it is closed next."""
+        self._pool.drain()
 
     @contextmanager
     def session(self, max_wait: float | None = None, /) -> Generator[Session]:
@@ -104,7 +121,8 @@ class SyncPsycopgDriver:
         try:
             conn = self._pool.getconn(limit)
         except psycopg.Error as e:
-            raise SessionUnavailable(fault_of(e)) from e
+            raise SessionUnavailable(no_connection(e, self._connecting.failed)) from e
+        self._connecting.done()  # an older failure is not why the next session gets none
         session, lent_at = _SyncPsycopgSession(conn), monotonic()
         try:
             yield session
@@ -115,7 +133,7 @@ class SyncPsycopgDriver:
                         # After a failover the idle ones are gone too. Not ``pool.check()``, which
                         # asks each of them and waits as long as the network takes to answer.
                         self._drained_at = monotonic()
-                        self._pool.drain()
+                        self.drain()
                 finally:
                     _release(self._pool, conn)
 
@@ -217,6 +235,21 @@ def _rows(cursor: Cursor[TupleRow]) -> tuple[tuple[object, ...], ...] | Unreadab
         return tuple(cursor.fetchall())
     except Exception as e:  # a loader runs after the statement ran: report, never raise
         return UnreadableRows(any_fault_of(e))
+
+
+def _reporting(connecting: Connecting) -> type[PlainConnection]:
+    class Reporting(PlainConnection):
+        @classmethod
+        def connect(cls, *args: Any, **kwargs: Any) -> Self:
+            try:
+                conn = super().connect(*args, **kwargs)
+            except psycopg.Error as e:
+                connecting.missed(e)
+                raise
+            connecting.done()
+            return conn
+
+    return Reporting
 
 
 def _configure(conn: PlainConnection) -> None:

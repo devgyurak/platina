@@ -16,6 +16,7 @@ from itertools import count
 from typing import Final, Literal
 
 from platina.core.changes.changes import StepResult, record_of
+from platina.core.changes.record import Record
 from platina.core.engine.commands import (
     Command,
     CommitBatch,
@@ -243,6 +244,7 @@ class _Run:
                 location=self._record.location,
                 hint="return the changes without `emit(...)`",
             )
+        self._refuse_strangers(changes)
         plan = plan_commit(changes, self._entities)
         before = (
             *self._budget(),
@@ -273,14 +275,28 @@ class _Run:
             token = yield from self._fresh_token(xid)
         return RunResult(self._run_id.key, token, events)
 
+    def _refuse_strangers(self, changes: Record) -> None:
+        """A class outside the app's modules has no checked table (ADR-0014)."""
+        known = {info.cls for info in self._entities.entities}
+        for write in changes.writes:
+            entity = type(write.row)
+            if entity not in known:
+                raise UsageError(
+                    f"{entity.__qualname__} is not an entity of this app",
+                    usecase=self._record.name,
+                    entity=entity,
+                    location=self._record.location,
+                    hint=f"list its module, {entity.__module__}, in `App(modules=[...])`",
+                )
+
     def _ran(self, reply: Reply, *, claim_at: int | None) -> tuple[Result, ...]:
         """The results of a round trip before ``COMMIT``, or how the attempt ends."""
         match reply:
             case Ran(results):
                 self._open = True
                 return results
-            case DeadlineReached():
-                raise _Deadline
+            case DeadlineReached(error=error):
+                raise _Deadline(error)
             case ConnectionLost(error=error):
                 # Before COMMIT is sent nothing can have been written.
                 self._open = False
@@ -360,13 +376,17 @@ class _Run:
         budget = self._settings.budget
         if budget is None:
             raise AssertionError("a run without a budget has no deadline")
+        cut = error is None or error.sqlstate == "57014"
         return RunTimeout(
             f"the run's budget of {budget / timedelta(seconds=1):g}s ran out ({stage})",
             budget=budget,
             stage=stage,
-            sqlstate=None if error is None else error.sqlstate,
+            sqlstate="57014" if cut and error is not None else None,
             usecase=self._record.name,
-            hint="nothing was committed; raise `timeout=`, or load less",
+            details=() if cut or error is None else (("Database", str(error.args[0])),),
+            hint="nothing was committed; raise `timeout=`, or load less"
+            if cut
+            else "nothing was committed: the run got no connection to the database in that time",
         )
 
     # ------------------------------------------------------------------- statements

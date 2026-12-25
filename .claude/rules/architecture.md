@@ -44,8 +44,8 @@ core                                  sans-I/O: model, engine, planner, plan, ch
 - **Drivers**: only `platina.drivers.psycopg` imports `psycopg` / `psycopg_pool` (A102). Everything
   above talks to the Protocols of `platina.drivers.interface`, split by capability (design section
   10.2, the Ecto lesson), and gets replies as data, never psycopg exceptions (ADR-0013). The
-  contract and the SQLSTATE mapping import no psycopg, so unit tests run without libpq (the
-  free-threaded job has none).
+  contract and the SQLSTATE mapping import no psycopg; `import platina` does, through `app`, so
+  the free-threaded job installs a system libpq.
 - **Schema tooling**: only `platina.migrate` imports `sqlalchemy` / `alembic` (A103); the runtime
   never needs the `platina[migrate]` extra (design section 8.5).
 - **Async runtime**: the shell writes against **anyio**; `asyncio` / `trio` / `uvloop` are not

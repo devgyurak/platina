@@ -125,7 +125,10 @@ class ConnectionLost:
 
 @dataclass(frozen=True, slots=True)
 class DeadlineReached:
-    """The deadline had passed before the command, which was not begun."""
+    """The deadline had passed before the command, which was not begun. ``error`` is what kept a
+    connection from being opened in that time."""
+
+    error: DatabaseError | None = None
 
 
 type Reply = Ran | StatementFailed | ConnectionLost | DeadlineReached

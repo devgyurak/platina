@@ -280,16 +280,22 @@ def test_no_connection_with_time_left_is_a_lost_connection(variant):
     assert isinstance(asked.replies[0], ConnectionLost)
 
 
-@pytest.mark.parametrize("opens", [[SessionUnavailable(GONE)], [None]], ids=["none", "too late"])
+@pytest.mark.parametrize(
+    ("opens", "error"),
+    [([SessionUnavailable(GONE)], GONE.message), ([None], None)],
+    ids=["none", "too late"],
+)
 @both
-def test_a_wait_for_a_connection_that_took_the_rest_is_the_deadline(variant, opens):
+def test_a_wait_for_a_connection_that_took_the_rest_is_the_deadline(variant, opens, error):
     # given: the wait outlasts the budget
     asked = Asked()
     script = Script(opens=opens, opens_after=0.05)
     # when
     drive(variant, asks(asked, Pipeline(SELECT)), script, timedelta(seconds=0.02))
     # then
-    assert asked.replies == [DeadlineReached()]
+    (reply,) = asked.replies
+    assert isinstance(reply, DeadlineReached)
+    assert (reply.error and reply.error.args[0]) == error
     assert script.sent == []
 
 

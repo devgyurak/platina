@@ -553,6 +553,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   a server's or a role's own do not change what is loaded. A value that could not be stored or loaded
   again is a `UsageError`: a moment outside years 1 to 9999 in UTC, a NUL or a lone surrogate in a
   text, an `int` beyond a `float`. No custom psycopg adapter is needed; native enums wait for #25.
+- `App` (#21): `seal()` imports and checks the modules it lists, and `run` / `run_sync` run a bound
+  use case in one transaction and give a `RunResult` with a `ConsistencyToken`. `Pool`,
+  `TxDefaults` and `SealedRegistry` are exported with them. Use cases 6, 8 and 9 of spike 0002
+  pass on PostgreSQL (`tests/market`). A closed app, or an event loop that ends as `asyncio.run` ends it, leaves no connection
+  on the server; a forked process opens its own; a run that got no connection says why. `import
+  platina` now imports psycopg, so it needs a libpq.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

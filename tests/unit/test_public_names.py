@@ -1,4 +1,4 @@
-"""The names ``platina`` exports (ADR-0001): one object each, defined in the core.
+"""The names ``platina`` exports (ADR-0001): one object each, defined in the core or in ``app``.
 
 ``__all__`` is pinned exactly here; the exception names are the list
 ``tests/unit/core/test_errors.py`` also reads (``tests/support/errors.py``).
@@ -87,6 +87,16 @@ USECASE_NAMES = [
     ("usecase", "platina.core.model.usecases"),
 ]
 
+# #21: the app and what its runs return.
+APP_NAMES = [
+    ("App", "platina.app.application"),
+    ("ConsistencyToken", "platina.core.engine.result"),
+    ("Pool", "platina.app.config"),
+    ("RunResult", "platina.core.engine.result"),
+    ("SealedRegistry", "platina.app.registry"),
+    ("TxDefaults", "platina.app.config"),
+]
+
 
 @pytest.mark.parametrize(
     ("name", "module"),
@@ -97,7 +107,8 @@ USECASE_NAMES = [
     + REPOSITORY_NAMES
     + CHANGE_NAMES
     + USECASE_NAMES
-    + LOAD_NAMES,
+    + LOAD_NAMES
+    + APP_NAMES,
 )
 def test_platina_public_name_is_the_core_object(name, module):
     # given
@@ -119,6 +130,7 @@ def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
         | set(dict(CHANGE_NAMES))
         | set(dict(USECASE_NAMES))
         | set(dict(LOAD_NAMES))
+        | set(dict(APP_NAMES))
     )
     # when
     public = set(platina.__all__)

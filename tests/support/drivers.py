@@ -467,6 +467,22 @@ def kept_after(driver: SessionSource, loses: Statement) -> int:
         return len(before & {backend_pid(one), backend_pid(other)})
 
 
+def note_failure(source: SessionSource, message: str) -> None:
+    """As if an attempt of the pool to connect had failed some time ago."""
+    driver: Any = source.source if isinstance(source, _AsyncSource) else source
+    driver._connecting.missed(psycopg.OperationalError(message))
+
+
+def why_unavailable(source: SessionSource, max_wait: float) -> str:
+    """What a session that cannot be had says."""
+    try:
+        with source.session(max_wait):
+            pass
+    except SessionUnavailable as error:
+        return error.fault.message
+    raise AssertionError("there was a connection")
+
+
 def seconds_until_unavailable(driver: SessionSource, max_wait: float) -> float:
     """How long a session that cannot be had took to say so."""
     began = time.monotonic()

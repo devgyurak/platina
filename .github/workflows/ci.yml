@@ -41,6 +41,8 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+      # `import platina` imports psycopg, which has no free-threaded binary wheel (ADR-0013).
+      - run: sudo apt-get update && sudo apt-get install -y libpq5
       # Installs CPython 3.14t into .venv-ft. tools/freethreaded.py fails the step when the GIL is
       # on before the run, is forced off or is re-enabled by an import during the run, when a test
       # ran on one thread without thread_unsafe(reason=...), on any recorded warning, when
