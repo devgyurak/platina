@@ -1,6 +1,6 @@
 """PostgreSQL 14+ (design 8.6, 10.6)."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import partial
 from types import MappingProxyType
 from typing import Final
@@ -14,6 +14,9 @@ from platina.sql.compiler.compiler import Compiler
 from platina.sql.compiler.text import Slots, quoted
 from platina.sql.compiler.values import bound_all
 from platina.sql.dialects.postgresql.internal import INTERNAL
+
+_CREATED: Final = "platina.created_"
+"""Settings that end with the transaction and hold created keys, as JSON."""
 
 CAPABILITIES: Final = DialectCapabilities(
     update_returning=True,
@@ -56,6 +59,22 @@ class PostgresCompiler(Compiler):
         return f"{column} = ANY({slot}::{self.type_name(of)}[])"
 
     def insert(self, statement: InsertRows, slots: Slots, /) -> str:
+        made = statement.entity.identity
+        return self._insert(statement, slots) + (
+            "" if made is None else f" RETURNING {quoted(made)}"
+        )
+
+    def keeping_keys(self, insert: CompiledSQL, number: int, /) -> CompiledSQL:
+        return CompiledSQL(
+            # A trigger can skip every row; there is no key then.
+            f"WITH made (id) AS ({insert.sql}), kept AS MATERIALIZED (SELECT set_config("
+            f"'{_CREATED}{number}', coalesce((SELECT jsonb_agg(id) FROM made), '[]')::text, true) "
+            "AS keys) "
+            "SELECT made.id FROM made, kept WHERE kept.keys IS NOT NULL",
+            insert.params,
+        )
+
+    def _insert(self, statement: InsertRows, slots: Slots) -> str:
         table = quoted(statement.entity.table)
         if not statement.columns:
             # Every column is the database's to fill.
@@ -105,18 +124,26 @@ class PostgresCompiler(Compiler):
     def claim(self, run_id: str, /) -> CompiledSQL:
         return CompiledSQL(f"INSERT INTO {INTERNAL}.run_claim (id) VALUES (%s)", (run_id,))
 
-    def store_result(self, run_id: str, fingerprint: bytes, result: str, /) -> CompiledSQL:
+    def store_result(
+        self, run_id: str, fingerprint: bytes, result: str, /, created: Sequence[str] = ()
+    ) -> CompiledSQL:
+        kept = ", ".join(
+            f"jsonb_build_array(%s::text, current_setting('{_CREATED}{number}')::jsonb)"
+            for number, _ in enumerate(created)
+        )
         return CompiledSQL(
             f"INSERT INTO {INTERNAL}.run_result (id, fingerprint, result) "
-            "VALUES (%s, %s, %s::text::jsonb)",
-            (run_id, fingerprint, result),
+            "VALUES (%s, %s, jsonb_set(%s::text::jsonb, '{created}', "
+            f"jsonb_build_array({kept})))",
+            (run_id, fingerprint, result, *created),
         )
 
     def stored_result(self, run_id: str, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
         return (
             CompiledSQL("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"),
             CompiledSQL(
-                f"SELECT fingerprint, xid::text FROM {INTERNAL}.run_result WHERE id = %s",
+                f"SELECT fingerprint, xid::text, result::text FROM {INTERNAL}.run_result "
+                "WHERE id = %s",
                 (run_id,),
             ),
             self.commit(),

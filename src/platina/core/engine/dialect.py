@@ -4,6 +4,7 @@
 give data, ``Node``s and ``Statement``s, and name no dialect.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -51,8 +52,10 @@ class Dialect(Protocol):
         """A statement that reads rows (``platina.core.expr.selects``)."""
         ...
 
-    def write(self, statement: Statement, /) -> CompiledSQL:
-        """A statement of a commit plan."""
+    def write(self, statement: Statement, /, *, keep_keys: int | None = None) -> CompiledSQL:
+        """A statement of a commit plan. An insert of rows whose key the database makes returns
+        the keys, one row each; with ``keep_keys`` it also keeps them under that number until the
+        transaction ends, for ``store_result``."""
         ...
 
     def begin(self, isolation: Isolation, /) -> CompiledSQL: ...
@@ -67,13 +70,17 @@ class Dialect(Protocol):
         (design 8.3, the internal-table rule)."""
         ...
 
-    def store_result(self, run_id: str, fingerprint: bytes, result: str, /) -> CompiledSQL:
-        """Insert what a later run with the caller's key returns; ``result`` is JSON."""
+    def store_result(
+        self, run_id: str, fingerprint: bytes, result: str, /, created: Sequence[str] = ()
+    ) -> CompiledSQL:
+        """Insert what a later run with the caller's key returns. ``result`` is a JSON object; the
+        statement adds ``created``, a list of ``[name, keys]``: the keys kept under 0, 1, ... with
+        the entity names given for them."""
         ...
 
     def stored_result(self, run_id: str, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
-        """A READ COMMITTED transaction whose second statement reads the fingerprint and the
-        transaction ID (as text) of the stored result; no row when there is none."""
+        """A READ COMMITTED transaction whose second statement reads the fingerprint, the
+        transaction ID and the JSON (as text) of the stored result; no row when there is none."""
         ...
 
     def transaction_id(self) -> CompiledSQL:

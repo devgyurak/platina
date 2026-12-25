@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from platina.core.changes.join import joined
-from platina.core.changes.record import Record
+from platina.core.changes.record import Record, Returned
 
 
 class Changes:
@@ -28,6 +28,11 @@ class Changes:
         if not isinstance(other, Changes):  # pyright: ignore[reportUnnecessaryIsInstance]
             return NotImplemented
         return changes_of(joined(record_of(self), record_of(other)))
+
+    def returning(self, value: object, /) -> Changes:
+        """These changes, and ``value`` for whoever runs the use case (``result.value``), such as
+        the ID of a new row. Once in a step."""
+        return changes_of(joined(record_of(self), Record(value=Returned(value))))
 
     def __setattr__(self, name: str, value: object, /) -> None:
         raise AttributeError(f"Changes is immutable; {name} was not set")
@@ -50,6 +55,12 @@ class StepResult:
     def events(self) -> Sequence[object]:
         """The events, in the order they were emitted: a new list, to compare with one."""
         return list(self.__platina_record__.events)
+
+    @property
+    def value(self) -> object:
+        """What the step returned with ``Changes.returning(...)``; ``None`` without one."""
+        returned = self.__platina_record__.value
+        return None if returned is None else returned.value
 
     def __repr__(self) -> str:
         record = self.__platina_record__

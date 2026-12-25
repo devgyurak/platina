@@ -568,6 +568,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `IdempotencyKeyReuse`. `platina expire-runs --days N` and `platina.migrate.expire_runs` remove old
   run IDs and stored results. An integration test runs 800 unrelated commands on 8 threads
   without one serialization failure.
+- `Changes.returning(v)` gives the caller of a use case a value, such as the ID of a new row, as
+  `result.value`; `result.created(Tick)` gives the keys the database made. `c.run(...)` returns the
+  value of its step. A run with an idempotency key stores both, and a repeated request gets them.
 - Integration tests copy their database from a template where several share one, and run in 4
   processes with pytest-xdist (#20): 42 s instead of 145 s.
 

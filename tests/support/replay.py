@@ -7,11 +7,12 @@ test gives them, one list for each read of an attempt.
 """
 
 import itertools
+import json
 import types
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from platina.core.changes.bound import Bound, bound_arguments, bound_usecase
 from platina.core.engine.commands import (
@@ -131,6 +132,52 @@ def act(
         "order=Order.ref(key(11))",
         [[ORDER_ROW], [WALLET_ROW]],
     )
+
+
+TICKS: Final = """
+from platina import insert
+
+
+class Tick(Entity, table="ticks"):
+    id: Col[int] = pk(generated="identity")
+    count: Col[int]
+
+
+@usecase
+def act(order: Order) -> Changes:
+    two = insert(Tick(count=1)) + insert(Tick(count=2))
+    return (order.set(Order.count.add(1)) + two).returning({"order": order.id, "ticks": 2})
+"""
+"""A use case that inserts two rows whose keys the database makes, and returns a value."""
+
+
+def tick() -> Prepared:
+    return prepared(TICKS, "order=Order.ref(key(11))", [[ORDER_ROW]])
+
+
+TOCKS: Final = """
+from platina import insert
+
+
+class Tick(Entity, table="ticks"):
+    id: Col[int] = pk(generated="identity")
+    count: Col[int]
+
+
+class Tock(Entity, table="tocks"):
+    id: Col[int] = pk(generated="identity")
+    count: Col[int]
+
+
+@usecase
+def act() -> Changes:
+    return insert(Tock(count=1)) + insert(Tick(count=1)) + insert(Tock(count=2))
+"""
+
+
+def tock() -> Prepared:
+    """A use case that inserts rows of two entities whose keys the database makes."""
+    return prepared(TOCKS, "", [])
 
 
 def load_only(
@@ -311,7 +358,7 @@ class _Script:
     def _store(self, batch: CommitBatch) -> None:
         """What a commit that took effect left in ``run_result``."""
         rows = [one.params for one in batch.statements if "run_result" in one.sql]
-        self._stored = [(fingerprint, "900") for _, fingerprint, _ in rows]
+        self._stored = [_as_stored(row) for row in rows]
 
     def _look_up(self, statement: CompiledSQL) -> Result:
         """The replay's own transaction, which commits nothing of the run."""
@@ -345,6 +392,11 @@ class _Script:
             return Result("COMMIT")
         if sql == XID:
             return Result("SELECT 1", [("900",)])
+        if " RETURNING " in sql:
+            made = [
+                (501 + at,) for at, _ in enumerate(cast("Sequence[object]", statement.params[0]))
+            ]
+            return Result(f"INSERT 0 {len(made)}", made)
         if word in ("INSERT", "UPDATE", "DELETE") or "set_config" in sql:
             return Result(f"{word} 1")
         rows = self._rows[self._read]
@@ -373,9 +425,11 @@ def _begins(command: Command) -> bool:
 # --------------------------------------------------------------------------- every point
 
 
-def points(settings: RunSettings = SETTINGS, run_id: RunId = RUN) -> list[Any]:
+def points(
+    settings: RunSettings = SETTINGS, run_id: RunId = RUN, given: Prepared | None = None
+) -> list[Any]:
     """Every statement of every command of the run that nothing disturbs."""
-    commands = replay(pay(), settings=settings, run_id=run_id).commands
+    commands = replay(given or pay(), settings=settings, run_id=run_id).commands
     return [(number, at) for number, one in enumerate(commands) for at in range(_size(one))]
 
 
@@ -406,6 +460,24 @@ def _closed_at(given: Prepared, number: int) -> str:
         command = engine.send(server.answer(command, None))
     engine.close()  # a RuntimeError when the generator yields again
     return "closed" if active_source() is None else "source left installed"
+
+
+def result_of(trace: Trace) -> tuple[object, ...]:
+    """The row of ``run_result`` the run wrote, as a later run reads it."""
+    (row,) = [
+        one.params
+        for command in trace.commands
+        for one in statements_of(command)
+        if one.sql.startswith("INSERT INTO platina_internal.run_result")
+    ]
+    return _as_stored(row)
+
+
+def _as_stored(row: Sequence[object]) -> tuple[object, ...]:
+    """What the database makes of the values of ``store_result``: ``tick`` creates two keys."""
+    _, fingerprint, result, *names = row
+    created = [[name, [501, 502]] for name in names]
+    return fingerprint, "900", json.dumps({**json.loads(cast("str", result)), "created": created})
 
 
 def sql_of(command: Command) -> list[str]:

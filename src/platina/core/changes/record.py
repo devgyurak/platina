@@ -70,6 +70,13 @@ class RowDelete:
 type RowWrite = RowUpdate | RowInsert | RowDelete
 
 
+@dataclass(frozen=True, slots=True)
+class Returned:
+    """What the step gives its caller besides the changes; the value may be ``None``."""
+
+    value: object
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Record:
     """The writes in the order their rows were first written, and the events in order."""
@@ -79,6 +86,7 @@ class Record:
     settled: tuple[object, ...] = field(default=(), repr=False)
     """New rows that were added and then deleted within a chain: nothing is left to write, but
     they were not forgotten."""
+    value: Returned | None = None
 
 
 def row_id(entity: object, /) -> RowId:

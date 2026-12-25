@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=2322cc58d6eb translation-sha256=a1fbcce8e9e3 -->
+<!-- i18n: source=docs/design/design.md source-sha256=91f4773b608d translation-sha256=d6295e8940ce -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -308,7 +308,7 @@ class OrderPaid:
 - **값이 없는 컬럼은 읽을 수 없다**(#76): 새 엔티티에서 아직 값이 없는 컬럼 - 커밋 전의 `identity` 키, 서버 기본값, `version`, 호출자가 생성한 owned 자식의 부모 키 - 을 읽으면 엔티티와 필드를 알려 주는 평범한 `UsageError`다. `version`도 값 없이 시작한다. `==`는 에러를 내지 않고(위의 규칙), `repr()`은 그 컬럼을 값 없음(unset)으로 보여 주며, 그런 컬럼으로 만든 이벤트나 `returning(...)`은 명시적인 읽기이므로 그 줄에서 에러를 낸다.
 - **`owns_many(...)`**(어노테이션 `Owned[list[Item]]`)는 집계에 속한 자식을 선언한다. 자식이 바뀌면 루트의 `version`도 함께 오른다(JPA `OPTIMISTIC_FORCE_INCREMENT`). 그래서 편집 화면이 주문과 항목을 같이 다룰 때 항목만 바뀐 경우도 요청 사이 낙관적 락(§4.6)에 걸린다. owned 관계의 행은 루트를 통해서만 쓰고, 루트를 삭제하면 함께 삭제된다(§4.4). 일반 FK 자식(예: 게시글의 댓글)은 `one_to_many(...)`로 `Rel[list[...]]`를 선언한다. 이들은 루트를 건드리지 않고, 관계에 쓰기 연산이 없으며, 직접 쓴다(`insert(Comment(post_id=...))`). `owned=` 플래그는 없다. 동작이 다르므로 이름이 다르다([ADR-0010](../adr/0010-writes-beyond-set.md)). [ADR-0010](../adr/0010-writes-beyond-set.md)에서 정했다: 소유는 한 단계 깊이다. `aggregate_root=True` 클래스만 `owns_many`를 선언하므로, owned 자식은 스스로 아무것도 소유하지 않는다.
 - **클래스와 인스턴스에서의 관계**(#9): `Order.items`는 `OwnedRelation[Order, Item]`, `Post.comments`는 읽기 전용 `Relation[Post, Comment]`, `Order.user`는 `RelColumn[Order, User]`다. 인스턴스에서 컬렉션은 읽기 전용 `Sequence[E]`이고, 단일 관계는 그 `T`다. 관계 지정자의 타입은 키 컬럼이 정한다: `owns_many(lambda: Item.order_id, ...)`와 `one_to_many(...)`는 자식 엔티티를 컬럼에서, `many_to_one(via=...)`는 대상을 `Id[T]` 키에서 얻는다(§8.2). 관계는 생성자 파라미터가 아니고 - 넘기면 타입 에러이자 `TypeError`다 - `==`, `hash()`, `repr()`에도 들어가지 않는다. 클래스 접근 객체는 불변이라 `copy`와 `deepcopy`는 같은 객체를 돌려준다. **인스턴스에서 관계를 읽으면**(#11) 로드된 것만 돌려주고, 읽는 시점에 로드하지는 않는다: 유스케이스가 선언하지 않은 관계는 `RelationNotLoaded`, ref는 `UnloadedReference`다. 새 엔티티에는 로드된 관계가 없으므로 읽으면 평범한 `UsageError`다. 빈 목록을 주지 않는 이유는, 같은 `insert(...)`에 자식이 들어 있는 루트에는 틀린 답이기 때문이다.
-- **클라이언트 생성 ID가 기본값이다.** Python 3.14의 `uuid.uuid7()` 덕분에 순수 함수 안에서 새 엔티티의 ID를 안다. `generated="identity"`도 지원하지만, 그 경우 ID는 커밋 결과(`result.created(Order)`)로만 얻는다. 코어는 `uuid7()`을 직접 부르지 않는다. `Order(...)`는 엔진이 호출마다 설치한 소스에서 ID를 받고, 테스트의 직접 호출과 `Order.stub()`은 결정적인 대체 시퀀스를 쓰며, 유스케이스나 step 밖에서 부른 `Order(...)`는 `UsageError`다(ADR-0002). `identity` 키를 쓰는 엔티티도 그렇다. 기준은 호출이 활성 상태인지이기 때문이다(메인테이너, 2026-11-30). 키는 로드한 행의 키처럼 평범한 `UUID`로 저장하고, `Id[E]`는 타입 수준에서만 이를 구별해 표시(brand)한다. SERIALIZABLE에서 계속 커지는 키(uuid7, identity)는 테이블의 최근 행을 읽고(새 부모를 가리키는 자식의 외래 키 검사 포함) 같은 테이블에 INSERT하는 커맨드끼리 충돌하게 만든다. [ADR-0007](../adr/0007-ever-increasing-entity-keys.md)(Proposed)은 무작위 기본값을 제안한다.
+- **클라이언트 생성 ID가 기본값이다.** Python 3.14의 `uuid.uuid7()` 덕분에 순수 함수 안에서 새 엔티티의 ID를 안다. `generated="identity"`도 지원하지만, 그 경우 ID는 커밋 결과(`result.created(Tick)`)로만 얻는다. 코어는 `uuid7()`을 직접 부르지 않는다. `Order(...)`는 엔진이 호출마다 설치한 소스에서 ID를 받고, 테스트의 직접 호출과 `Order.stub()`은 결정적인 대체 시퀀스를 쓰며, 유스케이스나 step 밖에서 부른 `Order(...)`는 `UsageError`다(ADR-0002). `identity` 키를 쓰는 엔티티도 그렇다. 기준은 호출이 활성 상태인지이기 때문이다(메인테이너, 2026-11-30). 키는 로드한 행의 키처럼 평범한 `UUID`로 저장하고, `Id[E]`는 타입 수준에서만 이를 구별해 표시(brand)한다. SERIALIZABLE에서 계속 커지는 키(uuid7, identity)는 테이블의 최근 행을 읽고(새 부모를 가리키는 자식의 외래 키 검사 포함) 같은 테이블에 INSERT하는 커맨드끼리 충돌하게 만든다. [ADR-0007](../adr/0007-ever-increasing-entity-keys.md)(Proposed)은 무작위 기본값을 제안한다.
 - 다른 클래스를 참조하는 곳은 `lambda`로 늦게 평가한다. 문자열 참조는 쓰지 않는다.
 - 테스트용 인스턴스는 `Order.stub(...)`(#11)이고, 로드한 스냅샷이다. **stub은 값을 지어내지 않는다.** 채워 주는 것은 `uuid7` 키, NULL이 될 수 없는 외래 키의 UUID(둘 다 대체 시퀀스에서 얻는다), 선언된 기본값, 그리고 관계가 정하는 키뿐이다(`Order.stub(user=user)`는 `user_id`를 정하고, 컬렉션의 자식은 owned이든 아니든 자신을 받은 stub의 키를 가진다). 테스트가 준 키는 결코 바꾸지 않는다. 관계와 모순되는 키는 `UsageError`이고, 한 컬렉션에 같은 행을 두 번 넣는 것도 그렇다. 이렇게 키를 채운 자식은 새 객체이고 넘긴 stub은 그대로이므로, 테스트는 자식을 부모에게서 읽는다(`order.items[0]`). 주지 않은 다른 컬럼을 읽으면 값을 넘기라고 알려 주는 `UsageError`가 나므로, 아무도 고르지 않은 값으로 테스트가 통과하는 일이 없다. 주지 않은 관계는 `RelationNotLoaded`다. 이름과 값은 stub을 만들 때 검사한다(키워드는 타입으로 검사되지 않는다, #50).
 
@@ -443,9 +443,10 @@ result = await app.run(
 )
 result.run_id           # 실행 ID
 result.token            # 일관성 토큰 (xid, LSN)
-result.created(Order)   # identity PK일 때 생성된 ID
+result.created(Tick)    # identity 키 엔티티의 새 행에 데이터베이스가 만든 키
 result.events           # 커밋된 도메인 이벤트
 result.value            # Changes.returning(v)로 돌려준 값
+result.already_done     # 같은 ID의 실행이 이미 커밋돼 있었고, 이번 실행은 아무것도 바꾸지 않았다
 ```
 
 - **`Load()`는 관계 없이 행만 로드한다.** 타입이 엔티티뿐인 파라미터 `wallet: Wallet`도 같은 뜻이다. 아무것도 로드하지 않는 `@step`은 이 형태를 쓴다.
@@ -453,8 +454,10 @@ result.value            # Changes.returning(v)로 돌려준 값
 - **실행기가 채우는 파라미터는 모두 표시 하나로**(#48): 주입 타입(`Now`, `Actor`, `RequestId`)이나 의존 로드(`Load.when`, `Load.after`, §4.7). seal은 기본값과 선언을 양방향으로 검사한다. 그런 파라미터에 `= INJECTED`가 없는 것도, 다른 파라미터에 `= INJECTED`가 붙은 것도 고칠 방법을 보여 주는 `SealError`다. 실행기가 채우는 파라미터를 `bind`에 명시적으로 넘기면 `UsageError`로 거부한다. 실행기는 시도마다 그 값을 새로 넣는데, 바인딩된 값은 재시도마다 조용히 같은 값이 되기 때문이다(테스트는 테스트 키트로 시계를 고정한다, §11.11). 직접 호출(§4.12)은 모든 파라미터를 넘긴다. 실행기가 채우는 파라미터를 빠뜨리면 함수 본문에 `INJECTED` 센티널을 넘기는 대신 그 파라미터 이름을 담은 `UsageError`로 즉시 실패한다. 이 파라미터들은 기본값이 있으므로, Python 규칙상 호출자가 바인딩하는 파라미터 뒤에 오거나 키워드 전용이어야 한다. 두 검사기 모두에서 `bind`의 파라미터를 생략 가능하게 만드는 방법은 기본값뿐이다. `ParamSpec`은 파라미터를 뺄 수 없다(PEP 612).
 - **`bind`와 직접 호출이 검사하는 것**(#94): `bind`는 `Bound`를 돌려준다. 유스케이스의 레지스트리 이름과 파라미터 이름별 인자(선언된 기본값 포함)를 담은 불변 데이터이고, `repr`은 인자의 이름만 보여 주고 값은 보여 주지 않는다. `bind`에 넘기는 엔티티는 ref다. 실행은 자기 트랜잭션에서 행을 로드하므로, 로드된 스냅샷이나 새 엔티티를 넘기면, 리스트·튜플·집합·`dict` 안에 넣어 넘겨도 `UsageError`다. 레지스트리 이름은 모듈과 qualified name(`shop.billing.usecases.pay`)이고, 모든 에러가 `usecase`로 갖는 문자열이다. 유스케이스의 모든 파라미터에는 이름이 있어야 하고(`*args`·`**kwargs`는 선언할 때 `UsageError`), `@usecase`는 코루틴, 제너레이터, 클래스, 클래스 안의 함수에는 쓸 수 없다. seal은 어노테이션이 없는 파라미터, 다른 타입 안에 든 주입 타입(`Now | None`, `list[Now]`), 이름이 같은 두 유스케이스, 앱에 속하지 않은 선언 클래스(엔티티, 값, 이벤트, `Id[E]`의 `E`)도 거부한다(ADR-0014).
 - 실행 옵션(`idempotency_key`, `after`, `timeout`)은 `app.run`의 키워드라 `bind`의 시그니처와 섞이지 않는다.
+- **유스케이스가 변경 말고 호출자에게 주는 값**은 단계의 결과에 한 번 적는다. `return insert(order).returning(order.id)`. 값은 아무 객체나 되고 `result.value`로 도착한다(타입은 `object`, 스파이크 0002 X9). 한 단계에 값이 둘이면 `ConflictingWrites`다. `chain` 안에서는 `c.run(step, ...)`이 그 단계의 값을 돌려주고, chain을 쓰는 단계는 자기 값을 따로 돌려준다. 직접 호출하면 `StepResult.value`로 받는다.
+- **`result.created(Tick)`** 은 `pk(generated="identity")` 엔티티의 키를 순서 보장 없이 준다. 다른 엔티티면 `UsageError`다. 클라이언트가 만든 ID는 유스케이스가 이미 알기 때문이다. 멱등 키가 있으면 이 키들도 저장되는 결과에 들어가는데, 커밋 배치가 데이터베이스 안에서 이를 합친다. INSERT마다 자기가 만든 키를 트랜잭션과 함께 끝나는 설정에 남기고 결과를 저장하는 INSERT가 이를 읽으므로, 왕복은 여전히 둘이다. 키가 도착하기 전에 연결이 끊겼고 실행은 커밋된 것으로 밝혀지면 `created`가 `DatabaseError`를 내며, 결과 자체는 돌려준다.
 - 주입값은 시도(attempt)마다 새로 넣는다. 재시도하면 `Now`도 갱신된다.
-- 호출자가 멱등 키를 준 실행에서는 `Changes.returning(v)`의 값이 저장되므로 직렬화 가능해야 하고, 바인딩된 인자의 핑거프린트를 남기므로(§4.6) 각 인자에 정규 직렬화가 있어야 한다. 호출자 키와 함께 정규 직렬화가 없는 인자를 받으면 `app.run`이 `UsageError`를 낸다. 자동 ID 실행은 값도 핑거프린트도 저장하지 않으므로 이 조건이 없다.
+- 호출자가 멱등 키를 준 실행에서는 `Changes.returning(v)`의 값이 저장되므로 단순한 값이어야 하고(숫자, 텍스트, `UUID`, 날짜와 시각, `bytes`, 그리고 이들의 list, tuple, dict. 반복된 요청은 타입까지 같은 값을 받는다(`datetime`은 시간대 이름이 아니라 오프셋을 유지한다). 그 밖의 값은 커밋 전에 `UsageError`가 된다), 바인딩된 인자의 핑거프린트를 남기므로(§4.6) 각 인자에 정규 직렬화가 있어야 한다. 호출자 키와 함께 정규 직렬화가 없는 인자를 받으면 `app.run`이 `UsageError`를 낸다. 자동 ID 실행은 값도 핑거프린트도 저장하지 않으므로 이 조건이 없다.
 
 ### 4.6 트랜잭션 관리
 

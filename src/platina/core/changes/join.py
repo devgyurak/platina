@@ -44,8 +44,15 @@ def joined(left: Record, right: Record, /) -> Record:
         key = write_id(write)
         met = writes.get(key)
         writes[key] = write if met is None else _beside(met, write)
+    if left.value is not None and right.value is not None:
+        raise ConflictingWrites(
+            "one step returns two values", hint="call `.returning(...)` once, on the whole result"
+        )
     record = Record(
-        tuple(writes.values()), left.events + right.events, left.settled + right.settled
+        tuple(writes.values()),
+        left.events + right.events,
+        left.settled + right.settled,
+        left.value or right.value,
     )
     reject_inserted_twice(record)
     return record
