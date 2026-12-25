@@ -582,6 +582,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   empty environment (#30).
 - Integration tests copy their database from a template where several share one, and run in 4
   processes with pytest-xdist (#20): 42 s instead of 145 s.
+- Spike 0014 (#73, reproduced): the outbox log needs no partitions, and `PRIMARY KEY (xid, seq)` is its
+  only index. Deleting millions of events costs, with the `VACUUM` after it, more WAL than their inserts
+  did, and slows the inserts for seconds; a missing partition would fail the user's run instead. A
+  cleanup deletes in batches of 10,000, each starting after the last key of the one before: from the
+  start each time, a million rows take five times as long beside an old snapshot. #31 has to keep the
+  cleanup behind its consumers, and to say what happens to their positions after a restore into another
+  cluster.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

@@ -80,6 +80,14 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    spike 0004 H6) and changing it later is a table rewrite.
    **Answered for the run-ID tables (Proposed, 2026-12-25):** no partitions
    ([spike 0013](../spikes/0013-run-id-table-cleanup.md)). The keys are #63's.
+   **Answered for the outbox log (Proposed, 2026-12-25):** no partitions either, and
+   `PRIMARY KEY (xid, seq)` is its only index
+   ([spike 0014](../spikes/0014-outbox-log-cleanup.md)). Partitions would spare the inserts the
+   `VACUUM` after a large cleanup and its WAL. But with one partition per day an event without a
+   partition fails the user's run, and nobody but the user could create the partitions in time
+   (Decision 2). A ring of fixed partitions has no such gap, but its DDL fixes how long events stay,
+   and a cleanup that comes too late needs the `DELETE` all the same. To be measured again for a log
+   of tens of millions of events a day; the ring is the candidate then.
 
 **Amended with #63 (Proposed, 2026-12-24)** - what was open, after spike 0013:
 5. **Names.** The schema is `platina_internal`. The command is `platina internal-schema` with
@@ -166,3 +174,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - 2026-12-24 - amended in place with #63 and spike 0013 (Proposed): Decisions 5-8 settle the names,
   partitioning, the keys, the steps and "one release ahead". The Alembic operation and the refusal
   to autogenerate are #25's, `platina check` is #26's.
+- 2026-12-25 - spike 0014 (#73) answers Decision 4 for the outbox log: no partitions, the key
+  `(xid, seq)`. For the maintainer to accept.
