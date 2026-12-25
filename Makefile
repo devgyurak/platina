@@ -2,6 +2,8 @@
 SHELL := /bin/bash
 
 PYTEST_ARGS ?=
+# Processes of the integration tests, each with databases of its own; 0 runs them in one.
+INT_WORKERS ?= 4
 
 .PHONY: help
 help: ## Show this help
@@ -79,7 +81,7 @@ test-types: ## Type tests: tests/typing/pass_* and fail_* under pyright AND mypy
 	uv run python -m tools.typetests
 
 test-int: ## Integration tests on real PostgreSQL (needs db-up)
-	uv run pytest tests/integration $(PYTEST_ARGS)
+	uv run pytest tests/integration -n $(INT_WORKERS) $(PYTEST_ARGS)
 
 test: test-unit test-types test-int ## Unit + type + integration tests
 

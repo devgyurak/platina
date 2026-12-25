@@ -1,8 +1,9 @@
 """Real-PostgreSQL helpers for the integration tests (design section 11.5).
 
-Every test gets a database of its own on the shared server (``PLATINA_TEST_DSN``, default the
-docker-compose database of ``make db-up``) and creates the tables it needs in it. Nothing here
-touches another database: the server is shared with other sessions.
+Every test gets a database of its own, empty or copied from a template, on the shared server
+(``PLATINA_TEST_DSN``, default the docker-compose database of ``make db-up``) and creates the
+tables it needs in it. Nothing here touches another database: the server is shared with other
+sessions.
 
 These helpers use plain psycopg connections, never the driver under test, so what they report
 (``fetch_plain``) is what a separate client sees: committed data only, read with psycopg's global
@@ -13,13 +14,13 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
-from typing import Any, Final, LiteralString
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from typing import Any, Final, LiteralString, Self
 
 import psycopg
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 DEFAULT_DSN: Final = "postgresql://platina:platina@localhost:26432/platina"
 
@@ -32,17 +33,51 @@ def server_dsn() -> str:
 
 
 @contextmanager
-def fresh_database(server: str) -> Iterator[str]:
-    """Create an empty database with a unique name, yield its conninfo, drop it ``WITH (FORCE)``."""
+def fresh_database(server: str, template: str = "template1") -> Iterator[str]:
+    """Create a database with a unique name as a copy of ``template`` - empty by default - yield
+    its conninfo, drop it ``WITH (FORCE)``."""
     dbname = f"platina_test_{uuid.uuid4().hex}"
     name = sql.Identifier(dbname)
-    with psycopg.connect(server, autocommit=True) as conn:
-        conn.execute(sql.SQL("CREATE DATABASE {}").format(name))
     try:
+        with psycopg.connect(server, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(name, sql.Identifier(template))
+            )
         yield make_conninfo(server, dbname=dbname)
     finally:
         with psycopg.connect(server, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
+
+
+class Templates:
+    """Databases that tests get copies of, each filled once, when the first test needs it.
+
+    Leaving it drops them. One object serves one session, which under xdist is one worker, so no two processes share a
+    template. A copy has the template's statistics too: a concurrency test, whose outcome depends
+    on the plan (spike 0003), analyzes its tables itself.
+    """
+
+    def __init__(self, server: str) -> None:
+        self._server = server
+        self._stack = ExitStack()
+        self._filled: dict[Callable[[str], None], str] = {}
+
+    @contextmanager
+    def copy(self, fill: Callable[[str], None]) -> Iterator[str]:
+        """The conninfo of a copy of the database that ``fill`` makes of an empty one. ``fill``
+        leaves no connection open: PostgreSQL copies no database that is in use."""
+        if fill not in self._filled:
+            dsn = self._stack.enter_context(fresh_database(self._server))
+            fill(dsn)
+            self._filled[fill] = str(conninfo_to_dict(dsn)["dbname"])
+        with fresh_database(self._server, self._filled[fill]) as dsn:
+            yield dsn
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stack.close()
 
 
 def execute(dsn: str, *statements: LiteralString) -> None:
@@ -120,3 +155,11 @@ def terminate_backend(dsn: str, pid: int) -> None:
     """Terminate backend ``pid`` from a separate connection and wait (up to 5 s) until it exited."""
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute("SELECT pg_terminate_backend(%s, 5000)", (pid,))
+
+
+def database_exists(dsn: str) -> bool:
+    """Whether the server still has the database of ``dsn``."""
+    name = str(conninfo_to_dict(dsn)["dbname"])
+    with psycopg.connect(server_dsn(), autocommit=True) as conn:
+        found = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone()
+    return found is not None

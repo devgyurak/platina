@@ -32,7 +32,6 @@ from tests.market.usecases import (
 )
 from tests.support.commits import key
 from tests.support.market import (
-    Market,
     aclose_beside_a_ticking_loop,
     connections_after_a_cancelled_block,
     connections_after_a_refused_close,
@@ -57,12 +56,6 @@ tasks_left_behind = pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableE
 """asyncio reports the tasks of a loop that was closed over them when they are collected."""
 
 both = pytest.mark.parametrize("variant", ["run", "run_sync"])
-
-
-@pytest.fixture
-def market(database_dsn):
-    with Market(database_dsn) as market:
-        yield market
 
 
 def merging(src=22, dst=21, user_id=None):

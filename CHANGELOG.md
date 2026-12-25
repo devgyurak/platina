@@ -568,6 +568,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `IdempotencyKeyReuse`. `platina expire-runs --days N` and `platina.migrate.expire_runs` remove old
   run IDs and stored results. An integration test runs 800 unrelated commands on 8 threads
   without one serialization failure.
+- Integration tests copy their database from a template where several share one, and run in 4
+  processes with pytest-xdist (#20): 42 s instead of 145 s.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

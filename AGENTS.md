@@ -28,7 +28,7 @@ experiments, internal architecture, test strategy), `docs/architecture.md` (what
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Free-threaded | `make test-unit-ft` (unit tests on CPython 3.14t in `.venv-ft` without the `binary` group, each on 8 threads; fails if the GIL is on) |
 | Type tests | `make test-types` (`tests/typing/pass_*` / `fail_*` under pyright **and** mypy) |
-| Integration | `make test-int` (needs `make db-up`) |
+| Integration | `make test-int` (needs `make db-up`; 4 processes, `INT_WORKERS=0` for one) |
 | Everything | `make check-all` (`check` + `test-unit-ft` + `test-int`) |
 | Agent config | `make agents-sync` after editing `.agents/` |
 
@@ -71,7 +71,7 @@ listed by the `docs-sync` rule updated, the GitHub issue closed by the PR.
 ADRs are lightweight: one is needed only for an expensive-to-reverse decision the design document
 does not settle, and it is accepted when the maintainer reads it and is convinced (`write-adr`).
 
-Tracking: every roadmap item is a GitHub issue (#1-#123 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87, #90, #93, #96, #97, #98, #99, #100, #101, #102, #104, #105, #106, #107, #108, #109, #110, #111, #112, #113, #114, #115, #116, #117, #118, #119, #120, #121, #122 and #123 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
+Tracking: every roadmap item is a GitHub issue (#1-#124 so far; #47, #53, #56, #62, #66, #67, #68, #69, #75, #77, #78, #80, #81, #82, #84, #85, #86, #87, #90, #93, #96, #97, #98, #99, #100, #101, #102, #104, #105, #106, #107, #108, #109, #110, #111, #112, #113, #114, #115, #116, #117, #118, #119, #120, #121, #122, #123 and #124 are pull requests) in a milestone (`Phase 0 - Experiments`, `Phase 1a - Core execution path`, `Phase 1b - Events, queries and tooling`, `Phase 2 - Event pipeline`, `Later`;
 the phases follow design section 9.6, decided in #6), with its design sections,
 scope checklist and dependencies, labelled by type (`feature`, `spike`, `test`, `ci`,
 `documentation`) and area (`area:*`). `needs-decision` marks issues waiting on the maintainer,

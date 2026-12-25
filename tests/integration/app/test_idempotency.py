@@ -12,15 +12,10 @@ from platina.sql.dialects.postgresql.internal import expire_automatic, expire_ke
 from tests.market.models import Transfer
 from tests.market.usecases import InsufficientFunds
 from tests.support.internal import role
-from tests.support.market import Market, moving, round_trips
+from tests.support.market import moving, round_trips
 
 both = pytest.mark.parametrize("variant", ["run", "run_sync"])
 MONTH = timedelta(days=30)
-
-
-@pytest.fixture
-def market(database_dsn):
-    return Market(database_dsn)
 
 
 @both
