@@ -1,4 +1,4 @@
-"""``ProjectionRecord``: an inline projection as the engine runs it (ADR-0018), built by seal."""
+"""``ProjectionRecord``: a projection as the engine runs it (ADR-0018, ADR-0020), built by seal."""
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -27,3 +27,12 @@ class ProjectionRecord:
 
 type Projections = Mapping[type[object], tuple[ProjectionRecord, ...]]
 """The projections of each event, in registry order."""
+
+
+@dataclass(frozen=True, slots=True)
+class SealedProjections:
+    """The projections of an app: those a run writes itself, by event, and those that a consumer
+    each writes from the event log (``mode="async"``)."""
+
+    inline: Projections
+    consumed: tuple[ProjectionRecord, ...]

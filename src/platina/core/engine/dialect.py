@@ -7,7 +7,7 @@ give data, ``Node``s and ``Statement``s, and name no dialect.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from typing import Final, NamedTuple, Protocol
 
 from platina.core.expr.nodes import Node
 from platina.core.plan.options import Isolation, ReadLevel
@@ -45,6 +45,39 @@ class DialectCapabilities:
     copy: bool
     ssi: bool
     """SERIALIZABLE is optimistic: it aborts a transaction (40001) instead of making it wait."""
+
+
+class Place(NamedTuple):
+    """A place in the event log: the transaction of an event and its number. The order of the log
+    is the order of the places."""
+
+    xid: str
+    seq: int
+
+
+START: Final = Place("0", 0)
+"""Before every event: where a consumer is that has no row."""
+
+
+class LogRow(NamedTuple):
+    """A row that :meth:`Dialect.read_log` answers with. The first five columns, which describe
+    the log, are the same in every row; the others are an event, or ``None`` in the one row of a
+    log without an event to apply. Ages are in seconds."""
+
+    at: Place
+    """Where the consumer is."""
+    ahead: str | None
+    """A transaction that this server has not begun: where the consumer is, or that of an event."""
+    upto: Place
+    """The last event looked at, of any type; ``at`` when there was none."""
+    more: float | None
+    """The age of the first event after ``upto`` that can be read already."""
+    held: float | None
+    """The age of the first event that cannot be read yet, because an older transaction is
+    still open."""
+    event: Place | None
+    payload: str | None
+    age: float | None
 
 
 class Dialect(Protocol):
@@ -107,6 +140,21 @@ class Dialect(Protocol):
     def stored_result(self, run_id: str, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
         """A READ COMMITTED transaction whose second statement reads the fingerprint, the
         transaction ID and the JSON (as text) of the stored result; no row when there is none."""
+        ...
+
+    def read_log(self, consumer: str, event: str, limit: int, /) -> tuple[CompiledSQL, ...]:
+        """A READ COMMITTED transaction whose second statement looks at the next ``limit`` events
+        after the consumer's place and returns those of the type ``event``, in order. It sees no
+        event of a transaction that began after one that is still open (design 8.4)."""
+        ...
+
+    def log_row(self, row: tuple[object, ...], /) -> LogRow:
+        """A row of :meth:`read_log`."""
+        ...
+
+    def move_consumer(self, consumer: str, before: Place, after: Place, /) -> CompiledSQL:
+        """Move a consumer, or add one that is at :data:`START`. A not-null violation when it is
+        not at ``before``: another worker moved it, or somebody removed it."""
         ...
 
     def transaction_id(self) -> CompiledSQL:

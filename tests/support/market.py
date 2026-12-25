@@ -25,11 +25,23 @@ import anyio.to_thread
 import psycopg
 from psycopg.conninfo import make_conninfo
 
-from platina import App, Bound, Id, Observer, Pool, RunReport, RunResult, TxDefaults
+from platina import (
+    App,
+    Bound,
+    ConsumerObserver,
+    Id,
+    Observer,
+    Pool,
+    RunReport,
+    RunResult,
+    TxDefaults,
+)
 from platina.core.engine.dialect import CompiledSQL
 from platina.drivers.psycopg import async_, sync_
 from platina.migrate import apply_internal_schema
 from platina.migrate.tables import create_tables
+from platina.sql.dialects.postgresql.compiler import PostgresCompiler
+from platina.sql.dialects.postgresql.internal import grants
 from tests.market.models import Account, Address, Item, Money, Order, User
 from tests.market.usecases import AddressInput, transfer
 from tests.support.commits import key
@@ -105,11 +117,11 @@ class Market:
         self._made.append(app)
         return app
 
-    def another_app(self, *plugins: Observer) -> App:
+    def another_app(self, *plugins: Observer | ConsumerObserver) -> App:
         pool = Pool(max_size=20)
         return self.made(App(dsn=self.dsn, modules=["tests.market"], pool=pool, plugins=plugins))
 
-    def watched_by(self, *observers: Observer) -> Market:
+    def watched_by(self, *observers: Observer | ConsumerObserver) -> Market:
         """The same database through an app with ``observers``."""
         other = copy(self)
         other.app = self.another_app(*observers)
@@ -261,6 +273,25 @@ class Market:
             plan = conn.execute(f"EXPLAIN {statement.sql}".encode(), statement.params).fetchall()
         return re.findall(r"Seq Scan on (\w+)", "\n".join(line for (line,) in plan))
 
+    def cut_connections(self) -> None:
+        """End every other connection to the database, as a restart of the server does."""
+        self.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        )
+
+    def grant(self, name: str) -> None:
+        """What an application's role needs."""
+        with psycopg.connect(self.dsn) as conn:
+            for statement in grants(name):
+                conn.execute(statement.encode())
+
+    def reading(self, consumer: str) -> CompiledSQL:
+        """What the consumer of a projection reads the log with."""
+        record = next(one for one in self.app.seal().projections.consumed if one.name == consumer)
+        info = self.entities.event(record.event)
+        return PostgresCompiler(self.entities).read_log(record.name, info.name, 1000)[1]
+
     @staticmethod
     def done_before(results: Sequence[RunResult]) -> list[bool]:
         return [result.already_done for result in results]
@@ -274,6 +305,10 @@ class Market:
     async def _run(self, bound: Bound, options: dict[str, str]) -> RunResult:
         async with self.app:
             return await self.app.run(bound, **options)
+
+    def one_after_another(self, bounds: Sequence[Bound]) -> None:
+        for bound in bounds:
+            self.run("run_sync", bound)
 
     def together(self, bounds: Sequence[Bound]) -> list[RunResult | Exception]:
         """Every run at the same time, and how each ended."""

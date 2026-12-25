@@ -2,6 +2,7 @@
 
 import os
 import threading
+import time
 import weakref
 from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
@@ -17,22 +18,26 @@ import anyio.to_thread
 from anyio.lowlevel import EventLoopToken, current_token
 
 from platina.app.config import Pool, TxDefaults, query_budget, settings_of
-from platina.app.observe import Observer, observed
+from platina.app.observe import Plugin, observed, report_pass
 from platina.app.reading import Consistency, Reader, Reads, SyncReader, prepared
 from platina.app.registry import SealedRegistry, seal_modules
 from platina.core.changes.bound import Bound, bound_arguments, bound_usecase
 from platina.core.engine.commands import Command, Reply
+from platina.core.engine.consume import Pass, consume
 from platina.core.engine.journal import Journal
 from platina.core.engine.reading import run_query
 from platina.core.engine.result import RunResult
 from platina.core.engine.run import RunId, Sources, run_usecase
 from platina.core.errors import SealError, UsageError
 from platina.core.model.queries import Query
+from platina.core.plan.options import duration
+from platina.core.plan.projections import ProjectionRecord
 from platina.drivers.errors import Constraints
 from platina.drivers.interface import AsyncSessionSource, SessionSource
 from platina.drivers.psycopg import AsyncPsycopgDriver, SyncPsycopgDriver, is_dsn
 from platina.drivers.psycopg.loop_end import close_with_loop, is_over
 from platina.drivers.shield import shielded
+from platina.outbox import Waiting, keep_up
 from platina.runners import drive_async, drive_sync, held_async, held_sync, real_sources
 from platina.sql.dialects.postgresql.compiler import PostgresCompiler
 from platina.sql.dialects.postgresql.ddl import constraints
@@ -78,7 +83,7 @@ class App:
         modules: list[str] | tuple[str, ...],
         pool: Pool = _POOL,
         defaults: TxDefaults = _DEFAULTS,
-        plugins: Sequence[Observer] = (),
+        plugins: Sequence[Plugin] = (),
     ) -> None:
         self._modules: Final = _module_names(modules)
         if not is_dsn(dsn):  # what was given may hold a password, so no message repeats it
@@ -210,6 +215,74 @@ class App:
             finally:
                 reads.end()
 
+    # ------------------------------------------------------------------- the consumers
+
+    async def work(self, *, poll: str = "1s") -> None:
+        """Keep the read models of ``mode="async"`` up to date, until the caller cancels:
+        ``platina work`` is this in a process of its own. Each projection has one consumer, which
+        looks for new events every ``poll``. One that meets an event it cannot apply stops there
+        and says so in the log of ``platina``, while the others go on; when all have stopped,
+        ``ConsumerStopped`` is raised. A second worker does no harm, and no work either: the one
+        that is faster moves a consumer on."""
+        every = duration(poll, "poll")
+        consumers = self._consumers("app.work")
+        source = await self._connections.for_async()
+        await keep_up([partial(self._advance, source, one) for one in consumers], every)
+
+    async def catch_up(self, *, timeout: str = "30s") -> None:  # noqa: ASYNC109
+        """Apply every event that is committed, and return: for a test, or a scheduled job. An
+        event waits for the transactions that began before its own, so another connection's open
+        transaction may use up the ``timeout``."""
+        waiting = Waiting(duration(timeout))
+        consumers = self._consumers("app.catch_up")
+        source = await self._connections.for_async()
+        for one in consumers:
+            ended = await self._advance(source, one)
+            while not waiting.ends(one.name, ended):
+                await anyio.sleep(waiting.pause(ended))
+                ended = await self._advance(source, one)
+
+    def catch_up_sync(self, *, timeout: str = "30s") -> None:
+        """:meth:`catch_up` for a caller without an event loop."""
+        waiting = Waiting(duration(timeout))
+        consumers = self._consumers("app.catch_up")
+        source = self._connections.for_sync()
+        for one in consumers:
+            ended = self._advance_sync(source, one)
+            while not waiting.ends(one.name, ended):
+                time.sleep(waiting.pause(ended))
+                ended = self._advance_sync(source, one)
+
+    async def _advance(self, source: AsyncSessionSource, consumer: ProjectionRecord) -> Pass:
+        began = time.monotonic()
+        engine, known = self._passing(consumer)
+        ended = await drive_async(engine, source, usecase=consumer.name, constraints=known)
+        report_pass(self._observers, consumer.name, time.monotonic() - began, ended)
+        return ended
+
+    def _advance_sync(self, source: SessionSource, consumer: ProjectionRecord) -> Pass:
+        began = time.monotonic()
+        engine, known = self._passing(consumer)
+        ended = drive_sync(engine, source, usecase=consumer.name, constraints=known)
+        report_pass(self._observers, consumer.name, time.monotonic() - began, ended)
+        return ended
+
+    def _passing(
+        self, consumer: ProjectionRecord
+    ) -> tuple[Generator[Command, Reply, Pass], Constraints]:
+        registry, compiler, known = self._ready(consumer.name)
+        return consume(consumer, registry.entities.event(consumer.event), compiler), known
+
+    def _consumers(self, name: str) -> tuple[ProjectionRecord, ...]:
+        found = self._ready(name).registry.projections.consumed
+        if not found:
+            raise UsageError(
+                "the app has no async projection, so there is nothing to consume",
+                usecase=name,
+                hint='declare one with `@projection(..., mode="async")`',
+            )
+        return found
+
     def _reading(
         self, query: Query[Any], timeout: str | None
     ) -> tuple[Generator[Command, Reply, list[object]], str, timedelta | None]:
@@ -246,7 +319,7 @@ class App:
             self._sources(),
             registry.entities,
             compiler,
-            projections=registry.projections,
+            projections=registry.projections.inline,
             journal=journal,
         )
         return _Run(engine, name, known, settings.budget, journal)
@@ -442,20 +515,24 @@ def _module_names(given: object) -> tuple[str, ...]:
     return found
 
 
-def _observers(given: Sequence[Observer]) -> tuple[Observer, ...]:
+def _observers(given: Sequence[Plugin]) -> tuple[Plugin, ...]:
     if not isinstance(given, Sequence):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise UsageError("App(plugins=...) is not a list", hint="`plugins=[TracingPlugin()]`")
     for one in given:
-        method: object = getattr(one, "run_ended", None)
-        called = getattr(type(method), "__call__", None)  # noqa: B004 - of an object as a method
-        waits = iscoroutinefunction(method) or iscoroutinefunction(called)
-        if not callable(method) or isinstance(one, type) or waits:
+        methods = [getattr(one, name, None) for name in ("run_ended", "consumed")]
+        told = [method for method in methods if callable(method)]
+        if not told or isinstance(one, type) or any(map(_waits, told)):
             raise UsageError(
                 f"App(plugins=...) lists {type(one).__qualname__}, which is not an Observer",
-                hint="give an object with a method `run_ended(self, report: RunReport) -> None`, "
-                "which is not `async`",
+                hint="give an object with a method `run_ended(self, report: RunReport) -> None` or "
+                "`consumed(self, report: ConsumerReport) -> None`, which is not `async`",
             )
     return tuple(given)
+
+
+def _waits(method: object) -> bool:
+    called = getattr(type(method), "__call__", None)  # noqa: B004 - of an object as a method
+    return iscoroutinefunction(method) or iscoroutinefunction(called)
 
 
 def _checked(key: object, usecase: str) -> str:

@@ -56,6 +56,11 @@ def good(e: Paid) -> Ops[Spending]:
     return ()
 
 
+@projection(on=Paid, into=Spending, key=Paid.user_id, mode="later")  # expect-error[reportArgumentType, arg-type]  # fmt: skip
+def another_mode(e: Paid) -> Ops[Spending]:
+    return ()
+
+
 def misuse(seen: Seen) -> None:
     good(seen)  # expect-error[reportArgumentType, arg-type]
     App(dsn="", modules=[], plugins=[print])  # expect-error[reportArgumentType, list-item]

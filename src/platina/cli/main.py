@@ -1,13 +1,16 @@
 """``platina internal-schema print | apply | version`` (#63), ``platina expire-runs`` (#22),
 ``platina expire-events`` (#23), ``platina migrate new | up | down | status`` (#25), ``platina gen``
-(#24) and ``platina check`` (#26)."""
+(#24), ``platina check`` (#26), ``platina work`` and ``platina consumers`` (#31)."""
 
 import argparse
+import signal
 import sys
 from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import anyio
 
 from platina.app.project import Project, project
 from platina.cli.checking import check_project
@@ -16,9 +19,12 @@ from platina.codegen import check, generate, placeholders
 from platina.core.errors import PlatinaError, UsageError
 from platina.migrate import (
     apply_internal_schema,
+    consumers,
     expire_events,
     expire_runs,
+    forget_consumer,
     internal_schema_version,
+    skip_events,
 )
 from platina.sql.dialects.postgresql.internal import BEGIN, VERSION, grants, internal_schema
 
@@ -68,6 +74,59 @@ def _expire(options: argparse.Namespace) -> str:
 def _expire_events(options: argparse.Namespace) -> str:
     count = expire_events(options.dsn, older_than=_age(options))
     return f"removed {count} event(s) older than {options.days} day(s)\n"
+
+
+def _work(options: argparse.Namespace) -> str:
+    app = project(Path.cwd()).load()
+    app.seal()
+    anyio.run(_until_told_to_end, app, options.poll)
+    return "the worker has ended\n"
+
+
+async def _until_told_to_end(app: App, poll: str) -> None:
+    """Cancelling is safe at any moment: a consumer's place says what has been applied."""
+    stopped: PlatinaError | None = None
+    async with app, anyio.create_task_group() as group:
+
+        async def listen() -> None:
+            with anyio.open_signal_receiver(signal.SIGTERM, signal.SIGINT) as signals:
+                async for _ in signals:
+                    group.cancel_scope.cancel()
+
+        group.start_soon(listen)
+        try:
+            await app.work(poll=poll)
+        except PlatinaError as error:
+            stopped = error
+        group.cancel_scope.cancel()
+    if stopped is not None:
+        raise stopped
+
+
+def _list_consumers(options: argparse.Namespace) -> str:
+    lines = [
+        f"{one.name}: {one.waiting} event(s) to go"
+        + ("" if one.lag is None else f", the oldest {one.lag.total_seconds():.0f}s old")
+        for one in consumers(options.dsn)
+    ]
+    return "".join(f"{line}\n" for line in lines) or "no consumer has begun\n"
+
+
+def _forget(options: argparse.Namespace) -> str:
+    forget_consumer(options.dsn, options.name)
+    return f"removed the consumer {options.name}\n"
+
+
+def _skip(options: argparse.Namespace) -> str:
+    """The name is checked: a consumer that nobody runs would keep every event from now on."""
+    declared = project(Path.cwd()).load().seal().projections.consumed
+    if options.name not in [one.name for one in declared]:
+        raise UsageError(
+            f"the app has no async projection {options.name!r}",
+            hint=f"it has {', '.join(one.name for one in declared) or 'none'}",
+        )
+    skip_events(options.dsn, options.name)
+    return f"{options.name} begins after the events of now\n"
 
 
 def _new(options: argparse.Namespace) -> str:
@@ -140,6 +199,10 @@ _COMMANDS = {
     "version": _version,
     "expire-runs": _expire,
     "expire-events": _expire_events,
+    "work": _work,
+    "list": _list_consumers,
+    "forget": _forget,
+    "skip": _skip,
     "gen": _gen,
     "check": _check,
 }
@@ -172,6 +235,24 @@ def _parser() -> argparse.ArgumentParser:
         "expire-events", help="remove old events from the event log; run it regularly"
     )
     forgetting.add_argument("--days", type=int, required=True, help="how long they are kept")
+    working = groups.add_parser(
+        "work", help="run the app's consumers, which write its async projections, until a signal"
+    )
+    working.add_argument(
+        "--poll", default="1s", help="how often they look for new events (default: %(default)s)"
+    )
+    consuming = groups.add_parser(
+        "consumers", help="where the async projections are in the event log"
+    ).add_subparsers(dest="command", required=True)
+    listing = consuming.add_parser("list", help="name them and what they have not applied")
+    skipping = consuming.add_parser(
+        "skip", help="put one behind every event of now, which its read model has already"
+    )
+    removing = consuming.add_parser(
+        "forget", help="remove one that no app declares any more, or to begin again from the start"
+    )
+    for one in (skipping, removing):
+        one.add_argument("name", help="module and function, as `list` prints it")
     migrating = groups.add_parser(
         "migrate", help="the tables of the entities, as Alembic migrations"
     ).add_subparsers(dest="command", required=True)
@@ -210,7 +291,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     where.add_argument("--offline", action="store_true", help="compare no database")
     migrating_too = (writing, upgrading, downgrading, status)
-    for one in (applying, showing, expiring, forgetting, generating, *migrating_too):
+    consumers_too = (listing, skipping, removing)
+    for one in (
+        applying,
+        showing,
+        expiring,
+        forgetting,
+        generating,
+        *consumers_too,
+        *migrating_too,
+    ):
         one.add_argument(
             "--dsn",
             default="",

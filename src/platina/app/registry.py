@@ -12,7 +12,7 @@ from platina.core.model.seal import seal_entities
 from platina.core.model.seal_projections import seal_projections
 from platina.core.model.seal_queries import seal_queries
 from platina.core.model.seal_usecases import seal_usecases
-from platina.core.plan.projections import Projections
+from platina.core.plan.projections import SealedProjections
 from platina.core.plan.usecases import UsecaseRecord
 from platina.core.schema.entities import EntityMap
 
@@ -20,12 +20,12 @@ from platina.core.schema.entities import EntityMap
 @dataclass(frozen=True, slots=True)
 class SealedRegistry:
     """What the app consists of, checked: its declarations, the entities as the compiler reads
-    them, the use cases by registry name and the projections by event, as the engine runs them."""
+    them, the use cases by registry name and the projections, as the engine runs them."""
 
     registry: Registry
     entities: EntityMap
     usecases: Mapping[str, UsecaseRecord]
-    projections: Projections
+    projections: SealedProjections
 
 
 def seal_modules(

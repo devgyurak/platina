@@ -85,8 +85,8 @@ def run_options(isolation: object, retry: object, timeout: object, /) -> RunOpti
     return RunOptions(isolation, retry, None if timeout is None else duration(timeout))
 
 
-def duration(text: object, /) -> timedelta:
-    """``"2s"``, ``"500ms"`` or ``"1.5min"``: the budget of a whole run (ADR-0008)."""
+def duration(text: object, option: str = "timeout", /) -> timedelta:
+    """``"2s"``, ``"500ms"`` or ``"1.5min"``, given for ``option``."""
     found = _DURATION.fullmatch(text) if isinstance(text, str) else None
     try:
         length = timedelta(**{_UNITS[found[2]]: float(found[1])}) if found else timedelta(0)
@@ -94,7 +94,7 @@ def duration(text: object, /) -> timedelta:
         length = timedelta(0)
     if length < timedelta(milliseconds=1):
         raise UsageError(
-            f"timeout={text!r} is not a duration of at least 1ms",
-            hint='write a number and its unit, ms, s or min: `timeout="2s"`',
+            f"{option}={text!r} is not a duration of at least 1ms",
+            hint=f'write a number and its unit, ms, s or min: `{option}="2s"`',
         )
     return length

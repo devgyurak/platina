@@ -151,6 +151,17 @@ def test_a_reason_allows_a_key_that_is_no_entity_id():
     assert found == [day, day]
 
 
+@pytest.mark.parametrize("key", ["Paid.day", "lambda e: e.day"])
+def test_an_async_projection_takes_any_key_and_no_run_writes_it(key):
+    # given
+    module = projection_module(key_line=DATE_KEY, key=key, given=', mode="async"')
+    # when
+    found = sealed(module)
+    # then
+    assert found.consumed[0].name == f"{PROJECTIONS}.spending"
+    assert (len(found.consumed), found.inline) == (1, {})
+
+
 @pytest.mark.parametrize("computed", ["None", "'today'", "e.count"])
 def test_a_computed_key_of_another_type_is_refused_when_it_is_used(computed):
     # given
@@ -170,8 +181,16 @@ def test_a_computed_key_of_another_type_is_refused_when_it_is_used(computed):
         pytest.param({"on": "Money"}, "is on Money, which is not an event", id="no event"),
         pytest.param({"into": "Money"}, "is into Money, which is not an entity", id="no entity"),
         pytest.param({"into": "User"}, "whose key a use case gives", id="a uuid7 key"),
+        pytest.param({"given": ', mode="later"'}, "has mode='later'", id="another mode"),
         pytest.param(
-            {"given": ', mode="async"'}, r"only inline projections are built \(#31\)", id="async"
+            {"given": ', mode="async", allow_hot_key="busy"'},
+            "the key of async projection spending has an allow_hot_key",
+            id="a reason that says nothing",
+        ),
+        pytest.param(
+            {"given": ', mode="async"', "key": "Paid.maybe_id"},
+            "Spending.user_id is",
+            id="an async key that may be NULL",
         ),
         pytest.param(
             {"parameters": ""}, "does not take the event as its one argument", id="no argument"

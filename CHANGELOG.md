@@ -631,6 +631,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   faster than a statement at a time once the server is 1 ms away; calling the use case is 5 to 9 % of
   a command on a local database; three of ten use cases need a `Load.after`; 500 use cases seal in
   about 60 ms. No decision of the design changes.
+- Async projections (#31, ADR-0020, Proposed): `@projection(..., mode="async")` with any key,
+  written after the commit by one consumer per projection. `platina work` or `app.work()` runs them,
+  `app.catch_up()` / `catch_up_sync()` apply what is committed. An event that cannot be applied stops
+  its consumer (`ConsumerStopped`), which is never skipped; plugins with `consumed(report)` get the
+  lag. `platina consumers list / forget / skip`. `platina expire-events` keeps what a consumer has not
+  applied. The internal schema has a third step: run `platina internal-schema apply`.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

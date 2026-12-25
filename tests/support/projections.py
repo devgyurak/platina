@@ -16,7 +16,7 @@ from platina.core.model.projections import Projection
 from platina.core.model.registry import collect
 from platina.core.model.seal import seal_entities
 from platina.core.model.seal_projections import seal_projections
-from platina.core.plan.projections import ProjectionRecord, Projections
+from platina.core.plan.projections import ProjectionRecord, SealedProjections
 from platina.core.planner.upserts import ReadModelRow, UpsertRows, plan_upserts
 from platina.core.schema.entities import EntityInfo, EventInfo
 from tests.market.events import OrderPaid
@@ -124,7 +124,7 @@ def projection_module(
     return build_module(source, name=PROJECTIONS)
 
 
-def sealed(module: types.ModuleType) -> Projections:
+def sealed(module: types.ModuleType) -> SealedProjections:
     registry = collect([module])
     return seal_projections(registry, seal_entities(registry))
 
@@ -163,7 +163,7 @@ def rows_of_two_models(*, count: int) -> list[tuple[str, tuple[tuple[object, ...
     event = made(
         order_id=key(2), user_id=key(1), maybe_id=None, count=count, day=date(2026, 12, 25)
     )
-    found = plan_upserts(read_model_rows([event], sealed(module)))
+    found = plan_upserts(read_model_rows([event], sealed(module).inline))
     return [(one.entity.table, one.rows) for one in found]
 
 
@@ -179,7 +179,8 @@ def keys_after(record: ProjectionRecord, *events: object) -> tuple[object, ...]:
 
 
 def the_record(module: types.ModuleType) -> ProjectionRecord:
-    ((record,),) = sealed(module).values()
+    found = sealed(module)
+    (record,) = (*(one for records in found.inline.values() for one in records), *found.consumed)
     return record
 
 
@@ -190,7 +191,7 @@ def starting(record: ProjectionRecord) -> dict[str, object]:
 
 def upserts(market: SealedRegistry, *events: object) -> tuple[UpsertRows, ...]:
     """What the projections of ``tests/market`` write for ``events``."""
-    return plan_upserts(read_model_rows(events, market.projections))
+    return plan_upserts(read_model_rows(events, market.projections.inline))
 
 
 def ops_of(projection: Projection[Any, Any], event: object) -> list[tuple[str, str, object]]:

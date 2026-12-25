@@ -159,7 +159,7 @@ def test_a_batch_of_expired_events_does_not_read_the_whole_log(market):
     expiry = expire_logged(datetime.now(UTC) - timedelta(days=30))
     _, delete, _ = expiry.batch(expiry.start)
     # when / then
-    assert market.tables_read_whole(delete) == []
+    assert "event_log" not in market.tables_read_whole(delete)
 
 
 def test_events_are_kept_for_at_least_a_day(market):
