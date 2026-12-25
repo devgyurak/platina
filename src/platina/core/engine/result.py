@@ -15,8 +15,9 @@ class ConsistencyToken:
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    """A committed run. ``already_done``: the job was completed under its ID, by another
-    worker or by an attempt of this run whose answer was lost, so its events are not known here."""
+    """A committed run. ``already_done``: a run with this ID had committed before - an earlier
+    call with the same idempotency key, another worker that completed the job, or an attempt of
+    this run whose answer was lost - so this one changed nothing, and has no events."""
 
     run_id: str
     token: ConsistencyToken

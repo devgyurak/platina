@@ -25,6 +25,7 @@ from platina.core.engine.commands import (
     Result,
     Sleep,
     StatementFailed,
+    StoredResult,
 )
 from platina.core.engine.dialect import CompiledSQL
 from platina.core.engine.result import RunResult
@@ -46,6 +47,7 @@ type Rows = Sequence[Sequence[tuple[object, ...]]]
 
 RUN: Final = RunId("run-1")
 JOB: Final = RunId("job-1", "job")
+CALLER: Final = RunId("request-1", "caller")
 SETTINGS: Final = RunSettings(SERIALIZABLE, Retry(), None)
 BUDGET: Final = timedelta(seconds=2)
 BUDGETED: Final = replace(SETTINGS, budget=BUDGET)
@@ -240,11 +242,12 @@ def replay(
     settings: RunSettings = SETTINGS,
     jitter: float = 1.0,
     claimed: bool = False,
+    stored: Sequence[tuple[object, ...]] = (),
 ) -> Trace:
     """Run ``given`` with a fault at the commands ``faults`` numbers. ``claimed``: a run with this
-    ID committed before."""
+    ID committed before, and ``stored`` is its row of ``run_result``."""
     trace = Trace()
-    server = _Script(given.rows, trace, taken=claimed)
+    server = _Script(given.rows, trace, taken=claimed, stored=stored)
     engine = given.engine(run_id, settings, jitter)
     reply: Reply | None = None
     while True:
@@ -263,10 +266,14 @@ def replay(
 
 
 class _Script:
-    def __init__(self, rows: Rows, trace: Trace, *, taken: bool) -> None:
+    def __init__(
+        self, rows: Rows, trace: Trace, *, taken: bool, stored: Sequence[tuple[object, ...]] = ()
+    ) -> None:
         self._rows = rows
         self._trace = trace
         self._taken = taken
+        self._stored = stored
+        """The rows of ``run_result`` under the run's ID that are committed."""
         self._read = 0
 
     def answer(self, command: Command, fault: Fault | None) -> Reply:
@@ -286,6 +293,9 @@ class _Script:
                 return StatementFailed(tuple(results), failed, fault.deadline_passed)
             if _is_claim(statement) and (self._taken or self._trace.committed):
                 return StatementFailed(tuple(results), error_of("23505"))
+            if isinstance(command, StoredResult):
+                results.append(self._look_up(statement))
+                continue
             result = self._run(statement, inside=not isinstance(command, FreshLsn))
             answered = number == at and isinstance(fault, Answers)
             results.append(fault.result if answered and isinstance(fault, Answers) else result)
@@ -295,7 +305,24 @@ class _Script:
         self._trace.open = False
         if isinstance(command, CommitBatch) and fault.committed:
             self._trace.committed = True
+            self._store(command)
         return ConnectionLost(tuple(results), DatabaseError("connection lost", sqlstate=None))
+
+    def _store(self, batch: CommitBatch) -> None:
+        """What a commit that took effect left in ``run_result``."""
+        rows = [one.params for one in batch.statements if "run_result" in one.sql]
+        self._stored = [(fingerprint, "900") for _, fingerprint, _ in rows]
+
+    def _look_up(self, statement: CompiledSQL) -> Result:
+        """The replay's own transaction, which commits nothing of the run."""
+        word = statement.sql.partition(" ")[0]
+        if word == "SELECT":
+            assert self._trace.open, "the result is read in a transaction"
+            rows = list(self._stored)
+            return Result(f"SELECT {len(rows)}", rows)
+        assert (word == "BEGIN") != self._trace.open, statement.sql
+        self._trace.open = word == "BEGIN"
+        return Result(word)
 
     def _run(self, statement: CompiledSQL, *, inside: bool) -> Result:
         trace, sql = self._trace, statement.sql
@@ -346,9 +373,9 @@ def _begins(command: Command) -> bool:
 # --------------------------------------------------------------------------- every point
 
 
-def points(settings: RunSettings = SETTINGS) -> list[Any]:
+def points(settings: RunSettings = SETTINGS, run_id: RunId = RUN) -> list[Any]:
     """Every statement of every command of the run that nothing disturbs."""
-    commands = replay(pay(), settings=settings).commands
+    commands = replay(pay(), settings=settings, run_id=run_id).commands
     return [(number, at) for number, one in enumerate(commands) for at in range(_size(one))]
 
 
@@ -356,13 +383,13 @@ def _size(command: Command) -> int:
     return len(statements_of(command))
 
 
-def assert_consistent(trace: Trace) -> None:
+def assert_consistent(trace: Trace, run_id: RunId = RUN) -> None:
     """A run ends with a result if and only if it committed, leaves no transaction open and
     claims one ID."""
     assert not isinstance(trace.error, AssertionError), trace.error
     assert (trace.result is not None) == trace.committed, (trace.names, trace.error)
     assert not trace.open, trace.names
-    assert trace.claimed == {RUN.key}
+    assert trace.claimed == {run_id.stored}
 
 
 def closed_at_every_command(given: Prepared) -> list[str]:

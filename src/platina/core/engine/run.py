@@ -31,11 +31,14 @@ from platina.core.engine.commands import (
     Rollback,
     Sleep,
     StatementFailed,
+    StoredResult,
 )
 from platina.core.engine.dialect import CompiledSQL, Dialect
+from platina.core.engine.fingerprint import fingerprint
 from platina.core.engine.result import ConsistencyToken, RunResult
 from platina.core.errors import (
     DatabaseError,
+    IdempotencyKeyReuse,
     OutcomeUnknown,
     RetryExhausted,
     RunTimeout,
@@ -61,13 +64,23 @@ _NO_INTERNAL_TABLE: Final = frozenset({"42P01", "42703", "42501"})
 _CONFLICTS: Final = frozenset({"40001", "40P01"})
 
 
+_PREFIXES: Final = {"auto": "", "job": "job:", "caller": "key:"}
+
+
 @dataclass(frozen=True, slots=True)
 class RunId:
     """``auto``: made for this run, known to nobody else. ``job``: the ID of a job that another
-    worker may have completed."""
+    worker may have completed. ``caller``: an idempotency key; a later run with it gets the
+    stored result."""
 
     key: str
-    kind: Literal["auto", "job"] = "auto"
+    kind: Literal["auto", "job", "caller"] = "auto"
+
+    @property
+    def stored(self) -> str:
+        """The ID in the database. The kinds cannot meet there, and an automatic ID, a uuid7,
+        sorts before the others and by its time (ADR-0009)."""
+        return _PREFIXES[self.kind] + self.key
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +168,7 @@ class _Run:
         self._record = record
         self._arguments = arguments
         self._run_id = run_id
+        self._fingerprint = fingerprint(record.name, arguments) if run_id.kind == "caller" else None
         self._settings = settings
         self._sources = sources
         self._entities = entities
@@ -162,6 +176,8 @@ class _Run:
         self._stage: Literal["load", "commit"] = "load"
         self._open = False
         """Whether the session may have a transaction to roll back."""
+        self._result_at: int | None = None
+        """Where the commit batch stores the result, for the error of a missing table."""
 
     def drive(self) -> Generator[Command, Reply, RunResult]:
         for attempt in count(1):
@@ -176,19 +192,21 @@ class _Run:
             yield from self._rollback()
             match ended:
                 case _Claimed(error=error):
-                    if self._run_id.kind == "job":
-                        token = yield from self._fresh_token(None)
-                        return RunResult(self._run_id.key, token, already_done=True)
-                    raise error
+                    if self._run_id.kind == "auto":
+                        raise error
+                    if (done := (yield from self._done_before(error))) is not None:
+                        return done
+                    self._require_attempts(attempt, error)
                 case _Deadline(error=error):
                     raise self._timeout(self._stage, error) from error
                 case _Unknown(error=error, events=events):
                     if (yield from self._committed_after_all(error)):
-                        token = yield from self._fresh_token(None)
-                        if self._run_id.kind == "job":
-                            # Perhaps by another worker, which waited for this one's claim.
-                            return RunResult(self._run_id.key, token, already_done=True)
-                        return RunResult(self._run_id.key, token, events)
+                        if self._run_id.kind == "auto":
+                            token = yield from self._fresh_token(None)
+                            return RunResult(self._run_id.key, token, events)
+                        # Perhaps by another run, which waited for this one's claim.
+                        if (done := (yield from self._done_before(error))) is not None:
+                            return done
                     self._require_attempts(attempt, error)
                 case _Conflict(error=error):
                     self._require_attempts(attempt, error)
@@ -202,7 +220,7 @@ class _Run:
     # ------------------------------------------------------------------- an attempt
 
     def _attempt(self) -> Generator[Command, Reply, RunResult]:
-        self._stage = "load"
+        self._stage, self._result_at = "load", None
         values = yield from self._load()
         returned = self._invoke(values)
         self._stage = "commit"
@@ -225,7 +243,7 @@ class _Run:
             tables: Sequence[Table] = ()
             if first or selects:
                 head = (
-                    (self._begin(), *self._budget(), self._dialect.claim(self._run_id.key))
+                    (self._begin(), *self._budget(), self._dialect.claim(self._run_id.stored))
                     if first
                     else self._budget()
                 )
@@ -252,8 +270,10 @@ class _Run:
         before = (
             *self._budget(),
             *(self._dialect.write(statement) for statement in plan.statements),
+            *self._result_row(),
             self._dialect.transaction_id(),
         )
+        self._result_at = None if self._fingerprint is None else len(before) - 2
         commit_at = len(before)
         reply = yield CommitBatch((*before, self._dialect.commit(), self._dialect.position()))
         events = tuple(changes.events)
@@ -277,6 +297,13 @@ class _Run:
         else:
             token = yield from self._fresh_token(xid)
         return RunResult(self._run_id.key, token, events)
+
+    def _result_row(self) -> tuple[CompiledSQL, ...]:
+        """For a caller's key only. The result is empty so far: its transaction ID is a column,
+        and events (#23) are the first thing in a ``RunResult`` that has to be stored."""
+        if self._fingerprint is None:
+            return ()
+        return (self._dialect.store_result(self._run_id.stored, self._fingerprint, "{}"),)
 
     def _refuse_strangers(self, changes: Record) -> None:
         """A class outside the app's modules has no checked table (ADR-0014)."""
@@ -313,7 +340,7 @@ class _Run:
                     raise _Conflict(error)
                 if state == "57014" and reply.deadline_passed and self._settings.budget:
                     raise _Deadline(error)
-                if reply.at == claim_at and state in _NO_INTERNAL_TABLE:
+                if reply.at in (claim_at, self._result_at) and state in _NO_INTERNAL_TABLE:
                     raise _no_internal_table(error, self._record.name) from error
                 raise error
 
@@ -327,7 +354,7 @@ class _Run:
             if attempt:
                 wait = _backoff(RESOLVE_WAIT, attempt, self._sources.jitter())
                 yield Sleep(wait, bounded=False)
-            claim = self._dialect.claim(self._run_id.key)
+            claim = self._dialect.claim(self._run_id.stored)
             reply = yield ResolveClaim((self._begin(), claim))
             self._open = not isinstance(reply, ConnectionLost)
             yield from self._rollback()
@@ -349,14 +376,68 @@ class _Run:
             "all",
         ) from error
 
+    def _done_before(self, claimed: DatabaseError) -> Generator[Command, Reply, RunResult | None]:
+        """The result of the run that committed under this ID. ``None`` when it was cleaned up
+        after the claim failed, so that the ID is free again."""
+        xid = None
+        if self._fingerprint is not None:
+            row = yield from self._stored_row(claimed)
+            if row is None:
+                return None
+            found, xid = row
+            if found != self._fingerprint:
+                raise IdempotencyKeyReuse(
+                    "the idempotency key belongs to an earlier run of another use case, or with "
+                    "other arguments",
+                    usecase=self._record.name,
+                    hint="use a new key for a new request, and the same one only to repeat it",
+                )
+        token = yield from self._fresh_token(xid)
+        return RunResult(self._run_id.key, token, already_done=True)
+
+    def _stored_row(
+        self, claimed: DatabaseError
+    ) -> Generator[Command, Reply, tuple[object, str | None] | None]:
+        """The fingerprint and the transaction ID. A failure is tried again, and is an error of
+        its own at the end: the run is known to have committed, and has to say so."""
+        error = claimed
+        for attempt in range(RESOLVE_TRIES):
+            if attempt:
+                wait = _backoff(RESOLVE_WAIT, attempt, self._sources.jitter())
+                yield Sleep(wait, bounded=False)
+            reply = yield StoredResult(self._dialect.stored_result(self._run_id.stored))
+            match reply:
+                case Ran(results):
+                    rows = _rows(results[1])
+                    return (rows[0][0], str(rows[0][1])) if rows else None
+                case ConnectionLost(error=failed):
+                    error = failed
+                case StatementFailed(error=failed):
+                    self._open = True
+                    yield from self._rollback()
+                    if failed.sqlstate in _NO_INTERNAL_TABLE:
+                        raise _no_internal_table(failed, self._record.name) from failed
+                    error = failed
+                case DeadlineReached():
+                    raise AssertionError("the deadline does not apply to StoredResult")
+        raise DatabaseError(
+            "an earlier run with this idempotency key committed, and its stored result could not "
+            "be read",
+            sqlstate=error.sqlstate,
+            usecase=self._record.name,
+            hint="call again with the same key",
+        ) from error
+
     def _fresh_token(self, xid: str | None) -> Generator[Command, Reply, ConsistencyToken]:
         """A position not before the commit. The run is committed, so a failure here is not one
-        of the run: the token says that the position is not known."""
-        reply = yield FreshLsn((self._dialect.transaction_id(), self._dialect.position()))
+        of the run: the token says that the position is not known. Asking for a transaction ID uses
+        one up, so only a run whose own is not known does."""
+        later = () if xid is not None else (self._dialect.transaction_id(),)
+        reply = yield FreshLsn((*later, self._dialect.position()))
         if not isinstance(reply, Ran):
             return ConsistencyToken(xid, None)
-        later, lsn = reply.results
-        return ConsistencyToken(xid if xid is not None else _text(later), _text(lsn))
+        *found, lsn = map(_text, reply.results)
+        return ConsistencyToken(next(iter(found), xid), lsn)
 
     def _rollback(self) -> Generator[Command, Reply]:
         if self._open:

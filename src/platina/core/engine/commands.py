@@ -52,6 +52,15 @@ class ResolveClaim:
 
 
 @dataclass(frozen=True, slots=True)
+class StoredResult:
+    """Read what an earlier run with the caller's key stored, in a READ COMMITTED transaction of
+    its own: never inside the one that claimed the key (design 8.3)."""
+
+    statements: tuple[CompiledSQL, ...]
+    bounded: ClassVar[bool] = False
+
+
+@dataclass(frozen=True, slots=True)
 class FreshLsn:
     """Read a position at or after a commit whose own was lost, outside any transaction."""
 
@@ -67,7 +76,7 @@ class Sleep:
     bounded: bool = True
 
 
-type Command = Pipeline | CommitBatch | Rollback | ResolveClaim | FreshLsn | Sleep
+type Command = Pipeline | CommitBatch | Rollback | ResolveClaim | StoredResult | FreshLsn | Sleep
 
 
 def with_budget(

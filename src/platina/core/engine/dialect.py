@@ -67,6 +67,15 @@ class Dialect(Protocol):
         (design 8.3, the internal-table rule)."""
         ...
 
+    def store_result(self, run_id: str, fingerprint: bytes, result: str, /) -> CompiledSQL:
+        """Insert what a later run with the caller's key returns; ``result`` is JSON."""
+        ...
+
+    def stored_result(self, run_id: str, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
+        """A READ COMMITTED transaction whose second statement reads the fingerprint and the
+        transaction ID (as text) of the stored result; no row when there is none."""
+        ...
+
     def transaction_id(self) -> CompiledSQL:
         """One row with the ID of the current transaction, as text."""
         ...

@@ -1,11 +1,14 @@
 """A fault at every statement of a run (#17, design 11.4): it ends with a result if and only if it
 committed, once, and leaves no transaction open."""
 
+from dataclasses import replace
+
 import pytest
 
 from platina.core.errors import RunTimeout
 from tests.support.replay import (
     BUDGETED,
+    CALLER,
     Fails,
     Late,
     Lost,
@@ -16,6 +19,7 @@ from tests.support.replay import (
 )
 
 POINTS = points(BUDGETED)
+CALLER_POINTS = points(BUDGETED, CALLER)
 
 
 def test_the_points_are_every_statement_of_the_run():
@@ -72,3 +76,25 @@ def test_a_deadline_before_any_round_trip_is_a_timeout(command):
     # then
     assert isinstance(trace.error, RunTimeout)
     assert (trace.committed, trace.open) == (False, False)
+
+
+# --------------------------------------------------------------------------- a caller's key
+
+
+@pytest.mark.parametrize("fault", [Fails("40001"), Fails("XX000"), Lost(), Lost(committed=True)])
+@pytest.mark.parametrize(("command", "at"), CALLER_POINTS)
+def test_a_run_with_a_key_is_consistent_after_a_fault_anywhere(command, at, fault):
+    # when
+    trace = replay(pay(), {command: replace(fault, at=at)}, settings=BUDGETED, run_id=CALLER)
+    # then
+    assert_consistent(trace, CALLER)
+
+
+@pytest.mark.parametrize("fault", [Lost(at=1), Fails("XX000", at=1)])
+def test_the_result_of_a_lost_commit_is_read_again_after_a_fault(fault):
+    # when
+    trace = replay(pay(), {2: Lost(committed=True, at=6), 5: fault}, run_id=CALLER)
+    # then
+    assert_consistent(trace, CALLER)
+    assert trace.names.count("StoredResult") == 2
+    assert trace.value().already_done

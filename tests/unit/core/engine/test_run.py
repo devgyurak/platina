@@ -6,11 +6,13 @@ from datetime import timedelta
 import pytest
 
 from platina.core.engine.commands import Rollback
+from platina.core.engine.fingerprint import fingerprint
 from platina.core.engine.result import ConsistencyToken
-from platina.core.engine.run import RESOLVE_TRIES
+from platina.core.engine.run import RESOLVE_TRIES, RunId
 from platina.core.errors import (
     CheckViolation,
     DatabaseError,
+    IdempotencyKeyReuse,
     OutcomeUnknown,
     RelationNotLoaded,
     RetryExhausted,
@@ -23,6 +25,7 @@ from tests.support.commits import key
 from tests.support.replay import (
     BUDGET,
     BUDGETED,
+    CALLER,
     JOB,
     LSN,
     ORDER_ROW,
@@ -381,12 +384,11 @@ def test_a_fault_after_the_commit_does_not_undo_it(fault):
 
 
 def test_the_transaction_of_the_commit_is_told_even_when_its_position_was_lost():
-    # given: the position is read later, by another transaction
-    later = Answers(0, Result("SELECT 1", [("999",)]))
-    # when
-    trace = replay(pay(), {2: Lost(at=-1), 3: later})
+    # when: the position is read later, by another transaction, which gets no ID of its own
+    trace = replay(pay(), {2: Lost(at=-1)})
     # then
     assert trace.value().token == COMMITTED
+    assert len(sql_of(trace.commands[-1])) == 1
 
 
 def test_a_position_that_cannot_be_read_is_unknown_and_no_error():
@@ -508,6 +510,155 @@ def test_an_automatic_id_that_is_taken_is_an_error():
     # then
     assert isinstance(trace.error, UniqueViolation)
     assert trace.names == ["Pipeline", "Rollback"]
+
+
+# --------------------------------------------------------------------------- a caller's key
+
+
+def test_a_run_with_a_key_stores_its_result_in_the_commit_batch():
+    # when
+    trace = replay(pay(), run_id=CALLER)
+    # then
+    storing = statements_of(trace.commands[2])[-4]
+    assert storing.sql.startswith("INSERT INTO platina_internal.run_result ")
+    assert storing.params[0] == "key:request-1"
+    assert trace.names == HAPPY
+    assert trace.value().run_id == "request-1"
+
+
+@pytest.mark.parametrize("run_id", [RUN, JOB])
+def test_no_other_run_stores_a_result(run_id):
+    # when
+    trace = replay(pay(), run_id=run_id)
+    # then
+    assert "run_result" not in str(trace.commands)
+
+
+def test_a_key_that_ran_before_gives_the_stored_result_without_the_use_case():
+    # given
+    given = pay()
+    stored = fingerprint(given.record.name, given.arguments)
+    # when
+    trace = replay(given, run_id=CALLER, claimed=True, stored=[(stored, "777")])
+    # then
+    assert trace.names == ["Pipeline", "Rollback", "StoredResult", "FreshLsn"]
+    assert trace.value().already_done
+    assert trace.value().token == ConsistencyToken("777", "0/1A")
+    assert given.calls == []
+
+
+def test_the_stored_result_is_read_in_a_transaction_of_its_own():
+    # when
+    trace = replay(pay(), {2: Lost(committed=True)}, run_id=CALLER)
+    # then
+    begin, select, commit = sql_of(trace.commands[5])
+    assert begin == "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"
+    assert "run_result" in select
+    assert commit == "COMMIT"
+    assert trace.unbounded == ["ResolveClaim", "Rollback", "StoredResult", "FreshLsn"]
+
+
+def test_a_key_of_a_run_with_other_arguments_is_refused():
+    # when
+    trace = replay(pay(), run_id=CALLER, claimed=True, stored=[(b"other", "777")])
+    # then
+    assert isinstance(trace.error, IdempotencyKeyReuse)
+    assert "use a new key for a new request" in str(trace.error)
+    assert trace.names == ["Pipeline", "Rollback", "StoredResult"]
+
+
+def test_a_key_that_expires_between_the_claim_and_the_read_is_claimed_again():
+    # when: the claim is still there for the script, so every attempt meets it
+    trace = replay(pay(), run_id=CALLER, claimed=True, settings=_tries(3))
+    # then
+    assert isinstance(trace.error, RetryExhausted)
+    assert trace.names == ["Pipeline", "Rollback", "StoredResult"] * 3
+
+
+def test_a_result_that_cannot_be_read_says_that_the_run_committed():
+    # given
+    lost = dict.fromkeys(range(2, 40), Lost())
+    # when
+    trace = replay(pay(), lost, run_id=CALLER, claimed=True)
+    # then
+    assert "committed, and its stored result could not be read" in str(trace.error)
+    assert "call again with the same key" in str(trace.error)
+    assert trace.names.count("StoredResult") == RESOLVE_TRIES
+
+
+def test_a_database_that_does_not_answer_is_asked_again_for_the_result():
+    # given
+    starting = dict.fromkeys(range(2, 100), Fails("57P03", at=1))
+    # when
+    trace = replay(pay(), starting, run_id=CALLER, claimed=True, settings=BUDGETED)
+    # then
+    assert isinstance(trace.error, DatabaseError)
+    assert trace.error.sqlstate == "57P03"
+    assert trace.sleeps == [0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 5.0]
+    assert trace.unbounded == trace.names[1:]
+
+
+@pytest.mark.parametrize("sqlstate", ["42P01", "42703", "42501"])
+@pytest.mark.parametrize(
+    ("fault_at", "claimed", "statement"), [(2, False, -4), (2, True, 1)], ids=["stored", "read"]
+)
+def test_the_result_s_table_is_named_when_it_cannot_be_used(fault_at, claimed, statement, sqlstate):
+    # when
+    trace = replay(pay(), {fault_at: Fails(sqlstate, at=statement)}, run_id=CALLER, claimed=claimed)
+    # then
+    assert isinstance(trace.error, DatabaseError)
+    assert trace.error.sqlstate == sqlstate
+    assert "Platina's own tables" in str(trace.error)
+    assert isinstance(trace.error.__cause__, DatabaseError)
+    assert trace.sleeps == []
+    assert trace.names[-1] == "Rollback"
+
+
+@pytest.mark.parametrize(("run_id", "write"), [(RUN, 0), (RUN, 1), (CALLER, 0), (CALLER, 1)])
+def test_a_table_of_the_app_is_not_taken_for_one_of_platina_s(run_id, write):
+    # when: a write of the commit batch
+    trace = replay(pay(), {2: Fails("42P01", at=write)}, run_id=run_id)
+    # then
+    assert isinstance(trace.error, DatabaseError)
+    assert "Platina's own tables" not in str(trace.error)
+
+
+def test_a_table_of_the_app_is_not_taken_for_one_of_platina_s_in_a_second_attempt():
+    # given: the commit batch of the first attempt had the result's row at a place of its own
+    faults = {2: Fails("40001"), 5: Fails("42P01", at=2)}
+    # when
+    trace = replay(pay(), faults, run_id=CALLER)
+    # then
+    assert isinstance(trace.error, DatabaseError)
+    assert trace.error.sqlstate == "42P01"
+    assert "Platina's own tables" not in str(trace.error)
+
+
+def test_an_unknown_outcome_of_a_key_names_the_key_as_the_caller_wrote_it():
+    # given
+    unreachable = dict.fromkeys(range(3, 100), Fails("57P03"))
+    # when
+    trace = replay(pay(), {2: Lost(committed=True), **unreachable}, run_id=CALLER)
+    # then
+    assert isinstance(trace.error, OutcomeUnknown)
+    assert trace.error.run_id == "request-1"
+
+
+@pytest.mark.parametrize(
+    ("run_id", "stored"),
+    [(RunId("1"), "1"), (RunId("1", "job"), "job:1"), (RunId("1", "caller"), "key:1")],
+)
+def test_the_ids_of_different_kinds_cannot_meet(run_id, stored):
+    # when / then
+    assert run_id.stored == stored
+
+
+def test_an_argument_without_a_canonical_form_is_refused_before_anything_runs():
+    # given
+    given = replace(pay(), arguments={"order": object()})
+    # when / then
+    with pytest.raises(UsageError, match="the argument order holds a object"):
+        replay(given, run_id=CALLER)
 
 
 # --------------------------------------------------------------------------- a relation not loaded

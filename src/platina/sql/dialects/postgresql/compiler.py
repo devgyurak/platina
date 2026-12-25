@@ -105,6 +105,23 @@ class PostgresCompiler(Compiler):
     def claim(self, run_id: str, /) -> CompiledSQL:
         return CompiledSQL(f"INSERT INTO {INTERNAL}.run_claim (id) VALUES (%s)", (run_id,))
 
+    def store_result(self, run_id: str, fingerprint: bytes, result: str, /) -> CompiledSQL:
+        return CompiledSQL(
+            f"INSERT INTO {INTERNAL}.run_result (id, fingerprint, result) "
+            "VALUES (%s, %s, %s::text::jsonb)",
+            (run_id, fingerprint, result),
+        )
+
+    def stored_result(self, run_id: str, /) -> tuple[CompiledSQL, CompiledSQL, CompiledSQL]:
+        return (
+            CompiledSQL("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"),
+            CompiledSQL(
+                f"SELECT fingerprint, xid::text FROM {INTERNAL}.run_result WHERE id = %s",
+                (run_id,),
+            ),
+            self.commit(),
+        )
+
     def transaction_id(self) -> CompiledSQL:
         return CompiledSQL("SELECT pg_current_xact_id()::text")
 

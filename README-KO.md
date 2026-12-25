@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=a56fe6509e2c translation-sha256=a329195be373 -->
+<!-- i18n: source=README.md source-sha256=9839788dda33 translation-sha256=70225c7eeee1 -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -32,7 +32,7 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 **만드는 중이며, 릴리스한 것은 없다.** `App`이 PostgreSQL에서 유스케이스를 실행한다. 로드와 쓰기,
 재시도를 포함한 SERIALIZABLE, 비동기와 동기를 모두 지원한다([`tests/market`](tests/market/)이 작은 예제
 애플리케이션이다). 첫 실행 전에 `platina internal-schema apply --dsn ...`으로 Platina가
-쓰는 내부 테이블을 만든다. 이벤트, 쿼리, 멱등 키, 마이그레이션은 아직 없다. 문법은 설계 문서의 것이며 아직 바뀔 수 있다. Platina는 `anyio`와, libpq를
+쓰는 내부 테이블을 만든다. 이벤트, 쿼리, 마이그레이션은 아직 없다. 문법은 설계 문서의 것이며 아직 바뀔 수 있다. Platina는 `anyio`와, libpq를
 번들하지 않은 `psycopg[pool]`에 의존한다. 그 옆에 `psycopg[binary]`를 설치하거나 시스템
 libpq 14+를 둔다([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). 실험은
 [`docs/spikes/`](docs/spikes/)에 있고, 그중에는 타입 표면([`docs/spikes/0001-type-surface.md`](docs/spikes/0001-type-surface.md)),

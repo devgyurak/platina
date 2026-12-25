@@ -10,7 +10,14 @@ from platina.core.engine.run import RunId
 from platina.core.errors import RunTimeout, UniqueViolation
 from platina.core.plan.options import REPEATABLE_READ
 from tests.support.commits import key
-from tests.support.engine_runs import claims, run_on, with_tables
+from tests.support.engine_runs import (
+    claims,
+    run_on,
+    side_by_side,
+    stored_counts,
+    with_orders,
+    with_tables,
+)
 from tests.support.replay import BUDGETED, JOB, SETTINGS, load_only, numbers_of, pay
 from tests.support.schema import stored
 
@@ -56,6 +63,17 @@ def test_a_job_runs_once(driver, database_dsn):
     assert (first.already_done, second.already_done) == (False, True)
     assert len(given.calls) == 1
     assert second.token.lsn is not None
+
+
+def test_runs_that_have_nothing_to_do_with_each_other_never_conflict(database_dsn):
+    # given: every run may be tried once, so that a serialization failure is an error
+    given = with_orders(database_dsn, "order: Order", rows=2_000)
+    # when: 8 threads, a run for each order, every other one with an idempotency key
+    ended = side_by_side(database_dsn, given, runs=800, threads=8)
+    # then
+    assert ended == []
+    assert len(claims(database_dsn)) == 800
+    assert stored_counts(database_dsn) == [(3, 1_200), (4, 800)]
 
 
 def test_a_locked_row_ends_the_run_at_its_budget(driver, database_dsn):

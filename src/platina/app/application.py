@@ -28,6 +28,7 @@ from platina.sql.dialects.postgresql.compiler import PostgresCompiler
 
 type _Engine = Generator[Command, Reply, RunResult]
 
+_LONGEST_KEY: Final = 255
 _POOL: Final = Pool()
 _DEFAULTS: Final = TxDefaults()
 
@@ -98,20 +99,32 @@ class App:
     def _imports(self, module: str) -> None:
         self._importing = module
 
-    async def run(self, bound: Bound, /, *, timeout: str | None = None) -> RunResult:  # noqa: ASYNC109
-        """Run a use case in one transaction and return once it has committed. ``timeout`` replaces
-        the use case's own budget for this run."""
-        engine, usecase, settings = self._engine(bound, timeout)
+    async def run(
+        self,
+        bound: Bound,
+        /,
+        *,
+        idempotency_key: str | None = None,
+        timeout: str | None = None,  # noqa: ASYNC109
+    ) -> RunResult:
+        """Run a use case in one transaction and return once it has committed. A second run with
+        the same ``idempotency_key`` changes nothing and gets the result of the first.
+        ``timeout`` replaces the use case's own budget for this run."""
+        engine, usecase, settings = self._engine(bound, idempotency_key, timeout)
         source = await self._pools.for_async()
         return await drive_async(engine, source, usecase=usecase, budget=settings.budget)
 
-    def run_sync(self, bound: Bound, /, *, timeout: str | None = None) -> RunResult:
+    def run_sync(
+        self, bound: Bound, /, *, idempotency_key: str | None = None, timeout: str | None = None
+    ) -> RunResult:
         """:meth:`run` for a caller without an event loop."""
-        engine, usecase, settings = self._engine(bound, timeout)
+        engine, usecase, settings = self._engine(bound, idempotency_key, timeout)
         source = self._pools.for_sync()
         return drive_sync(engine, source, usecase=usecase, budget=settings.budget)
 
-    def _engine(self, bound: Bound, timeout: str | None) -> tuple[_Engine, str, RunSettings]:
+    def _engine(
+        self, bound: Bound, key: str | None, timeout: str | None
+    ) -> tuple[_Engine, str, RunSettings]:
         name = _usecase_of(bound)
         if self._sealed is None:
             raise UsageError(
@@ -129,7 +142,7 @@ class App:
         engine = run_usecase(
             record,
             bound_arguments(bound),
-            RunId(str(uuid7())),
+            RunId(str(uuid7())) if key is None else RunId(_checked(key, name), "caller"),
             settings,
             real_sources(),
             registry.entities,
@@ -307,6 +320,17 @@ def _module_names(given: object) -> tuple[str, ...]:
             hint='`modules=["shop.billing", "shop.catalog"]`: packages or modules',
         )
     return found
+
+
+def _checked(key: object, usecase: str) -> str:
+    """A key PostgreSQL can hold in an index, which one that a client chose need not be."""
+    if isinstance(key, str) and 0 < len(key) <= _LONGEST_KEY and key.isprintable():
+        return key
+    raise UsageError(
+        f"the idempotency key is not a text of 1 to {_LONGEST_KEY} printable characters",
+        usecase=usecase,
+        hint="pass what the client sent to name its request, such as a UUID as text",
+    )
 
 
 def _usecase_of(given: object) -> str:
