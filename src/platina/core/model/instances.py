@@ -24,6 +24,7 @@ from platina.core.model.layout import Layout, layout_of
 from platina.core.model.messages import field_label
 from platina.core.schema.types import ENTITY_MARKER
 from platina.core.snapshot.created import note_created
+from platina.core.snapshot.frames import caller_location
 from platina.core.snapshot.ids import active_source
 from platina.core.snapshot.moves import is_moved
 from platina.core.snapshot.storage import (
@@ -131,6 +132,7 @@ def relation_reader(cls: type[object]) -> Callable[[object, str], object]:
             f"{label} is not loaded",
             entity=cls,
             field=name,
+            location=caller_location(3),
             hint=f"add {label} to the parameter's load declaration (`Load({label})` or a "
             f"Profile); in a test, pass it to {cls.__qualname__}.stub({name}=...)",
         )

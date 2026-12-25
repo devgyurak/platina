@@ -25,6 +25,7 @@ from tests.support.fields import (
     declare_value_inheriting_fields,
     declare_value_inheriting_post_init,
     declare_value_subclass,
+    declare_value_with_a_unique_field,
     declare_value_with_annotation_not_col,
     declare_value_with_default,
     declare_value_with_own_repr,
@@ -446,6 +447,14 @@ def test_value_column_with_server_default_raises_usage_error():
     with pytest.raises(UsageError) as raised:
         declare_value_with_server_default()
     assert (raised.value.entity.__name__, raised.value.field) == ("ServerStamped", "stamped")  # type: ignore[union-attr]
+
+
+def test_value_with_a_unique_field_raises_usage_error():
+    # when
+    with pytest.raises(UsageError, match=r"Code\.text has unique=True, which a value") as raised:
+        declare_value_with_a_unique_field()
+    # then
+    assert "a column of the entity" in str(raised.value)
 
 
 def test_value_decorated_twice_raises_usage_error():

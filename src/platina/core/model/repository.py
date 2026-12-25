@@ -2,7 +2,8 @@
 
 ``by_number = Finder(Order.number)`` on a ``Repository[Order]`` makes ``orders.by_number("A-1")``
 a ref: a request to load the ``Order`` whose number is ``A-1``. It does no I/O and reads nothing
-until a use case takes it. Load profiles and queries join the class with #14 and #52.
+until a use case takes it. Seal checks that the column is unique (#14). A named load declaration,
+``payable = Profile(Order.items)``, is a plain class attribute; queries join with #52.
 
 The Finders of ``Repository[E]`` are built on columns of ``E``; reading one through a repository of
 another entity is a type error in both checkers (ADR-0004), and creating such a class a
@@ -31,9 +32,9 @@ class Repository[E]:
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        entity = _entity_of(cls)
+        entity = repository_entity(cls)
         for name, member in vars(cls).items():
-            if _is_finder(member) and finder_ref(member).owner is not entity:
+            if is_finder(member) and finder_ref(member).owner is not entity:
                 ref = finder_ref(member)
                 raise UsageError(
                     f"{cls.__qualname__}.{name} finds by {field_label(ref)}, but "
@@ -91,7 +92,7 @@ def finder_ref(finder: Finder[Any, Any], /) -> ColumnRef:
     return finder.__platina_ref__
 
 
-def _is_finder(value: object) -> TypeIs[Finder[Any, Any]]:
+def is_finder(value: object, /) -> TypeIs[Finder[Any, Any]]:
     return isinstance(value, Finder)
 
 
@@ -119,7 +120,7 @@ def _checked_column(column: object) -> ColumnRef:
     return ref
 
 
-def _entity_of(cls: type[object]) -> type[object]:
+def repository_entity(cls: type[object], /) -> type[object]:
     """``E`` of ``class OrderRepo(Repository[Order])``."""
     bases = types.get_original_bases(cls)
     arguments = [typing.get_args(base) for base in bases if typing.get_origin(base) is Repository]

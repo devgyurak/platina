@@ -112,7 +112,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
      an unloaded parameter or `Now` and it could in principle run before stage 1. Functions at
      the same depth share a stage, so the stage count is the depth of the load plan, a plain
      function of the declarations (10.3, 11.3). Folding such a function into stage 1 is an
-     optimisation left to #14 / #28.
+     optimisation left to #28.
 5. **Seal rejects a date or a date-time constant in any predicate written in a load declaration.**
    - **Where**: a partial `.where` at any depth (also under `relation.load(...)` and
      `Load.after(...).load(...)`). It also covers `Load.when`'s condition and `match`; that
@@ -134,7 +134,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
      returning `Item.where(Item.order_id == order.id, Item.created_at >= CUTOVER)`. A time from the
      clock takes `now: Now` as a parameter of the function.
    - **Message**: design 4.13, in ADR-0006's layout. The headline names the declaration (the
-     partial load, or `Load.when`), the column and the value; `Fix:` points to a row-set function.
+     partial load, or `Load.when`), the column and the value; `Fix:` points to a dependent load, `Load.after(fn)`.
    - **What it needs**:
      - from #10's AST, a value operand as its own node that keeps the Python value (bind values
        are already separate, kept out of the cache key) and the column it is compared with;
@@ -173,7 +173,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   - Result order:
     - a row set is ordered by primary key, so the body sees one order on every attempt and in
       integration tests (a unit test passes rows in the order it writes them);
-    - a list of refs keeps the function's order (duplicates: #14).
+    - a list of refs keeps the function's order (#14: one row per ref, a ref that occurs twice included).
   - A `Load.after` function runs again on every attempt, from the snapshots of that attempt's
     earlier stages.
     - If it raises, the attempt ends like the body (ROLLBACK, the error propagates, no retry).
@@ -194,8 +194,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
       many-to-one;
     - a one-ref `Load.after` without `missing="none"` over unloaded parameters only, and a ref
       parameter the caller binds (point 4);
-    - `.load(a).load(b)` and `.load(a, b)` (and `.load()` and nothing). #14 rejects one spelling,
-      by type or by seal.
+    - `.load(a).load(b)` and `.load(a, b)` (and `.load()` and nothing). #14 rejects the
+      first by type: what `.load(...)` returns has no `.load`, and `.load()` needs a path.
   - A function body is opaque to seal, so the first four are kept apart by point 4's documented
     rule, not by structure.
   - No removal is known:
@@ -234,8 +234,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   - `.count()` / `.exists()` return an expression, not a load path, so a nested partial count
     or existence check cannot be written: `Order.items.load(Item.allocations.count())` and
     `Load.after(fn).load(Seat.holds.exists())` are type errors. Only the top of a `Profile` /
-    `Load` takes them (not `Load.after(...).load(...)`, G10). Whether that is the intended limit or `.count()` / `.exists()` become
-    load paths is a scope item for #14.
+    `Load` takes them (not `Load.after(...).load(...)`, G10). #14 keeps the limit.
 - **Expressiveness gained** (spike 0007, use-case table):
   - use case 3 declares exactly the redemption it reads;
   - use case 5 declares its seat's holds and tickets and the seats near it (their holds and
@@ -297,3 +296,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   `OwnedRelation`, so it declares and pins their variance; only `LoadAfter` stays with #14.
 - 2026-12-01 - amended in place (#9's comparisons): point 7 spells the empty case `in_(*[])`
   after `in_(value, *values)`, and `None` among the values is a `UsageError`, no longer open.
+- 2026-12-24 - amended in place with #14: a parameter filled by a list or a row set is declared
+  exactly `Sequence[E]` (the function may return any subtype); duplicates of a list are kept;
+  `.load` is written once, by type; `.count()` / `.exists()` stay at the top. The column `match=`
+  finds a row by is the primary key or `unique=True`. Same direction.

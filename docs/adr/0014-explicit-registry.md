@@ -47,9 +47,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 1. **No module state.** A declaration registers nothing anywhere. There is no global or
    module-level registry and no registration API.
 2. **The registry is an explicit, immutable object** in `core/model` (`Registry`): the
-   declarations an app consists of - entities, `@value` and `@event` classes and use cases
-   (#94) now; Repositories when a seal check first reads one (#11 declares the class with
-   its Finders and checks them when it is created; profiles are #14's); the `Module(...)`
+   declarations an app consists of - entities, `@value` and `@event` classes, use cases
+   (#94) and Repository classes (#14: the class, not the module-level instance, which holds
+   nothing; seal checks its Finders and profiles) now; the `Module(...)`
    declarations of stage ③. Tests build one from classes (`Registry.of(...)`). `Registry`,
    `Registry.of`, `collect` and `seal_entities` are not exported from `platina`: an app says
    what it consists of only through `App(modules=[...])`.
@@ -171,3 +171,5 @@ the contract of point 3 holds either way, and the maintainer comments on #21.
   says when Repositories join the registry (when a seal check first reads one). Same direction.
 - 2026-12-24 - amended in place with #94: use cases are in the registry, and Decision 6 covers the
   classes a use case's parameters name. Same direction.
+- 2026-12-24 - amended in place with #14: Repositories are in the registry as their classes, found
+  like every other class. Same direction.

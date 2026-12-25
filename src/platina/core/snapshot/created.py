@@ -6,15 +6,13 @@ inserts it. The list is reached through a ``ContextVar``, and ``list.append`` is
 thread a step starts on 3.14t (which inherits the context) adds to it safely.
 """
 
-import inspect
-import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from types import FrameType
 
 from platina.core.errors import SourceLocation
+from platina.core.snapshot.frames import caller_location
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -43,22 +41,4 @@ def note_created(entity: object, /) -> None:
     """Remember ``entity``; called by the constructor, whose caller is the line to report."""
     created = _CREATED.get()
     if created is not None:
-        created.append(Created(entity, _location()))
-
-
-def _location() -> SourceLocation | None:
-    # this function <- note_created <- Entity.__init__ <- the line that built the entity
-    frame = inspect.currentframe()
-    for _ in range(3):
-        frame = frame.f_back if frame is not None else None
-    return None if frame is None else _source_location(frame)
-
-
-def _source_location(frame: FrameType) -> SourceLocation:
-    """The frame's line, its file from the top-level package on (ADR-0006: never absolute)."""
-    parts = re.split(r"[\\/]", frame.f_code.co_filename)
-    module: object = frame.f_globals.get("__name__")
-    depth = module.count(".") + 1 if isinstance(module, str) else 1
-    if parts[-1] == "__init__.py":
-        depth += 1
-    return SourceLocation("/".join(parts[-depth:]), frame.f_lineno, frame.f_code.co_qualname)
+        created.append(Created(entity, caller_location(2)))

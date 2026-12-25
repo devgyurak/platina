@@ -65,6 +65,7 @@ def test_seal_maps_every_column_of_the_order_in_declaration_order():
             role="column",
             references=None,
             generated=None,
+            unique=True,
         ),
         ColumnInfo(
             name="status",

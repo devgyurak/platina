@@ -1,14 +1,16 @@
 """Use cases for the tests of ``@usecase``, ``bind`` and their seal checks (#94, #12)."""
 
 import types
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from datetime import UTC, datetime
 from typing import Any, Final, cast
 from uuid import UUID
 
 from platina import INJECTED, Changes, Now, chain, insert, usecase
-from platina.core.model.registry import collect
+from platina.core.model.registry import Registry, collect
+from platina.core.model.seal import seal_entities
 from platina.core.model.seal_usecases import seal_usecases
+from platina.core.model.usecases import Usecase
 from platina.core.plan.usecases import UsecaseRecord
 from platina.core.snapshot.ids import IdSource, installed
 from tests.support.changes import Cart, Line, cart_with
@@ -171,9 +173,9 @@ class Paid:
 
 
 type Clock = Now
-type Orders = list[Order | None]
-type Tree = list[Tree] | Order | None
-type Pair[T] = tuple[T, Order]
+type Orders = Annotated[Order | None, "x"]
+type Tree = list[Tree] | Id[Order] | None
+type Pair[T] = tuple[T, Id[Order]]
 type Quoted[T] = list["Order"]
 
 
@@ -210,7 +212,13 @@ def importing_module(source: types.ModuleType, parameters: str) -> types.ModuleT
 
 
 def seal_module(*modules: types.ModuleType) -> dict[str, UsecaseRecord]:
-    return dict(seal_usecases(collect(modules)))
+    registry = collect(modules)
+    return dict(seal_usecases(registry, seal_entities(registry)))
+
+
+def seal_declarations(*declarations: type | Usecase[...]) -> Mapping[str, UsecaseRecord]:
+    registry = Registry.of(*declarations)
+    return seal_usecases(registry, seal_entities(registry))
 
 
 def filled_with(record: UsecaseRecord) -> list[tuple[str, str | None]]:

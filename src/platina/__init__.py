@@ -6,8 +6,9 @@ specifiers, the relations ``Rel`` / ``Owned`` with their class access and specif
 constraints ``Check``, ``Index`` and ``@invariant`` (design section 4.2, ADR-0003, ADR-0004,
 ADR-0010) - and #13's changes: ``insert``, ``emit``, ``Changes``, ``@step`` and ``chain`` (design
 sections 4.4 and 4.6) - and #94's use cases: ``@usecase`` with its options, ``bind``, ``Now`` and
-``INJECTED`` (design section 4.5). The rest of the surface (``App``, ``Load``, ...) is sketched in docs/design/design.md section 4 and lands item by item
-through the feature loop.
+``INJECTED`` (design section 4.5) - and #14's load declarations ``Load`` and ``Profile`` (design
+section 4.7). The rest of the surface (``App``, ...) is sketched in docs/design/design.md section 4
+and lands item by item through the feature loop.
 """
 
 from platina.core.changes.bound import Bound
@@ -43,6 +44,7 @@ from platina.core.model.constraints import Check, Index, invariant
 from platina.core.model.entity import Entity
 from platina.core.model.event import event
 from platina.core.model.fields import Col, Column
+from platina.core.model.loads import Load, Profile
 from platina.core.model.relations import Owned, OwnedRelation, Rel, Relation, RelColumn
 from platina.core.model.repository import Finder, Repository
 from platina.core.model.specifiers import (
@@ -86,6 +88,7 @@ __all__ = [
     "IntraUsecaseConflict",
     "InvariantViolation",
     "Isolation",
+    "Load",
     "ModuleBoundaryError",
     "MovedSnapshotAccess",
     "NotFound",
@@ -93,6 +96,7 @@ __all__ = [
     "Owned",
     "OwnedRelation",
     "PlatinaError",
+    "Profile",
     "Rel",
     "RelColumn",
     "Relation",

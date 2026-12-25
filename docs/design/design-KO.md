@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=dbc89beb06d8 translation-sha256=09c1812d998c -->
+<!-- i18n: source=docs/design/design.md source-sha256=126b33acb4e9 translation-sha256=9dcb40c1e63e -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -296,7 +296,7 @@ class OrderPaid:
   `Entity` 앞에 놓인 믹스인이 `super().__init_subclass__()`를 호출하지 않으면 이 검사들을 건너뛴다. 그러면 그 클래스는 처음 쓰일 때 "`Entity`만 상속한다" 에러로 거부된다. 이미 만든 엔티티에 `__init__`을 다시 호출하는 것은 값 객체와 마찬가지로 `UsageError`다.
 - **이벤트**(`@event`, #9)는 키워드 생성자로 만들고, 불변이며, 필드로 동등성과 해시를 정한다. 순서 비교는 없다. Phase 1a에서 이벤트 필드에는 아무것도 붙지 않는다(`order_id: Col[Id[Order]]`): 기본값이나 필드 지정자는 `column()`을 포함해 클래스를 데코레이트할 때 `UsageError`다. 나머지 선언 규칙은 `@value`의 것이다: 엔티티에 붙이거나 두 번 적용한 `@event`, 문자열이나 따옴표로 감싼 어노테이션, `Col[...]`이 아닌 어노테이션(관계 포함: 이벤트에는 관계가 없다), 생성되는 멤버, `__post_init__`, 상속한 필드는 클래스를 데코레이트할 때 거부되고, 이벤트의 서브클래스는 정의할 때 거부된다. `aggregate=`(`lambda: OrderPaid.order_id`, 타입은 `Callable[[], Column[Any, Any]]`)는 평가하지 않은 채 저장하고, seal이 이를 검사한다(메인테이너, 2026-11-30).
 - **모든 필드는 `Col[T]`로 선언한다.** 평범한 어노테이션(`status: OrderStatus = column(...)`)으로는 타입 체커가 클래스 접근(`Order.status`)도 `OrderStatus`로 본다. 클래스에서는 `Column[Order, OrderStatus]`(컬럼이 자신을 선언한 클래스를 안다), 인스턴스에서는 `OrderStatus`로 보이려면 어노테이션 자체가 디스크립터 타입이어야 한다. SQLAlchemy 2.0이 `Mapped[T]`를 쓰는 이유와 같다. 이벤트 필드와 값 객체 필드도 마찬가지다(프로젝션 키의 `OrderPaid.user_id`, 임베디드 경로의 `Money.amount`, ADR-0004).
-- **값 객체**(`@value`, #9)는 키워드 생성자로 만들고(`Money(amount=Decimal("1000"))`), 불변이며, 필드를 선언 순서대로 비교해 동등성과 순서를 정한다(ADR-0003 Decision 5). 지정자가 없는 필드는 평범한 컬럼이고, `column(default=...)`이 기본값을 준다. 다음은 클래스를 데코레이트할 때 `UsageError`다: `Col[...]`이 아닌 어노테이션(`ClassVar` 포함, 그리고 관계: 값에는 관계가 없다), 그 밖의 지정자, 서버 기본값, 평범한 `= default`, 해시할 수 없는 기본값(모든 값이 이를 공유하게 된다), 베이스에서 상속한 필드, `Col` 안의 따옴표로 감싼 타입(`Col["Later"]`, `Col[Annotated["Later", 7]]`: 따옴표로 감싼 이름은 끝내 평가되지 않는다. `Annotated`의 메타데이터와 `Literal`의 값은 타입이 아니므로 `Col[Annotated[int, "x"]]`와 `Col[Literal["a", "b"]]`는 선언된다. 이 검사는 클래스를 만들 때 Python이 평가한 것만 보므로, 나중에 정의되는 제네릭의 인자나 `type` 별칭 안의 따옴표는 남은 빈틈이다, §8.2), 클래스를 만들 때 Python이 일부조차 평가할 수 없었던 `Col[...]`(`Later`를 나중에 정의하는 `Col[Annotated[Later, 7] | None]`은 전체가 전방 참조 하나로 돌아온다. 오류는 `Later`를 짚고, `Col[Annotated[Later | None, 7]]`은 선언된다), `@value`가 생성하는 멤버(`__init__`, `__eq__`, 순서 비교, `__setattr__`, `__slots__`, ...), 그리고 `@value`가 결코 호출하지 않는 `__post_init__`(직접 정의했든 상속했든. 값에는 검증 훅이 없다, [ADR-0016](../adr/0016-when-an-invariant-runs.md)). 클래스가 정의한 `__repr__`은 유지한다. Phase 1a에서 값 클래스는 서브클래싱할 수 없고, `from __future__ import annotations`를 쓴 모듈은 거부한다: 그 어노테이션은 코어가 평가할 수 없는 문자열이다(메인테이너, 2026-11-30).
+- **값 객체**(`@value`, #9)는 키워드 생성자로 만들고(`Money(amount=Decimal("1000"))`), 불변이며, 필드를 선언 순서대로 비교해 동등성과 순서를 정한다(ADR-0003 Decision 5). 지정자가 없는 필드는 평범한 컬럼이고, `column(default=...)`이 기본값을 준다. 다음은 클래스를 데코레이트할 때 `UsageError`다: `Col[...]`이 아닌 어노테이션(`ClassVar` 포함, 그리고 관계: 값에는 관계가 없다), 그 밖의 지정자, 서버 기본값, `unique=True`(어떤 행끼리 값이 겹칠 수 없는지는 테이블의 규칙이다), 평범한 `= default`, 해시할 수 없는 기본값(모든 값이 이를 공유하게 된다), 베이스에서 상속한 필드, `Col` 안의 따옴표로 감싼 타입(`Col["Later"]`, `Col[Annotated["Later", 7]]`: 따옴표로 감싼 이름은 끝내 평가되지 않는다. `Annotated`의 메타데이터와 `Literal`의 값은 타입이 아니므로 `Col[Annotated[int, "x"]]`와 `Col[Literal["a", "b"]]`는 선언된다. 이 검사는 클래스를 만들 때 Python이 평가한 것만 보므로, 나중에 정의되는 제네릭의 인자나 `type` 별칭 안의 따옴표는 남은 빈틈이다, §8.2), 클래스를 만들 때 Python이 일부조차 평가할 수 없었던 `Col[...]`(`Later`를 나중에 정의하는 `Col[Annotated[Later, 7] | None]`은 전체가 전방 참조 하나로 돌아온다. 오류는 `Later`를 짚고, `Col[Annotated[Later | None, 7]]`은 선언된다), `@value`가 생성하는 멤버(`__init__`, `__eq__`, 순서 비교, `__setattr__`, `__slots__`, ...), 그리고 `@value`가 결코 호출하지 않는 `__post_init__`(직접 정의했든 상속했든. 값에는 검증 훅이 없다, [ADR-0016](../adr/0016-when-an-invariant-runs.md)). 클래스가 정의한 `__repr__`은 유지한다. Phase 1a에서 값 클래스는 서브클래싱할 수 없고, `from __future__ import annotations`를 쓴 모듈은 거부한다: 그 어노테이션은 코어가 평가할 수 없는 문자열이다(메인테이너, 2026-11-30).
 - **스냅샷은 불변이다.** `order.status = PAID`는 에러이고, 쓰기는 오직 `.set(...)`, `insert(...)`, `.delete()`로 한다(§4.4). 컬렉션 필드는 인스턴스에서 읽기 전용 `Sequence[Item]`이다.
 - **생성은 키워드 생성자다**: `Order(number="A-1", total=..., user_id=...)`. 이벤트, 값과 같다. 필수 필드 누락은 두 체커 모두에서 타입 에러이고, 생성되는 키, `version_column()`, 서버 기본값, 관계, owned 자식의 부모 키는 파라미터가 아니다(§8.2 "생성 문법", ADR-0003).
 - **owned 자식의 키는 부모가 채운다.** 자식은 이 키를 `parent_fk(lambda: Order)`로 선언하므로, `Item(sku=..., price=..., position=...)`은 `order_id`를 받지 않고 부모가 `Order.items.add(item)`로 그 키를 공급한다. 키를 넘기면 두 체커 모두에서 타입 에러이므로, 새 자식을 다른 부모의 키로 만들 수 없다. owned가 아닌 관계의 자식은 키를 `fk`로 선언하고 다른 컬럼처럼 생성자에 넘긴다(#49, [스파이크 0006](../spikes/0006-parent-fk-and-column-operands.md)). 새 루트의 owned 자식은 `insert(t, Transfer.legs.add(...))`에서 추가하고, owned가 아닌 관계에는 `add`가 없다(§4.4, [ADR-0010](../adr/0010-writes-beyond-set.md)). seal은 `owns_many`, `parent_fk`, `aggregate_root=True`를 서로 대조해 검사한다([ADR-0010](../adr/0010-writes-beyond-set.md)). 두 선언은 모두 남는다. 자식의 생성자에는 자신의 필드 지정자가 필요하고, 루트의 연산에는 `Owned[...]` 어노테이션이 필요하기 때문이다. `parent_fk`, `owns_many`, `Owned`가 최종 이름이다(#9). **자식은 다른 부모로 옮겨지지 않는다**(#9): `parent_fk` 컬럼에 대한 `.to()`는 호출 시점에 `UsageError`이고, 이것이 키를 다른 부모로 가리키게 할 모든 경로 - 자식 갱신(`Order.items.update(item, Item.order_id.to(...))`), 집합 변경, `item.set(...)` - 를 덮는다(스파이크 0006 O9). 로드한 자식의 `add`도 `UsageError`다([ADR-0010](../adr/0010-writes-beyond-set.md)). 다른 부모에 속해야 할 자식은 제거하고 새 자식을 추가한다. **생성한 자식은 키를 보여 주지 않는다**(#76): `Order.items.add(item)`은 자식을 담아 둘 뿐이고, 키는 변경을 만들 때 `order.set(...)`이나 `insert(t, ...)`의 수신자가 공급한다. 그래서 키는 변경으로부터 만들어지는 스냅샷(`r.inserted(Item)`, 뒤 `chain` 단계의 뷰, 이후의 로드)에 있고, `item`에는 결코 없다(`add`도 객체를 바꾸지 않는다). 생성한 자식에서 `item.order_id`를 읽으면 `UsageError`이고, 그 힌트는 언제나 스코프 안에 있는 부모의 id(`order.id`)를 알려 준다.
@@ -355,7 +355,7 @@ class OrderRepo(Repository[Order]):
         )
 
 class WalletRepo(Repository[Wallet]):
-    by_user = Finder(Wallet.user_id)            # wallets.by_user(uid) -> Wallet
+    by_user = Finder(Wallet.user_id)            # wallets.by_user(uid) -> Wallet. user_id는 fk(..., unique=True)
 
 orders, wallets = OrderRepo(), WalletRepo()
 ```
@@ -364,7 +364,7 @@ orders, wallets = OrderRepo(), WalletRepo()
 - **`Order.where(pred, *preds)`는 `RowSet[Order]`다**: 조건에 맞는 `Order`의 행들이며, `.set(...)`(집합 변경)과 `.delete()`를 가진다. `Changes`가 아니므로 그 자체로 반환하거나 `+`로 더할 수 없다. 술어는 하나 이상 필요하다. `Order.where()`는 두 체커 모두에서 타입 에러이고, 언팩한 리스트가 런타임에 비어 있으면(`Order.where(*preds)`) `UsageError`다(스파이크 0007; [ADR-0010](../adr/0010-writes-beyond-set.md)). 바뀌는 것은 `Entity.where`뿐이고, 관계의 `.where(...)`(부분 로드, §4.7)와 쿼리의 `where`는 바뀌지 않는다. 행 집합은 로드이기도 하다: 조건에 맞는 행을 로드하려고 `Load.after` 함수가 이것을 돌려준다(§4.7, [ADR-0011](../adr/0011-row-set-loads.md)).
 - **술어**(#9): 컬럼을 정확히 그 타입의 값, 또는 값 타입이 같은 컬럼과 `==`, `!=`, `<`, `<=`, `>`, `>=`로 비교한다. null을 허용하는 컬럼에는 `Order.paid_at.is_null()` / `.is_not_null()`이 있다. `Order.status.in_(PAID, SHIPPED)`는 타입상 값을 하나 이상 받으므로 리스트는 별표로 풀어 넘긴다(`Order.sku.in_(*skus)`) - 런타임에 비어 있는 것으로 드러난 언팩은 항상 거짓인 술어다(메인테이너, 2026-12-01). `bool` 컬럼은 `==`로 검사한다(`Order.active == True`. ruff에서는 `# noqa: E712`가 필요하다). 술어에도 컬럼에도 진릿값이 없다: `if Order.active:`, `not Order.active`, `pred1 and pred2`는 `UsageError`를 낸다. 타입이 닿지 않는 곳의 규칙은 §8.2에 있다.
 - **요청 사이 낙관적 락**: `Order.ref(id, expected_version=v)`로 넘기면, 로드한 버전이 다를 때 `VersionMismatch`다. 편집 화면을 열 때 받은 버전을 저장 요청에 실어 보내는 패턴(HTTP `If-Match`)이다.
-- Finder 인자는 컬럼 타입으로 검사되고, 호출할 때도 검사한다. 키워드 문자열이 없다. `Repository[Order]`의 Finder는 `Order`의 컬럼으로 만들어야 하고, 다른 엔티티의 컬럼은 Finder를 읽는 곳에서 타입 에러이고(ADR-0004), 클래스를 만들 때 `UsageError`다(#11). 리포지토리는 엔티티 하나를 지정한다(`Repository[Order]`). ref의 에러 메시지에는 ref의 컬럼만 나오고 값은 나오지 않는다. 클래스는 엔티티의 컬럼 하나면 무엇이든 받는다. Finder가 한 행을 찾도록 그 컬럼이 유니크한지는, 리포지토리를 읽는 첫 seal 단계와 함께 들어오는 seal 검사다(#14).
+- Finder 인자는 컬럼 타입으로 검사되고, 호출할 때도 검사한다. 키워드 문자열이 없다. `Repository[Order]`의 Finder는 `Order`의 컬럼으로 만들어야 하고, 다른 엔티티의 컬럼은 Finder를 읽는 곳에서 타입 에러이고(ADR-0004), 클래스를 만들 때 `UsageError`다(#11). 리포지토리는 엔티티 하나를 지정한다(`Repository[Order]`). ref의 에러 메시지에는 ref의 컬럼만 나오고 값은 나오지 않는다. 클래스는 엔티티의 컬럼 하나면 무엇이든 받는다. Finder가 한 행을 찾도록, 그 컬럼이 기본 키이거나 `unique=True`로 선언됐는지는 seal이 검사한다(#14). 사용자마다 지갑이 하나인 경우처럼 `fk(...)`도 `unique=True`를 받는다.
 - **쿼리는 자신이 select하거나 join한 엔티티만 참조할 수 있다.** 그 밖의 엔티티 컬럼은 쿼리 서술을 만들 때 거부된다. 이는 타입으로 검사하지 않는다. 여러 엔티티의 컬럼을 받는 호출에서 pyright와 mypy가 소유자를 다르게 추론하기 때문이다(ADR-0004). seal에서도 잡을 수 있는지는 열린 질문이다(#52).
 - **Repository는 선택이다.** 처음엔 유스케이스 시그니처에 `Load(...)`를 직접 쓰다가, 같은 로드가 반복되면 `Profile`로 옮긴다.
 - **모듈 경계**: Repository는 자기 모듈의 엔티티만 다룬다. `Module("billing", exposes=[orders.summaries])`로 공개한 조회만 다른 모듈에서 쓸 수 있다.
@@ -444,6 +444,7 @@ result.events           # 커밋된 도메인 이벤트
 result.value            # Changes.returning(v)로 돌려준 값
 ```
 
+- **`Load()`는 관계 없이 행만 로드한다.** 타입이 엔티티뿐인 파라미터 `wallet: Wallet`도 같은 뜻이다. 아무것도 로드하지 않는 `@step`은 이 형태를 쓴다.
 - **타입 검사가 ParamSpec만으로 된다.** `Usecase[P]`의 `bind(*args: P.args, **kwargs: P.kwargs)`는 `pay`와 시그니처가 같다. ref가 타입상 엔티티이고, 실행기가 넣어 주는 파라미터(`Now`, `Actor`, `RequestId`)는 기본값 `INJECTED`를 가지므로 `bind`에서 빠진다(그리고 `bind`에 넘길 수 없다).
 - **실행기가 채우는 파라미터는 모두 표시 하나로**(#48): 주입 타입(`Now`, `Actor`, `RequestId`)이나 의존 로드(`Load.when`, `Load.after`, §4.7). seal은 기본값과 선언을 양방향으로 검사한다. 그런 파라미터에 `= INJECTED`가 없는 것도, 다른 파라미터에 `= INJECTED`가 붙은 것도 고칠 방법을 보여 주는 `SealError`다. 실행기가 채우는 파라미터를 `bind`에 명시적으로 넘기면 `UsageError`로 거부한다. 실행기는 시도마다 그 값을 새로 넣는데, 바인딩된 값은 재시도마다 조용히 같은 값이 되기 때문이다(테스트는 테스트 키트로 시계를 고정한다, §11.11). 직접 호출(§4.12)은 모든 파라미터를 넘긴다. 실행기가 채우는 파라미터를 빠뜨리면 함수 본문에 `INJECTED` 센티널을 넘기는 대신 그 파라미터 이름을 담은 `UsageError`로 즉시 실패한다. 이 파라미터들은 기본값이 있으므로, Python 규칙상 호출자가 바인딩하는 파라미터 뒤에 오거나 키워드 전용이어야 한다. 두 검사기 모두에서 `bind`의 파라미터를 생략 가능하게 만드는 방법은 기본값뿐이다. `ParamSpec`은 파라미터를 뺄 수 없다(PEP 612).
 - **`bind`와 직접 호출이 검사하는 것**(#94): `bind`는 `Bound`를 돌려준다. 유스케이스의 레지스트리 이름과 파라미터 이름별 인자(선언된 기본값 포함)를 담은 불변 데이터이고, `repr`은 인자의 이름만 보여 주고 값은 보여 주지 않는다. `bind`에 넘기는 엔티티는 ref다. 실행은 자기 트랜잭션에서 행을 로드하므로, 로드된 스냅샷이나 새 엔티티를 넘기면, 리스트·튜플·집합·`dict` 안에 넣어 넘겨도 `UsageError`다. 레지스트리 이름은 모듈과 qualified name(`shop.billing.usecases.pay`)이고, 모든 에러가 `usecase`로 갖는 문자열이다. 유스케이스의 모든 파라미터에는 이름이 있어야 하고(`*args`·`**kwargs`는 선언할 때 `UsageError`), `@usecase`는 코루틴, 제너레이터, 클래스, 클래스 안의 함수에는 쓸 수 없다. seal은 어노테이션이 없는 파라미터, 다른 타입 안에 든 주입 타입(`Now | None`, `list[Now]`), 이름이 같은 두 유스케이스, 앱에 속하지 않은 선언 클래스(엔티티, 값, 이벤트, `Id[E]`의 `E`)도 거부한다(ADR-0014).
@@ -629,10 +630,10 @@ type OrderWithCount = Annotated[Order, orders.with_item_count]
 
 @usecase
 def add_item(order: OrderWithCount, sku: str) -> Changes:
-    if order.items.count >= 100:
+    if len(order.items) >= 100:
         raise TooManyItems(order.id)
     # Item은 order_id를 받지 않는다: 부모가 add할 때 parent_fk 키를 채운다(§4.2, #49)
-    return order.set(Order.items.add(Item(sku=sku, price=..., position=order.items.count)))
+    return order.set(Order.items.add(Item(sku=sku, price=..., position=len(order.items))))
 
 # 중첩 경로: 자신이 이어 가는 관계 위에 쓴다(평평한 Profile(Order.items, Item.allocations)는 SealError)
 releasable = Profile(Order.items.load(Item.allocations.load(Allocation.stock)))
@@ -671,21 +672,23 @@ def refund(order: Annotated[Order, Load(Order.items)], wallet: PointWallet = INJ
     return changes
 
 # 재귀 로드
-type RoleTree = Annotated[list[Role], Load.recursive(start=User.roles, via=Role.parent, max_depth=10)]
+type RoleTree = Annotated[Sequence[Role], Load.recursive(start=User.roles, via=Role.parent, max_depth=10)]
 ```
 
 - **로드 선언은 이름 붙은 값으로 쓰고** `Annotated[...]`에서는 그 이름을 쓴다: 메타데이터 안에서는 pyright만 선언을 타입 검사하고 mypy는 아무것도 검사하지 않는다(스파이크 0002 X1). seal은 어느 쪽이든 선언을 검증한다.
-- **중첩 경로**는 자신이 쓰인 관계를 이어 간다, `Order.items.load(Item.allocations.load(Allocation.stock))`. 다른 엔티티의 경로, 건너뛴 단계, 컬럼은 수신자가 소유자를 고정하는 곳(`relation.load(...)`, `Load.after(...).load(...)`)이면 어디서든 타입 에러다. `Profile(...)` / `Load(...)` 최상위의 평평한 형태는 `SealError`다(거기서는 seal만 파라미터의 엔티티를 안다). `.count()` / `.exists()`는 로드 경로가 아니므로 `Profile` / `Load`의 최상위에만 오고 중첩되지 않는다(이 제한을 유지할지는 #14가 정한다).
+- **중첩 경로**는 자신이 쓰인 관계를 이어 간다, `Order.items.load(Item.allocations.load(Allocation.stock))`. 다른 엔티티의 경로, 건너뛴 단계, 컬럼은 수신자가 소유자를 고정하는 곳(`relation.load(...)`, `Load.after(...).load(...)`)이면 어디서든 타입 에러다. `Profile(...)` / `Load(...)` 최상위의 평평한 형태는 `SealError`다(거기서는 seal만 파라미터의 엔티티를 안다). `.count()` / `.exists()`는 로드 경로가 아니므로 `Profile` / `Load`의 최상위에만 오고 중첩되지 않는다(#14는 이 제한을 유지한다). 한 행에서 관계는 한 번씩만 쓰고 표기는 하나다: `where`는 `load` 앞에 오고, `load` 하나에 모든 경로를 쓴다(`.load(a).load(b)`, `.load()`, `.where(...).where(...)`는 타입 에러다).
+- **부분 로드가 남기는 것**(#14): `.count()` 다음에는 `len(order.items)`가 행의 수다. `.exists()` 다음에는 `if order.items:`가 행이 있는지를 알려 준다(`len`은 에러다). `.where(...)` 다음에는 조건에 맞는 행들이다. 수만 센 관계의 행을 읽으면 `RelationNotLoaded`다. `chain` 안에서 수는 루트가 추가하고 제거한 자식을 따라간다. 데이터베이스만 답할 수 있는 것(추가나 수정 뒤에 어느 행이 조건에 맞는지, 제거 뒤에 남은 행이 있는지)은 스텝이 바꿨을 수 있는 다른 관계와 마찬가지로 `UsageError`다.
 - **부분 `.where(...)`**는 상수 술어를 받는다. 로드 선언에 쓴 술어(깊이와 무관한 부분 `.where`, `Load.when`의 조건과 `match`) 안의 날짜나 날짜-시각 상수는 `SealError`다 - `date` / `datetime` 값, 또는 `date` / `timestamp` / `timestamptz` 컬럼과 비교한 `None`이 아닌 모든 값. 모듈 수준에 쓰면 `datetime.now()`는 import 때 한 번 평가되고, 모든 실행과 재시도가 그 값을 다시 쓴다. 시계에 달린 시각은 `now: Now`에 대한 행 집합이고, 고정된 날짜도 행 집합이다(로드 단계 하나 더). seal은 그 밖의 상수가 어디서 왔는지도, `Load.after` 함수 안도 볼 수 없다(ADR-0011).
-- **식 형태**는 같은 엔티티 타입의 파라미터가 하나일 때만 허용한다. 둘 이상이면 seal 에러를 내고 `Load.after`를 안내한다.
+- **식 형태**는 같은 엔티티 타입의 파라미터가 하나일 때만 허용한다. 둘 이상이면 seal 에러를 내고 `Load.after`를 안내한다. `match`는 `==` 하나이며, 로드할 엔티티의 컬럼(기본 키이거나 `unique=True`여야 한다)과 그 파라미터의 컬럼을 비교한다. 조건은 그 파라미터의 컬럼만 읽는다. 조건이 거짓일 수 있으므로 로드되는 파라미터는 `None`을 허용해야 한다(#14). 조건이 읽는 파라미터가 `None`을 허용해도 된다. 호출하는 쪽이 `None`을 바인딩하면 읽을 행이 없으므로 `Load.when`은 `None`을, `Load.recursive`는 빈 목록을 준다.
 - **함수 형태**는 인자 이름이 유스케이스 파라미터에 바인딩되고(seal 검사), 타입을 단 함수여야 한다: seal은 엔티티 하나를 가리키는 반환 어노테이션을 읽는다(ADR-0011). 람다는 반환 어노테이션을 가질 수 없다. `now: Now` 파라미터도 다른 인자처럼 이름으로 바인딩되므로, 유스케이스도 `now: Now = INJECTED`를 선언하며(본문이 읽지 않더라도), 둘 다 그 시도의 시계 값 하나를 본다. 함수는 순수해야 하며 다음을 돌려준다:
   - **ref 하나나 `None`**;
   - **ref 목록**(어떤 `Sequence`든). 한 문장으로, 함수가 준 순서대로 로드된다;
   - **행 집합**, `Entity.where(...)`(§4.3) - 조건에 맞는 행들이며, 기본 키 순으로 정렬된다(모든 시도에서 같은 순서다. 단위 테스트는 자기 순서로 행을 넘긴다). 비어 있을 수 있고, 필수 `limit`은 없다.
 
-  함수는 시도마다 그 시도의 스냅샷으로 다시 실행된다. 함수가 예외를 내면 시도는 본문이 예외를 냈을 때처럼 끝난다(재시도 없음). 로드 인자는 관계에서처럼 결과 위에 쓴다, `Load.after(fn).load(...)`. 로드 인자는 단계를 더하지 않는다(`Load.when`은 로드 인자를 받지 않는다). 함수는 엔티티 타입 하나를 돌려주고 모든 로드 인자는 그 타입에서 시작한다(seal: 결과에 선언한 타입이나 합집합 반환은 타입이 잡지 못하게 그것을 넓힐 수 있다, 스파이크 0007 라운드 6). 파라미터의 선언 타입은 함수의 결과와 맞아야 한다(목록이나 행 집합이면 `Sequence[E]`. 타입으로는 둘을 연결할 수 없어 seal에서 검사한다).
+  함수는 시도마다 그 시도의 스냅샷으로 다시 실행된다. 함수가 예외를 내면 시도는 본문이 예외를 냈을 때처럼 끝난다(재시도 없음). 로드 인자는 관계에서처럼 결과 위에 쓴다, `Load.after(fn).load(...)`. 로드 인자는 단계를 더하지 않는다(`Load.when`은 로드 인자를 받지 않는다). 함수는 엔티티 타입 하나를 돌려주고 모든 로드 인자는 그 타입에서 시작한다(seal: 결과에 선언한 타입이나 합집합 반환은 타입이 잡지 못하게 그것을 넓힐 수 있다, 스파이크 0007 라운드 6). 파라미터의 선언 타입은 함수의 결과와 맞아야 한다(목록이나 행 집합이면 함수가 어떤 하위 타입을 돌려주든 정확히 `Sequence[E]`. 타입으로는 둘을 연결할 수 없어 seal에서 검사한다). 행인 인자는 바인딩되는 파라미터와 엔티티가 같아야 하고, 그 파라미터가 `None`일 수 있으면 `None`도 받아야 한다. 목록은 함수의 순서대로 ref마다 행 하나를 가지며, 두 번 나온 ref도 그렇다(#14).
 - **`None`과 `NotFound`를 구분한다.** 조건이 거짓이거나 함수가 `None`을 돌려주면 `None`, 조건은 참인데 행이 없으면 `NotFound`(목록의 ref에 해당하는 행이 없을 때도 마찬가지다). 없어도 되면 `missing="none"`을 쓴다 - `Load.when`과 `Load.after`의 ref 하나 형태에서만(다른 형태에서는 타입 에러), 그리고 `None`을 허용하는 파라미터에서만(seal).
-- 다른 형태가 같은 행을 로드할 수 있다: 상수 부분 로드와 같은 술어의 행 집합, `Load.when`과 ref 하나의 `Load.after`, 외래 키의 ref를 돌려주는 `Load.after`와 그 다대일 관계를 거치는 중첩 경로, 로드되지 않는 파라미터만 쓰고 `missing="none"`이 없는 ref 하나의 `Load.after`와 호출자가 바인딩하는 ref 파라미터, 그리고 `.load(a).load(b)` / `.load(a, b)`(#14가 표기 하나를 남긴다). 이 중 무엇을 쓸지는 위의 규칙이 정한다. seal은 정할 수 없는데, 함수 본문이 seal에게 불투명하기 때문이다 - 여기서 "방법은 하나만"은 문서화된 규칙으로 지키고, 날짜 검사가 가장 일어나기 쉬운 실수를 감지한다(ADR-0011).
+- 다른 형태가 같은 행을 로드할 수 있다: 상수 부분 로드와 같은 술어의 행 집합, `Load.when`과 ref 하나의 `Load.after`, 외래 키의 ref를 돌려주는 `Load.after`와 그 다대일 관계를 거치는 중첩 경로, 로드되지 않는 파라미터만 쓰고 `missing="none"`이 없는 ref 하나의 `Load.after`와 호출자가 바인딩하는 ref 파라미터, 그리고 전체를 로드한 관계를 Python으로 거르는 것과 부분 로드. 이 중 무엇을 쓸지는 위의 규칙이 정한다. seal은 정할 수 없는데, 함수 본문이 seal에게 불투명하기 때문이다 - 여기서 "방법은 하나만"은 문서화된 규칙으로 지키고, 날짜 검사가 가장 일어나기 쉬운 실수를 감지한다(ADR-0011).
+- **로드할 수 있는 타입**(#14): 파라미터는 행 하나(`Order`, `Order | None`)이거나, 의존 로드가 채우는 `Sequence[Order]`다. 행을 담는 다른 타입(`list[Order]`, `Order | User`), 호출자가 바인딩하는 `Sequence[Order]`, 두 번째 로드 선언, 타입 안쪽에 쓴 로드 선언(`tuple[Annotated[Order, Load(...)], int]`)은 `SealError`다. 호출자는 키를 넘기고 `Load.after`가 행을 로드한다. `Load.recursive`는 각 행을 한 번씩만 준다. `max_depth` 단계보다 먼 행이 있으면 에러이며, 조용히 빠지지 않는다.
 - 행 집합의 술어는 단위 테스트에서 실행되지 않는다. 단위 테스트는 로드된 행을 손으로 넘기기 때문이다(§4.12). 틀린 술어는 통합 테스트가 잡는다.
 - 이걸로도 표현할 수 없는 "데이터를 끝없이 따라가는" 로직은 한 유스케이스에 담을 수 없다(§7.1).
 
@@ -897,7 +900,7 @@ SealError: 부분 로드 Order.items.where(...)가 Item.created_at을 datetime �
   위치: shop/billing/repos.py:18  (OrderRepo.recent_items)
   사용처: refund (shop/billing/usecases.py:58)
   값: 2026-11-26 09:14:03+00:00, 선언이 평가될 때 고정됨
-  해결: 실행마다 알 수 있는 시각이나 고정된 날짜는 행 집합 로드: Item.where(...)를 돌려주는 Load.after(fn). 시계의 시각은 fn의 파라미터로 now: Now를 받음
+  해결: 실행마다 알 수 있는 시각이나 고정된 날짜는 의존 로드: Load.after(fn). 시계의 시각은 fn의 파라미터로 now: Now를 받음
 
 SealError: Load.when 식이 모호합니다. refund_merge에는 Order 타입 파라미터가 둘(src, dst) 있습니다.
   해결: Load.after(함수)로 어느 파라미터인지 명시
@@ -906,7 +909,7 @@ ModuleBoundaryError: shop.catalog.usecases.restock 이 billing 모듈의 엔티�
   해결: billing 이 공개한 조회(orders.summaries)를 사용하거나 이벤트로 통신
 ```
 
-모든 메시지는 같은 형식을 따른다([ADR-0006](../adr/0006-exception-fields-and-rendering.md)). 헤드라인 다음에 있는 항목마다 두 칸 들여쓴 줄이 하나씩 붙는다. 순서는 `Location: <file>:<line>  (<function>)`, `details`의 줄들(순서대로), 마지막으로 `Fix: <hint>`다. 위 예시의 줄 라벨은 번역했지만 실제 메시지의 라벨은 영어다. 위에 보이는 `ClassName:` 접두는 트레이스백이 붙이는 것이며(트레이스백에서는 `platina.core.errors.RelationNotLoaded:`처럼 모듈 경로가 붙는다) `str(exc)`에는 포함되지 않는다. `RelationNotLoaded`는 #11부터 헤드라인과, 추가할 선언을 알려 주는 `Fix:`를 갖는다. 위치, 실제 로드 선언, 예시는 로드 선언과 함께 들어온다(#14).
+모든 메시지는 같은 형식을 따른다([ADR-0006](../adr/0006-exception-fields-and-rendering.md)). 헤드라인 다음에 있는 항목마다 두 칸 들여쓴 줄이 하나씩 붙는다. 순서는 `Location: <file>:<line>  (<function>)`, `details`의 줄들(순서대로), 마지막으로 `Fix: <hint>`다. 위 예시의 줄 라벨은 번역했지만 실제 메시지의 라벨은 영어다. 위에 보이는 `ClassName:` 접두는 트레이스백이 붙이는 것이며(트레이스백에서는 `platina.core.errors.RelationNotLoaded:`처럼 모듈 경로가 붙는다) `str(exc)`에는 포함되지 않는다. `RelationNotLoaded`는 #11부터 헤드라인과, 추가할 선언을 알려 주는 `Fix:`를 갖는다. 위치는 #14부터 있다. 실제 로드 선언과 예시는 행을 로드하는 엔진과 함께 들어온다(#17).
 
 ---
 
@@ -1057,7 +1060,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - **변성은 추론하지 않고 선언한다**(#9, [스파이크 0009](../spikes/0009-inline-library-parity.md)): `Column`의 소유자 파라미터는 공변, 값 파라미터는 불변이며, 옛 방식의 타입 변수(`# noqa: UP046`)로 쓴다. PEP 695 추론은 존재하는 멤버를 따르는데, `Column`에 값을 받거나 돌려주는 멤버가 없는 동안 두 체커 모두에서 값 파라미터를 공변으로 만들었기 때문이다. `Col[T]`는 불변이고(`__get__` / `__set__`에서 추론), `Id[E]`는 불변으로 선언한다. 타입 테스트가 각 방향을 고정한다(`tests/typing/fail_fields.py`). 선언한 변경 타입과 술어 타입도 같은 규칙을 따른다([ADR-0004](../adr/0004-owner-typed-columns-and-embedded-paths.md) Decision 3): `Op`와 `Pred`는 공변, `RelOp`와 `RowSet`은 불변이다(`tests/typing/fail_entities.py`). 스파이크 0009는 스파이크 0001, 0006, 0007의 스텁을 인라인 타입 모듈로 바꿔 다시 돌렸고, 모든 판정이 같다(type-reviewer가 재현했다).
 - **피연산자 마커는 `Expr[O]`다**(#9, 메인테이너 2026-11-30, [스파이크 0011](../spikes/0011-operand-marker-and-add.md)):
   - 규칙: `core/expr`의 클래스 하나로, 소유자에 대해 공변으로 선언하며 `platina`에서 export하지 않는다. `Column`과 `Pred`가 이를 상속한다. 스텁의 `OwnedExpr[O]`는 `Expr[O]`이고, 소유자 없는 `Expr`는 `Expr[object]`다(프로브는 클래스 하나일 때와 둘일 때 같은 판정을 냈다). 소유자 없는 피연산자는 `Expr[object]`다. `Expr[Never]`를 만드는 곳은 없다. 그런 값은 소유자를 고정하는 모든 자리를 통과하기 때문이다. `Expr[O]` 타입의 자리는 `O`의 술어도 받으므로, 그런 자리(`Load(...)`, `Profile(...)`, `Ordering`도 받는 `Index`, `@invariant(fields=...)`, `emit_each(**fields)`, `StepResult.updated()`)는 각각 만들 때 더 좁은 타입을 고른다. AST 노드는 `Node`(예전 이름이 `Expr`였던 기반 클래스)를 상속하고 노드나 `ColumnRef`만 가리키며, 마커는 결코 가리키지 않는다. `column(server_default=...)`는 `Node`를 받는다.
-  - 나중에: `Relation` / `RelColumn`이 피연산자인지는 #14 / #52에서 정한다. `Ordering[O]`(`.desc()`, 아래)는 피연산자가 아니다.
+  - 나중에: `Relation` / `RelColumn`이 피연산자인지는 #52에서 정한다. #14는 이 둘을 로드 경로로만 만든다. `Ordering[O]`(`.desc()`, 아래)는 피연산자가 아니다.
 - **`.add()`는 타입상 `int`, `float`, `Decimal` 컬럼만 받는다**(#9, 메인테이너 2026-11-30, 스파이크 0011):
   - 타입: self 타입을 붙인 세 오버로드(`self: Column[O, int]` / `float` / `Decimal`) 때문에 `str`, `bool`, enum, `IntEnum`, null 허용, 키, 임베디드 값 전체 컬럼에서 `.add()`는 두 체커 모두에서 타입 에러다. 제약된 타입 변수 하나로 쓰면 두 체커의 판단이 갈렸다. `int`의 `NewType`(`NewType("UserNo", int)`)도 타입과 호출 양쪽에서 거부된다: 숫자의 `NewType`은 받으면서 `bool`과 `IntEnum`은 막는 타입 형태가 없다.
   - 런타임: `Col[int]` 타입의 키와 `version`은 타입을 통과하므로, 호출이 기본 키, 외래 키, 부모 키, `version`, 임베디드 값 전체, null을 허용하는 숫자(NULL + n은 NULL), 그리고 타입이 막지 못한 호출자라면 그 밖의 모든 값 타입도 `UsageError`로 거부한다. 호출은 체커와 같은 방식으로 타입을 읽는다(`Annotated`는 벗기고 `type` 별칭은 풀어낸다). 런타임에는 `.to()`와 `.add()`도 값이 `T`인지 검사하며, 비교가 쓰는 바로 그 검사 하나를 쓴다(아래. #9, 메인테이너 2026-12-01).
@@ -1240,7 +1243,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
   - 로드 인자: 로드 인자는 결과 위에 `Load.after(fn).load(...)`로 쓰며, `relation.load(...)`처럼 타입이 붙는다: 수신자가 엔티티를 고정하므로 두 체커 모두 다른 엔티티의 경로를 거부한다(인자를 `Load.after(fn, ...)` 자체에 두면 엔티티가 두 인자에서 풀려 불변 경로 타입이 필요했다, 스파이크 0007 라운드 6). 선언한 타입이나 합집합 반환으로 넓어진 결과는 seal이 잡는다(함수당 엔티티 하나, 모든 경로는 그 엔티티의 것).
   - 단계와 시도: 중첩 경로와 로드 인자는 단계를 더하지 않는다. 함수는 시도마다 다시 실행되며, `now: Now` 파라미터는 이름으로 유스케이스의 `Now` 파라미터에 바인딩된다.
 - 부분 로드와의 경계:
-  - 규칙: 선언된 행의 컬럼과 선언을 작성할 때 알 수 있는 상수에 대한 SQL로 표현할 수 있는 것은 자기 단계 없이 접힌다(중첩 경로, 상수 술어를 쓴 부분 로드, `Load.when`). 실행마다의 값(로드되지 않는 파라미터, `Now`), 로드한 값에 대한 Python 로직, `Load.when`이 허용하지 않는 경우가 필요한 것은 `Load.after`이며, 언제나 입력 다음에 단계를 하나 더한다(서로 독립인 함수들은 그 단계를 공유한다. 로드되지 않는 파라미터만 쓰는 함수를 1단계에 접는 것은 #14 / #28에 맡긴 최적화다). 호출자가 가진 키로 고르며 없으면 에러인 행 하나는 `Load.after`가 아니라 `bind`에 넘기는 ref 파라미터이며, 1단계에서 로드된다. 로드 선언의 술어 안의 날짜나 날짜-시각 상수는 `SealError`다(import 때 한 번 평가되기 때문이다).
+  - 규칙: 선언된 행의 컬럼과 선언을 작성할 때 알 수 있는 상수에 대한 SQL로 표현할 수 있는 것은 자기 단계 없이 접힌다(중첩 경로, 상수 술어를 쓴 부분 로드, `Load.when`). 실행마다의 값(로드되지 않는 파라미터, `Now`), 로드한 값에 대한 Python 로직, `Load.when`이 허용하지 않는 경우가 필요한 것은 `Load.after`이며, 언제나 입력 다음에 단계를 하나 더한다(서로 독립인 함수들은 그 단계를 공유한다. 로드되지 않는 파라미터만 쓰는 함수를 1단계에 접는 것은 #28에 맡긴 최적화다). 호출자가 가진 키로 고르며 없으면 에러인 행 하나는 `Load.after`가 아니라 `bind`에 넘기는 ref 파라미터이며, 1단계에서 로드된다. 로드 선언의 술어 안의 날짜나 날짜-시각 상수는 `SealError`다(import 때 한 번 평가되기 때문이다).
   - 한계: 그래도 다른 형태가 같은 행을 로드할 수 있고 seal은 그것들을 구별하지 못한다(함수 본문이 불투명하다). 그래서 여기서 "방법은 하나만"은 이 문서화된 규칙에 기대고, 날짜 검사는 제거가 아니라 감지다 - ADR-0011이 밝히는 두 가지 예외다.
 - 근거: 제너레이터 유스케이스는 새로운 함수 색깔이었다. `chain`에 그냥 넣을 수 없고, 호출하는 쪽도 제너레이터가 돼야 하며, send 타입이 하나라 `wallet = yield ...`의 타입도 추론되지 않았다. 선언으로 바꾸면 색깔이 사라지고, 파라미터 타입(`Wallet | None`)이 정확해지며, 왕복 단계 수가 모든 유스케이스에서 seal 시점에 확정된다.
 - 식 형태는 같은 엔티티 타입의 파라미터가 하나일 때만 허용한다(둘이면 seal 에러 → `Load.after` 안내). 조건과 매칭이 컬럼 식이라 서브쿼리로 접혀 추가 왕복이 없다.
@@ -1250,6 +1253,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 **재귀 로드**
 - 결정: `Load.recursive(...)` → `WITH RECURSIVE`. `max_depth` 필수, PostgreSQL 14의 `CYCLE` 절로 순환 감지.
+- `start` 관계를 가진 행의 단계에 접힌다. 각 행은 한 번씩만 나오고, `max_depth` 단계보다 먼 행이 있으면 에러다. 중간에 잘린 트리는 온전해 보이기 때문이다(#14).
 
 **외부 이펙트 범위**
 - 결정: 유스케이스 안에서는 어떤 이펙트도 허용하지 않는다. 외부 IO는 `@process` 핸들러에서만 가능하고, 핸들러도 유스케이스를 직접 실행하지 않고 **서술을 돌려준다**(§8.4 작업 처리).
@@ -1283,6 +1287,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 **큰 집계의 부분 로드**
 - 결정: `Load(Order.items.count())`, `.exists()`, `.where(...)` 같은 부분 로드를 제공. 쓰기에는 컬렉션 전체의 로드가 필요 없다: `add`에는 로드한 자식이 필요 없고, `update` / `remove`에는 그것이 가리키는 자식이 필요하며, 루트의 `.delete()`는 로드하지 않은 owned 관계도 삭제한다([ADR-0010](../adr/0010-writes-beyond-set.md)). 순회·조회는 로드가 필요.
+- 읽는 방법(#14): 관계는 그대로 `Sequence`이므로 수는 `len(order.items)`이고 존재 여부는 그 진릿값이다. `count` 속성은 `Sequence.count`를 가리게 된다. 로드하지 않은 행을 읽으면 `RelationNotLoaded`다.
 - 부분 `.where(...)`는 상수 술어를 받고 자신이 이어 가는 행의 단계에 접힌다(파라미터 자체의 선언 아래에서는 1단계). 로드한 값, 파라미터, `Now`에 달린 필터는 행 집합 로드다(`Load.after`, 단계 하나 더). 부분 `.where` 로드를 행 집합으로 대체하는 안은 기각했다. 그러면 모든 상수 필터가 왕복을 하나씩 치르게 되기 때문이다(§8.3). 그 술어 안의 날짜와 날짜-시각 상수는 seal에서 거부한다([ADR-0011](../adr/0011-row-set-loads.md)).
 
 **Python 전용 불변식 표시**
@@ -1614,12 +1619,12 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 ```
 platina/
 ├── core/                    # ── IO 없음 (import-linter로 강제) ──
-│   ├── model/               # 선언: Entity·@value·@event, 필드 지정자, 필드 디스크립터(Column[Owner, T] / T), @usecase·@step, Repository, `Registry`, seal의 순수 검사
+│   ├── model/               # 선언: Entity·@value·@event, 필드 지정자, 필드 디스크립터(Column[Owner, T] / T), @usecase·@step, Repository, 로드 선언(Load/Profile/when/after/recursive), `Registry`, seal의 순수 검사
 │   ├── schema/              # 고정된 엔티티 메타데이터: 필드, 관계, 평가된 Check·Index 식, 타입 매핑, seal된 엔티티 맵; Id
 │   ├── expr/                # 불변 표현식 AST (frozen dataclass + slots), 구조적 해시
 │   ├── snapshot/            # 스냅샷 저장소와 상태(새 / 로드됨 / ref / chain 뷰), 이동 표시, 호출 컨텍스트
 │   ├── changes/             # 필드 연산(.to/.add/items.add…), RowSet, Bound, 단계 내 +, chain, 최종 차이 계산
-│   ├── plan/                # 로드 계획(Load/Profile/when/after/recursive), 로드 단계 DAG, 실행 옵션, seal된 유스케이스 기록
+│   ├── plan/                # 로드 경로, seal된 로드 계획과 그 단계 DAG, 실행 옵션, seal된 유스케이스 기록
 │   ├── planner/             # 커밋 플래너: 의존성 그래프 → 위상 정렬 → 배치
 │   ├── engine/              # 실행 엔진: Command를 yield하는 상태 기계 (재시도·백오프 포함)
 │   └── errors.py            # 예외 계층 (구조화된 필드 포함)

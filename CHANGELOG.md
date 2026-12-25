@@ -506,6 +506,15 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   reads only the fields it names and the row's keys. A column with a `server_default` in `fields=`
   is now a `SealError`: write that rule as a `Check(...)`. Errors of a step that a use case runs carry
   the use case.
+- Load declarations and the sealed load plan (#14): `Load(...)`, `Profile(...)`, `Load.when`,
+  `Load.after(...).load(...)` and `Load.recursive`, with nested paths and the partial loads
+  `.where(...)`, `.count()` and `.exists()`. Seal checks them against the use case and gives each
+  record its stages, whose number is the depth of the declarations. A count is read with
+  `len(order.items)`, an existence with `if order.items:`. Seal also checks that a Finder's column
+  is the primary key or `unique=True`, and `fk(...)` takes `unique=True`. `RelationNotLoaded` says
+  where the relation was read. A parameter that is a list or a union of entities, which nothing
+  could load, is a `SealError`. `Load()` loads the row alone. `unique=True` in a `@value` or an
+  `@event` is a `UsageError`. Nothing runs a plan yet (#16, #17).
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

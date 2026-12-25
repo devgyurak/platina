@@ -18,9 +18,10 @@ fresh modules share nothing (each unit test runs on 8 threads).
 
 import pytest
 
-from platina import Entity, UsageError
+from platina import Entity, Repository, UsageError
 from platina.core.model.registry import Registry, collect
 from tests.support.fields import rejects_new_attribute
+from tests.support.loads import shop
 from tests.support.seal import (
     CATALOG,
     importer_module,
@@ -256,3 +257,21 @@ def test_collect_from_two_fresh_modules_of_one_source_shares_no_class():
     registries = (collect([first]), collect([second]))
     # then
     assert set(registries[0].entities).isdisjoint(registries[1].entities)
+
+
+# --------------------------------------------------------------------------- repositories
+
+
+def test_collect_finds_the_repository_classes_a_module_defines_and_no_instance():
+    # given
+    module = shop("order: Order")
+    # when
+    registry = collect([module])
+    # then
+    assert registry.repositories == (module.Orders,)
+
+
+def test_registry_of_refuses_repository_itself():
+    # when / then
+    with pytest.raises(UsageError, match="Repository is not a declaration"):
+        Registry.of(Repository)

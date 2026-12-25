@@ -15,34 +15,38 @@ from typing import Literal
 
 from platina.core.errors import UsageError
 from platina.core.model.annotations import is_entity
+from platina.core.model.repository import Repository
 from platina.core.model.usecases import Usecase
 from platina.core.schema.types import is_event_class, is_value_class
 
-type _Kind = Literal["entity", "value", "event", "use case"]
+type _Kind = Literal["entity", "value", "event", "use case", "repository"]
 
 _ARTICLE: dict[_Kind, str] = {
     "entity": "an entity class",
     "value": "a @value class",
     "event": "an @event class",
     "use case": "a @usecase",
+    "repository": "a Repository class",
 }
 _PLURAL: dict[_Kind, str] = {
     "entity": "entity classes",
     "value": "value classes",
     "event": "event classes",
     "use case": "use cases",
+    "repository": "repositories",
 }
 
 
 @dataclass(frozen=True, slots=True)
 class Registry:
-    """Entities, ``@value`` and ``@event`` classes and use cases, each in collection order, no
-    duplicates. Repositories join when a seal check first reads one (ADR-0014)."""
+    """Entities, ``@value`` and ``@event`` classes, use cases and Repository classes, each in
+    collection order, no duplicates. A repository is its class: an instance holds nothing."""
 
     entities: tuple[type, ...] = ()
     values: tuple[type, ...] = ()
     events: tuple[type, ...] = ()
     usecases: tuple[Usecase[...], ...] = ()
+    repositories: tuple[type, ...] = ()
 
     def __post_init__(self) -> None:
         slots: tuple[tuple[_Kind, tuple[object, ...]], ...] = (
@@ -50,6 +54,7 @@ class Registry:
             ("value", self.values),
             ("event", self.events),
             ("use case", self.usecases),
+            ("repository", self.repositories),
         )
         for kind, items in slots:
             for item in items:
@@ -73,8 +78,8 @@ class Registry:
             if _kind(item) is None:
                 raise UsageError(
                     f"{_label(item)} is not a declaration: a registry holds Entity subclasses, "
-                    "@value and @event classes and use cases",
-                    hint="pass the entity, value and event classes and the use cases of the app",
+                    "@value and @event classes, use cases and Repository classes",
+                    hint="pass the classes and the use cases of the app",
                 )
         return _registry(dict.fromkeys(declarations))
 
@@ -105,6 +110,7 @@ def _registry(found: Iterable[type | Usecase[...]]) -> Registry:
         values=tuple(item for item in classes if _kind(item) == "value"),
         events=tuple(item for item in classes if _kind(item) == "event"),
         usecases=tuple(item for item in found if isinstance(item, Usecase)),
+        repositories=tuple(item for item in classes if _kind(item) == "repository"),
     )
 
 
@@ -120,6 +126,8 @@ def _kind(item: object) -> _Kind | None:
         return "value"
     if is_event_class(cls):
         return "event"
+    if issubclass(cls, Repository) and cls is not Repository:
+        return "repository"
     return None
 
 

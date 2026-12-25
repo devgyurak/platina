@@ -78,12 +78,19 @@ def pk[T](*, generated: Generated = "uuid7", init: Literal[False] = False) -> Co
 
 
 @overload
-def fk[T](target: Callable[[], type[object]], /) -> Col[T]: ...  # pyright: ignore[reportInvalidTypeVarUse]  # T comes from the annotation (spike 0001 L1)
+def fk[T](target: Callable[[], type[object]], /, *, unique: bool = ...) -> Col[T]: ...  # pyright: ignore[reportInvalidTypeVarUse]  # T comes from the annotation (spike 0001 L1)
 @overload
-def fk[T](target: Callable[[], type[object]], /, *, default: T) -> Col[T]: ...
-def fk(target: Callable[[], type[object]], /, *, default: object = NO_DEFAULT) -> Col[Any]:
-    """A foreign key to the entity ``target`` returns (``fk(lambda: User)``)."""
-    return Col(FieldSpec("fk", default=default, target=target))
+def fk[T](target: Callable[[], type[object]], /, *, default: T, unique: bool = ...) -> Col[T]: ...
+def fk(
+    target: Callable[[], type[object]],
+    /,
+    *,
+    default: object = NO_DEFAULT,
+    unique: bool = False,
+) -> Col[Any]:
+    """A foreign key to the entity ``target`` returns (``fk(lambda: User)``). ``unique=True``: at
+    most one row points to it (a wallet per user)."""
+    return Col(FieldSpec("fk", default=default, target=target, unique=unique))
 
 
 def parent_fk[T](target: Callable[[], type[object]], /, *, init: Literal[False] = False) -> Col[T]:  # pyright: ignore[reportInvalidTypeVarUse]  # T comes from the annotation (spike 0001 L1)

@@ -8,6 +8,7 @@ annotations.
 """
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, Final
 
 from hypothesis import strategies as st
@@ -24,6 +25,7 @@ from platina import (
     chain,
     embedded,
     fk,
+    insert,
     many_to_one,
     one_to_many,
     owns_many,
@@ -32,8 +34,11 @@ from platina import (
     step,
     value,
 )
+from platina.core.expr.refs import RelationRef
 from platina.core.snapshot.ids import fallback_id, installed
 from platina.core.snapshot.moves import step_scope
+from platina.core.snapshot.partial import CountedRows
+from platina.core.snapshot.storage import LoadedRow, instance_of, state_of
 
 
 class Shipment(Entity, table="shipments"):
@@ -83,6 +88,21 @@ def packed() -> tuple[Box, Parcel]:
     box = Box.stub(label="a", parcels=[Parcel.stub(weight=1)])
     parcel = box.parcels[0]
     return box, Parcel.stub(id=parcel.id, box_id=box.id, weight=1)
+
+
+def shipment_counting(number: int) -> Shipment:
+    """A loaded shipment that knows only how many parcels it has."""
+    shipment = Shipment.stub()
+    row = state_of(shipment)
+    assert isinstance(row, LoadedRow)
+    counted = CountedRows(RelationRef(Shipment, "parcels"), number)
+    return instance_of(Shipment, replace(row, relations={"parcels": counted}))
+
+
+def new_box() -> Changes:
+    """A new box with a parcel in it."""
+    with installed(fallback_id):
+        return insert(Box(label="b"), Box.parcels.add(Parcel(weight=1)))
 
 
 def new_parcel() -> Parcel:

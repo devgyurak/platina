@@ -60,10 +60,10 @@ imports count: there is no `exclude_type_checking_imports`.
 
 | Package | Holds |
 |---|---|
-| `model` (new) | the declaration surface: `Entity`, `@value`, `@event`, field specifiers, `Col` / `Rel` / `Owned` and their class-access objects `Column` / `Relation` / `OwnedRelation`; `@usecase` / `@step`, `Repository` / `Finder`, `@dto`; the `Registry` (ADR-0014); seal's pure checks (ADR-0001) |
+| `model` (new) | the declaration surface: `Entity`, `@value`, `@event`, field specifiers, `Col` / `Rel` / `Owned` and their class-access objects `Column` / `Relation` / `OwnedRelation`; `@usecase` / `@step`, `Repository` / `Finder`, `Load` / `Profile` / `LoadAfter`, `@dto`; the `Registry` (ADR-0014); seal's pure checks (ADR-0001) |
 | `engine` | the engine (10.5), Commands, `RunResult` |
 | `planner` | the commit planner (10.7) |
-| `plan` | `Load` / `Profile` / `LoadAfter`, `LoadPath`, load stages; the run options `@usecase` takes (`Isolation`, `Retry`, the timeout) as plain data; `Now` / `INJECTED`; the sealed use-case record the engine runs |
+| `plan` | `LoadPath`, the sealed load plan and its stages; the run options `@usecase` takes (`Isolation`, `Retry`, the timeout) as plain data; `Now` / `INJECTED`; the sealed use-case record the engine runs |
 | `changes` | `Op`, `RelOp`, `AddOp`, `Changes`, `RowSet`, `Bound` (`then` adds one to a `Changes`, 4.6), `insert` / `emit` / `then`, `+`, `chain`, the final diff |
 | `snapshot` | snapshot storage and states (new / loaded / ref / chain view), move marks, and the invocation context the engine installs (ADR-0002's ID source) |
 | `schema` | frozen entity metadata: field, relation and entity information; the `Check` / `Index` / server-default expressions seal evaluated; the type mapping as data; the sealed entity map |
@@ -213,3 +213,6 @@ one, 2026-11-30):
   declarations register into (point 2(b), point 3, the `model` row). Same direction.
 - 2026-12-24 - amended in place (#94): `Now` and `INJECTED` are in `plan`, not in `model`, because the sealed
   use-case record says which parameter is filled with what. Same direction.
+- 2026-12-24 - amended in place (#14): `Load`, `Profile` and `LoadAfter` are in `model`: `Load.after`
+  is typed over `Entity`, which `plan` cannot import. `plan` keeps `LoadPath` and the sealed plan.
+  Same direction.

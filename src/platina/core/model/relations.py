@@ -13,8 +13,9 @@ Variance is declared, not inferred (ADR-0004 Decision 3, ADR-0011): ``Relation``
 ``RelColumn`` are covariant in the owner and invariant in the second parameter; ``OwnedRelation``
 is invariant in both, through ``AddOp`` / ``RelOp`` (spike 0007 F11); ``Rel`` and ``Owned`` are
 invariant in ``T`` (pyright would infer ``Owned``'s contravariant). Whether ``Relation`` /
-``RelColumn`` are operands (``Expr[O]``) or load paths is #14's / #52's; they have no members of
-their own yet.
+``RelColumn`` are operands (``Expr[O]``) is #52's. They are load paths (``LoadPath[O]``, #14): a
+load declaration names them, alone or with ``.where(...)``, ``.load(...)``, ``.count()`` and
+``.exists()``.
 
 The call checks what the types cannot see for a caller they did not stop (maintainer,
 2026-11-30): a child that is not an entity of the relation's child class, and an ``update``
@@ -31,11 +32,21 @@ from typing import Any, Generic, Never, TypeIs, TypeVar, overload
 
 from platina.core.changes.types import AddOp, Op, RelOp, build_rel_op
 from platina.core.errors import UsageError
+from platina.core.expr.pred import Pred
 from platina.core.expr.refs import RelationRef
 from platina.core.model.class_access import ClassAccess
 from platina.core.model.fields import immutable_field
 from platina.core.model.kinds import RelationKind
 from platina.core.model.messages import relation_label
+from platina.core.plan.paths import (
+    FilteredPath,
+    LoadPath,
+    NestedPath,
+    PathSpec,
+    RelationSize,
+    filtered,
+    nested,
+)
 from platina.core.schema.mapping import without_none
 from platina.core.schema.types import ENTITY_MARKER, is_entity_class
 
@@ -85,7 +96,7 @@ class RelationAccess(ClassAccess[RelationRef]):
         return _immutable_access(ref)
 
 
-class Relation(RelationAccess, Generic[_O_co, _E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
+class Relation(RelationAccess, LoadPath[_O_co], Generic[_O_co, _E]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
     """Class access of a collection relation of ``O`` with children ``E`` (``Post.comments``).
 
     Read-only: a relation that is not owned has no write operations (ADR-0010). Owner covariant,
@@ -94,12 +105,39 @@ class Relation(RelationAccess, Generic[_O_co, _E]):  # noqa: UP046 - PEP 695 can
 
     __slots__ = ()
 
+    def load(self, path: LoadPath[_E], /, *paths: LoadPath[_E]) -> NestedPath[_O_co]:
+        """In a load declaration: these relations of the rows too."""
+        return NestedPath(nested(self.__platina_path__(), (path, *paths)))
 
-class RelColumn(RelationAccess, Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
+    def where(self, pred: Pred[_E], /, *preds: Pred[_E]) -> FilteredPath[_O_co, _E]:
+        """In a load declaration: only the rows that match every predicate. Its values are
+        constants of the declaration; a value known per run needs ``Load.after``."""
+        return FilteredPath(filtered(self.__platina_path__(), (pred, *preds)))
+
+    def count(self) -> RelationSize[_O_co]:
+        """In a load declaration: the number of rows, read with ``len(order.items)``."""
+        return RelationSize(PathSpec(self.__platina_ref__, "count"))
+
+    def exists(self) -> RelationSize[_O_co]:
+        """In a load declaration: whether there is a row, read with ``if order.items:``."""
+        return RelationSize(PathSpec(self.__platina_ref__, "exists"))
+
+    def __platina_path__(self) -> PathSpec:
+        return PathSpec(self.__platina_ref__)
+
+
+class RelColumn(RelationAccess, LoadPath[_O_co], Generic[_O_co, _T]):  # noqa: UP046 - PEP 695 cannot declare variance (ADR-0004 Decision 3)
     """Class access of a single-valued relation of ``O`` (``Order.user``): owner covariant, ``T``
     invariant, declared (ADR-0011)."""
 
     __slots__ = ()
+
+    def load(self, path: LoadPath[_T], /, *paths: LoadPath[_T]) -> NestedPath[_O_co]:
+        """In a load declaration: these relations of the row too."""
+        return NestedPath(nested(self.__platina_path__(), (path, *paths)))
+
+    def __platina_path__(self) -> PathSpec:
+        return PathSpec(self.__platina_ref__)
 
 
 class OwnedRelation(Relation[_O, _E]):
