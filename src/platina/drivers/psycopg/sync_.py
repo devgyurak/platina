@@ -246,6 +246,11 @@ def _reporting(connecting: Connecting) -> type[PlainConnection]:
             except psycopg.Error as e:
                 connecting.missed(e)
                 raise
+            except BaseException as e:
+                # The pool logs it, and its traceback has the half-made connection, which would stay
+                # open for as long as a log handler keeps the record.
+                e.__traceback__ = None
+                raise
             connecting.done()
             return conn
 
@@ -253,7 +258,13 @@ def _reporting(connecting: Connecting) -> type[PlainConnection]:
 
 
 def _configure(conn: PlainConnection) -> None:
-    conn.execute(SESSION_SETTINGS)
+    try:
+        conn.execute(SESSION_SETTINGS)
+    except BaseException:
+        # The pool drops it as it is. When the event loop ends here, no later garbage collection may
+        # come, and the server would keep the connection.
+        conn.close()
+        raise
 
 
 def _release(pool: ConnectionPool[PlainConnection], conn: PlainConnection) -> None:
