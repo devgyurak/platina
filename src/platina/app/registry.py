@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from platina.core.errors import PlatinaError, SealError
 from platina.core.model.registry import Registry, collect
 from platina.core.model.seal import seal_entities
+from platina.core.model.seal_processes import seal_processes
 from platina.core.model.seal_projections import seal_projections
 from platina.core.model.seal_queries import seal_queries
 from platina.core.model.seal_usecases import seal_usecases
+from platina.core.plan.processes import ProcessRecord
 from platina.core.plan.projections import SealedProjections
 from platina.core.plan.usecases import UsecaseRecord
 from platina.core.schema.entities import EntityMap
@@ -20,12 +22,13 @@ from platina.core.schema.entities import EntityMap
 @dataclass(frozen=True, slots=True)
 class SealedRegistry:
     """What the app consists of, checked: its declarations, the entities as the compiler reads
-    them, the use cases by registry name and the projections, as the engine runs them."""
+    them, the use cases by registry name, the projections and the handlers, as they are run."""
 
     registry: Registry
     entities: EntityMap
     usecases: Mapping[str, UsecaseRecord]
     projections: SealedProjections
+    processes: tuple[ProcessRecord, ...]
 
 
 def seal_modules(
@@ -50,6 +53,7 @@ def seal_modules(
         entities,
         seal_usecases(registry, entities),
         seal_projections(registry, entities),
+        seal_processes(registry),
     )
 
 

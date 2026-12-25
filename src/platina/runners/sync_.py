@@ -30,7 +30,7 @@ from platina.drivers.interface import (
     SessionUnavailable,
 )
 from platina.drivers.shield import unshielded
-from platina.runners._common import Deadline, ErrorOf, facts
+from platina.runners._common import Deadline, ErrorOf, facts, lost
 
 
 def drive_sync[T](
@@ -104,7 +104,7 @@ class SyncHeldSession:
             error = self._error_of(unavailable.fault)
             if self._deadline.stops(command):
                 return DeadlineReached(error)
-            return ConnectionLost((), error)
+            return lost((), error)
         if self._deadline.stops(command):  # the wait for a connection took the rest
             return DeadlineReached()
         statements = self._deadline.bind(command.statements)

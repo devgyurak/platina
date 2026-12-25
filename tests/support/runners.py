@@ -117,6 +117,7 @@ class AsyncScripted:
     async def session(
         self, max_wait: float | None = None, /
     ) -> AsyncGenerator[driver.AsyncSession]:
+        await anyio.lowlevel.checkpoint()
         self._script.open(max_wait)
         try:
             yield self

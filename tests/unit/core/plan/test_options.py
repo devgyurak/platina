@@ -44,7 +44,14 @@ def test_retry_has_the_defaults_of_the_design():
 
 @pytest.mark.parametrize(
     ("text", "milliseconds"),
-    [("2s", 2000), ("500ms", 500), ("1.5min", 90_000), ("1ms", 1), ("0.25s", 250)],
+    [
+        ("2s", 2000),
+        ("500ms", 500),
+        ("1.5min", 90_000),
+        ("1ms", 1),
+        ("0.25s", 250),
+        ("2h", 7_200_000),
+    ],
 )
 def test_a_timeout_is_a_number_and_a_unit(text, milliseconds):
     # when
@@ -55,7 +62,7 @@ def test_a_timeout_is_a_number_and_a_unit(text, milliseconds):
 
 @pytest.mark.parametrize(
     "timeout",
-    ["2", "s", "2 s", "-1s", "0s", "0.5ms", "2h", "2s\n", "٢s", "9" * 400 + "s", "", 2, 2.0, True],
+    ["2", "s", "2 s", "-1s", "0s", "0.5ms", "2d", "2s\n", "٢s", "9" * 400 + "s", "", 2, 2.0, True],
     ids=repr,
 )
 def test_a_timeout_that_is_not_a_duration_is_refused(timeout):

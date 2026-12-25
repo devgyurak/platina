@@ -17,8 +17,10 @@ from itertools import count
 from types import MappingProxyType
 from typing import ClassVar, Final, Literal, cast
 
+from platina.core.changes.bound import bound_usecase
 from platina.core.changes.changes import StepResult, record_of
 from platina.core.changes.record import Record
+from platina.core.engine.arguments import packed_arguments
 from platina.core.engine.commands import (
     Command,
     CommitBatch,
@@ -35,7 +37,7 @@ from platina.core.engine.commands import (
     StatementFailed,
     StoredResult,
 )
-from platina.core.engine.dialect import CompiledSQL, Dialect
+from platina.core.engine.dialect import CompiledSQL, Dialect, NewJob
 from platina.core.engine.fingerprint import fingerprint
 from platina.core.engine.journal import Attempt, Journal, Outcome
 from platina.core.engine.projections import read_model_rows
@@ -68,6 +70,7 @@ from platina.core.schema.entities import EntityMap
 from platina.core.snapshot.ids import IdSource, installed
 
 NO_PROJECTIONS: Final[Projections] = MappingProxyType({})
+NO_USECASES: Final[Mapping[str, UsecaseRecord]] = MappingProxyType({})
 
 RESOLVE_TRIES: Final = 8
 RESOLVE_WAIT: Final = Retry(base_ms=100, cap_ms=5_000)
@@ -129,10 +132,12 @@ def run_usecase(
     /,
     *,
     projections: Projections = NO_PROJECTIONS,
+    usecases: Mapping[str, UsecaseRecord] = NO_USECASES,
     journal: Journal | None = None,
 ) -> Generator[Command, Reply, RunResult]:
     """Run ``record`` with the bound ``arguments`` until it commits or fails. Each attempt is
-    added to ``journal`` when it ends."""
+    added to ``journal`` when it ends. ``usecases`` are those of the app, by name: what ``then`` may
+    name."""
     return _Run(
         record,
         arguments,
@@ -142,6 +147,7 @@ def run_usecase(
         entities,
         dialect,
         projections,
+        usecases,
         [] if journal is None else journal,
     ).drive()
 
@@ -206,6 +212,7 @@ class _Run:
         entities: EntityMap,
         dialect: Dialect,
         projections: Projections,
+        usecases: Mapping[str, UsecaseRecord],
         journal: Journal,
     ) -> None:
         self._record = record
@@ -217,6 +224,7 @@ class _Run:
         self._entities = entities
         self._dialect = dialect
         self._projections = projections
+        self._usecases = usecases
         self._journal = journal
         self._stage: Literal["load", "commit"] = "load"
         self._open = False
@@ -225,6 +233,8 @@ class _Run:
         """Where the commit batch stores the result, for the error of a missing table."""
         self._events_at: int | None = None
         """Which statement of the commit batch appends the events."""
+        self._jobs_at: int | None = None
+        """Which one inserts the jobs of ``then``."""
         self._upserts: tuple[UpsertRows, ...] = ()
         self._upserts_at = 0
         """Where the statements of the projections begin in the commit batch."""
@@ -291,7 +301,7 @@ class _Run:
         self._journal[-1] = replace(self._journal[-1], outcome=outcome)
 
     def _attempt(self) -> Generator[Command, Reply, RunResult]:
-        self._stage, self._result_at, self._events_at = "load", None, None
+        self._stage, self._result_at, self._events_at, self._jobs_at = "load", None, None, None
         self._upserts, self._refused = (), ()
         values = yield from self._load()
         returned = self._invoke(values)
@@ -348,15 +358,19 @@ class _Run:
         ]
         events = self._events(changes)  # checked before a projection reads their fields
         self._upserts = plan_upserts(read_model_rows(changes.events, self._projections))
+        jobs = self._jobs(changes)
         created: CreatedKeys | None = ()
         head = self._budget()
         self._upserts_at = len(head) + len(writes)
-        self._events_at = self._upserts_at + len(self._upserts) if events else None
+        after = self._upserts_at + len(self._upserts)
+        self._events_at = after if events else None
+        self._jobs_at = after + len(events) if jobs else None
         before = (
             *head,
             *writes,
             *(self._dialect.write(statement) for statement in self._upserts),
             *(self._dialect.append_events(statement) for statement in events),
+            *jobs,
             *self._result_row(changes, tuple(making.values())),
             self._dialect.transaction_id(),
         )
@@ -398,6 +412,22 @@ class _Run:
                 location=self._record.location,
                 hint=error.hint,
             ) from None
+
+    def _jobs(self, changes: Record) -> tuple[CompiledSQL, ...]:
+        """The statement for the use cases of ``then``; none without one."""
+        jobs: list[NewJob] = []
+        for bound in changes.after:
+            name = bound_usecase(bound)
+            record = self._usecases.get(name)
+            if record is None:
+                raise UsageError(
+                    f"then(...) names {name}, which is not a use case of this app",
+                    usecase=self._record.name,
+                    location=self._record.location,
+                    hint="list its module, or a package above it, in `App(modules=[...])`",
+                )
+            jobs.append(NewJob(name, packed_arguments(bound, record, self._record.name)))
+        return (self._dialect.add_jobs(jobs),) if jobs else ()
 
     def _result(
         self, changes: Record, token: ConsistencyToken, created: CreatedKeys | None
@@ -466,7 +496,7 @@ class _Run:
                     ) from error
                 # The statement that appends the events also writes the roots, the user's tables.
                 if state in _NO_INTERNAL_TABLE and (
-                    reply.at in (claim_at, self._result_at)
+                    reply.at in (claim_at, self._result_at, self._jobs_at)
                     or (reply.at == self._events_at and _names_the_log(error))
                 ):
                     raise _no_internal_table(error, self._record.name) from error

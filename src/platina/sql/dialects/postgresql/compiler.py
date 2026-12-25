@@ -1,6 +1,7 @@
 """PostgreSQL 14+ (design 8.6, 10.6)."""
 
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from functools import partial
 from types import MappingProxyType
 from typing import Final, cast
@@ -9,7 +10,10 @@ from platina.core.engine.dialect import (
     START,
     CompiledSQL,
     DialectCapabilities,
+    HandedOut,
+    Job,
     LogRow,
+    NewJob,
     Place,
     RemainingMs,
 )
@@ -23,6 +27,7 @@ from platina.core.schema.mapping import ColumnKind, ColumnType
 from platina.sql.compiler.compiler import Compiler
 from platina.sql.compiler.text import Slots, quoted
 from platina.sql.compiler.values import bound_all
+from platina.sql.dialects.postgresql import jobs
 from platina.sql.dialects.postgresql.internal import INTERNAL
 
 _CREATED: Final = "platina.created_"
@@ -345,6 +350,43 @@ class PostgresCompiler(Compiler):
             "xid = NULL",
             (consumer, *after),
         )
+
+    def add_jobs(self, given: Sequence[NewJob], /) -> CompiledSQL:
+        return jobs.add_jobs(given)
+
+    def hand_out(
+        self, handler: str, events: Sequence[str], limit: int, /
+    ) -> tuple[CompiledSQL, ...]:
+        return jobs.BEGIN, jobs.hand_out(handler, events, limit), self.commit()
+
+    def handed_out(self, row: tuple[object, ...], /) -> HandedOut:
+        return jobs.handed_out(row)
+
+    def take_jobs(
+        self, handlers: Sequence[str], limit: int, lease: timedelta, /, *, keyed: bool
+    ) -> tuple[CompiledSQL, ...]:
+        rest = map(jobs.rest_jobs, handlers if keyed else ())
+        return jobs.BEGIN, *rest, jobs.take_jobs(handlers, limit, lease), self.commit()
+
+    def taken_job(self, row: tuple[object, ...], /) -> Job:
+        return jobs.taken_job(row)
+
+    def end_job(self, job: Job, /) -> tuple[CompiledSQL, ...]:
+        return jobs.end_job(job)
+
+    def postpone_job(
+        self, job: Job, wait: timedelta, error: str, /, *, counts: bool
+    ) -> CompiledSQL:
+        return jobs.postpone_job(job, wait, error, counts=counts)
+
+    def bury_job(self, job: Job, error: str, /) -> CompiledSQL:
+        return jobs.bury_job(job, error)
+
+    def release_job(self, job: Job, /) -> CompiledSQL:
+        return jobs.release_job(job)
+
+    def begin_internal(self) -> CompiledSQL:
+        return jobs.BEGIN
 
     def transaction_id(self) -> CompiledSQL:
         return CompiledSQL("SELECT pg_current_xact_id()::text")

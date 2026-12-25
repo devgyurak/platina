@@ -13,7 +13,7 @@ def test_the_examples_run():
     # when: the README shows a use case of the design document's shop
     reader = read("docs/design/design.md", "README.md")
     # then: a failing example has raised, and these many are not marked
-    assert reader.ran == {"design.md": 16, "README.md": 1}
+    assert reader.ran == {"design.md": 18, "README.md": 1}
     assert reader.missed == []
 
 

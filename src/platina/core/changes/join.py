@@ -53,6 +53,7 @@ def joined(left: Record, right: Record, /) -> Record:
         left.events + right.events,
         left.settled + right.settled,
         left.value or right.value,
+        left.after + right.after,
     )
     reject_inserted_twice(record)
     return record

@@ -119,6 +119,17 @@ APP_NAMES = [
     ("TxDefaults", "platina.app.config"),
 ]
 
+PROCESS_NAMES = [
+    ("DomainError", "platina.core.plan.retrying"),
+    ("JobObserver", "platina.app.observe"),
+    ("JobReport", "platina.app.observe"),
+    ("Process", "platina.core.model.processes"),
+    ("ProcessContext", "platina.core.plan.processes"),
+    ("RetryLater", "platina.core.plan.retrying"),
+    ("process", "platina.core.model.processes"),
+    ("then", "platina.core.changes.writes"),
+]
+
 
 @pytest.mark.parametrize(
     ("name", "module"),
@@ -131,7 +142,8 @@ APP_NAMES = [
     + USECASE_NAMES
     + LOAD_NAMES
     + APP_NAMES
-    + PROJECTION_NAMES,
+    + PROJECTION_NAMES
+    + PROCESS_NAMES,
 )
 def test_platina_public_name_is_the_core_object(name, module):
     # given
@@ -155,6 +167,7 @@ def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
         | set(dict(LOAD_NAMES))
         | set(dict(APP_NAMES))
         | set(dict(PROJECTION_NAMES))
+        | set(dict(PROCESS_NAMES))
     )
     # when
     public = set(platina.__all__)

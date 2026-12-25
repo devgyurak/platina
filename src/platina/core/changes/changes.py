@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from platina.core.changes.assertions import Updated, inserted, removed, updated, written
+from platina.core.changes.bound import Bound
 from platina.core.changes.join import joined
 from platina.core.changes.record import Record, Returned
 
@@ -40,7 +41,7 @@ class Changes:
 
     def __repr__(self) -> str:
         record = record_of(self)
-        return f"<Changes: {len(record.writes)} row(s), {len(record.events)} event(s)>"
+        return f"<Changes: {_counted(record)}>"
 
 
 class StepResult:
@@ -78,6 +79,12 @@ class StepResult:
         return list(self.__platina_record__.events)
 
     @property
+    def then(self) -> Sequence[Bound]:
+        """The use cases to run after the commit, in the order of ``then(...)``: a new list, to
+        compare with ``[issue_receipt.bind(...)]``."""
+        return list(self.__platina_record__.after)
+
+    @property
     def value(self) -> object:
         """What the step returned with ``Changes.returning(...)``; ``None`` without one."""
         returned = self.__platina_record__.value
@@ -85,7 +92,12 @@ class StepResult:
 
     def __repr__(self) -> str:
         record = self.__platina_record__
-        return f"<StepResult: {len(record.writes)} row(s), {len(record.events)} event(s)>"
+        return f"<StepResult: {_counted(record)}>"
+
+
+def _counted(record: Record) -> str:
+    after = f", {len(record.after)} use case(s) after it" if record.after else ""
+    return f"{len(record.writes)} row(s), {len(record.events)} event(s){after}"
 
 
 def changes_of(record: Record, /) -> Changes:

@@ -31,6 +31,7 @@ from platina import App, Ops, Usecase, projection
 from platina.app.registry import SealedRegistry
 from platina.codegen.packages import QueryPackage
 from platina.codegen.render import rendered
+from platina.core.model.processes import Process
 from platina.core.model.projections import Projection
 from platina.drivers.psycopg.describe import Described, describe
 from platina.migrate import apply_internal_schema
@@ -107,6 +108,8 @@ class Reader:
                 app.run_sync(names["pay"].bind(order=order, wallet=wallet))
                 if any(one.__platina_mode__ == "async" for one in projections):
                     app.catch_up_sync()
+            if any(isinstance(one, Process) for one in names.values()):
+                _pay(app, names)
             for name in sorted(names.keys() - before.keys()):
                 if not name.startswith("test_"):
                     continue
@@ -125,6 +128,17 @@ def _call(sealed: SealedRegistry, names: Mapping[str, Any], before: Mapping[str,
     for name, one in names.items():
         if isinstance(one, Usecase) and before.get(name) is not one and not _is_stub(one):
             call(sealed.usecases[f"{SHOP}.{name}"], refusals)
+
+
+def _pay(app: Any, names: Mapping[str, Any]) -> None:
+    """Request a payment that is approved and one that is not, and do the jobs."""
+    order = names["Order"].ref(names["order_id"])
+    app.provide(names["PgClient"], names["PgClient"])
+    for amount in (1000, 0):
+        app.run_sync(names["request_payment"].bind(order=order, amount=amount))
+    asyncio.run(app.catch_up())
+    ran = [one.usecase.rpartition(".")[2] for one in app.stats.reports if one.error is None]
+    assert ran[-2:] == ["confirm_payment", "cancel_order"]
 
 
 def _is_stub(usecase: Usecase[Any]) -> bool:

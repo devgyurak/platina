@@ -31,11 +31,14 @@ def session_for(command: str, dsn: str, /) -> Generator[Session]:
         raise database_error(error.fault, usecase=command) from error
 
 
-def rows_of(dsn: str, command: str, statement: CompiledSQL, /) -> tuple[tuple[object, ...], ...]:
-    """The rows of ``statement``, in a READ COMMITTED transaction of its own."""
+def rows_of(
+    dsn: str, command: str, statement: CompiledSQL, /, *after: CompiledSQL
+) -> tuple[tuple[object, ...], ...]:
+    """The rows of ``statement``, in a READ COMMITTED transaction of its own. The statements
+    ``after`` run in it too."""
     begin = CompiledSQL("BEGIN ISOLATION LEVEL READ COMMITTED")
     with session_for(command, dsn) as session:
-        reply = session.pipeline((begin, statement, CompiledSQL("COMMIT")))
+        reply = session.pipeline((begin, statement, *after, CompiledSQL("COMMIT")))
     if not isinstance(reply, Completed):
         raise database_error(reply.fault, usecase=command)
     return cast("tuple[tuple[object, ...], ...]", reply.results[1].rows)

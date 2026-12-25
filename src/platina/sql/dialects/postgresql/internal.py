@@ -77,6 +77,30 @@ _STEPS: Final = (
       seq bigint NOT NULL,
       moved_at timestamptz NOT NULL DEFAULT now()
     );""",
+    # 4 (#32). What `then` and the `@process` handlers have to do (ADR-0021, spike 0017).
+    f"""\
+    CREATE TABLE {INTERNAL}.job (
+      seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      id uuid NOT NULL DEFAULT gen_random_uuid(),
+      handler text COLLATE "C" NOT NULL,
+      type text,
+      key text COLLATE "C",
+      payload jsonb NOT NULL,
+      stored_at timestamptz NOT NULL DEFAULT now(),
+      due_at timestamptz NOT NULL DEFAULT now(),
+      attempts integer NOT NULL DEFAULT 0,
+      failures integer NOT NULL DEFAULT 0,
+      failed_at timestamptz,
+      dead_at timestamptz,
+      done_at timestamptz,
+      error text,
+      history jsonb NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX job_due ON {INTERNAL}.job (handler, due_at, seq)
+      WHERE done_at IS NULL AND dead_at IS NULL;
+    CREATE INDEX job_order ON {INTERNAL}.job (handler, key, seq)
+      WHERE done_at IS NULL AND key IS NOT NULL;
+    CREATE INDEX job_done ON {INTERNAL}.job (done_at) WHERE done_at IS NOT NULL;""",
 )
 
 VERSION: Final = len(_STEPS)
@@ -113,15 +137,15 @@ END $platina$"""
 
 
 def grants(role: str, /) -> tuple[str, ...]:
-    """What the role an application connects as needs: to run use cases and consumers, and to
-    remove expired run IDs and events."""
+    """What the role an application connects as needs: to run use cases, consumers and jobs, and to
+    remove what has expired."""
     # Not ``quoted()``, which writes for the driver: ``print`` hands this text to ``psql``.
     name = '"' + role.replace('"', '""') + '"'
     return (
         f"GRANT USAGE ON SCHEMA {INTERNAL} TO {name}",
         f"GRANT SELECT, INSERT, DELETE ON {INTERNAL}.run_claim, {INTERNAL}.run_result, "
         f"{INTERNAL}.event_log TO {name}",
-        f"GRANT SELECT, INSERT, UPDATE, DELETE ON {INTERNAL}.consumer TO {name}",
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON {INTERNAL}.consumer, {INTERNAL}.job TO {name}",
         f"GRANT SELECT ON {INTERNAL}.schema_version TO {name}",
     )
 
@@ -202,6 +226,22 @@ def expire_logged(before: datetime, /) -> Expiry:
         "last.xid::text, last.seq FROM last"
     )
     return Expiry(lambda after: (_BEGIN, CompiledSQL(text, (before, *after)), _COMMIT), ("0", 0))
+
+
+def expire_done(before: datetime, /) -> Expiry:
+    """The jobs that were done before ``before``, each with its run ID. The ID may go only now: as
+    long as a worker could still hold the job, it keeps the job from running twice."""
+    text = (
+        f"WITH batch AS MATERIALIZED (SELECT ctid, done_at FROM {INTERNAL}.job "
+        f"WHERE done_at >= %s AND done_at < %s ORDER BY done_at LIMIT {BATCH}), "
+        f"expired AS (DELETE FROM {INTERNAL}.job WHERE ctid = ANY (ARRAY(SELECT ctid "
+        "FROM batch)) RETURNING id), "
+        f"gone AS (DELETE FROM {INTERNAL}.run_claim WHERE id = ANY (ARRAY(SELECT 'job:' || id "
+        "FROM expired)) RETURNING 1) "
+        "SELECT count(*), (SELECT count(*) FROM expired), max(done_at) FROM batch "
+        "HAVING count(*) > 0"
+    )
+    return Expiry(lambda after: (_BEGIN, CompiledSQL(text, (*after, before)), _COMMIT), (_EPOCH,))
 
 
 # --------------------------------------------------------------------------- the consumers

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=4fcb51c8ff56 translation-sha256=b8cc9d2801b8 -->
+<!-- i18n: source=docs/design/design.md source-sha256=093dc89a0610 translation-sha256=4dcf85302eaa -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -521,7 +521,7 @@ attempt 1..N:
 - 반복된 호출은 `already_done=True`인 `RunResult`를 받는다. 이번 실행은 아무것도 바꾸지 않았다는 뜻이다. `run_id`는 호출자의 키이고 `xid`는 첫 실행의 것이다. 첫 호출이라도 `COMMIT`의 응답을 잃었다면 같은 결과를 받는다. 자기 커밋인지, 자기 claim을 기다리던 두 번째 호출의 커밋인지 구분할 수 없기 때문이다. 키는 출력 가능한 문자 1-255자의 텍스트이며, 그 밖의 값은 실행 전에 `UsageError`가 된다(#22).
 - 타입이 같은 인자가 서로 같으면 표기가 달라도 핑거프린트가 하나다. `Decimal("1.0")`과 `Decimal("1.00")`, 시간대만 다른 같은 시각, 순서가 다른 집합이 그렇다. 타입이 다른 숫자는 Python이 같다고 하더라도(`1`, `1.0`, `True`) 다르다. 항목이 같은 리스트와 튜플은 하나로 보고, set과 frozenset도 그렇다. 핑거프린트는 앞에 버전 바이트를 붙인 해시다. 그래서 뒤의 릴리스가 인코딩을 바꿔도 반복된 요청을 다른 요청으로 여기지 않을 수 있다.
 - 앞선 실행의 결과를 읽지 못하면 `ResolveClaim`처럼 다시 시도하고, 끝내 실패하면 그 실행이 커밋됐음을 알리는 `DatabaseError`로 끝난다. 테이블이나 권한이 없는 경우는 바로 알린다. claim과 읽기 사이에 그 실행이 정리됐다면 키가 비었으므로 다음 시도가 실행된다.
-- 두 테이블은 보존 기간(재실행이 일어날 수 있는 최대 기간보다 길게)이 지나면 정리한다. `platina expire-runs --days 30` 또는 `platina.migrate.expire_runs(dsn, older_than=...)`을 사용자가 주기적으로 실행한다(#22). 최소 하루는 남기고, 10,000개씩 나눠 지우며, 실행을 막지 않는다. 만료된 키는 다시 실행된다. 작업 ID는 건드리지 않는다. 작업은 그 실행보다 훨씬 오래됐을 수 있으므로 작업과 함께 지운다(#32).
+- 두 테이블은 보존 기간(재실행이 일어날 수 있는 최대 기간보다 길게)이 지나면 정리한다. `platina expire-runs --days 30` 또는 `platina.migrate.expire_runs(dsn, older_than=...)`을 사용자가 주기적으로 실행한다(#22). 최소 하루는 남기고, 10,000개씩 나눠 지우며, 실행을 막지 않는다. 만료된 키는 다시 실행된다. 작업 ID는 건드리지 않는다. 작업은 그 실행보다 훨씬 오래됐을 수 있으므로 작업과 함께 지운다(`platina expire-jobs`, §4.10).
 
 > **내부 추가 전용 테이블 규칙**: `run_claim`, `run_result`, outbox 로그, 작업 테이블은 **SERIALIZABLE 트랜잭션 안에서 읽지 않는다.** (내부 스키마의 버전 테이블은 스키마를 적용하는 명령만 건드리고, 실행은 건드리지 않는다. ADR-0009.) SERIALIZABLE은 B-tree 리프 페이지 단위로 읽기 잠금을 걸고, uuid7처럼 커지는 키는 모든 INSERT가 맨 오른쪽 페이지에 몰린다. 그 페이지를 읽는 트랜잭션들끼리 서로의 읽기를 무효로 만드는 순환이 생겨, 서로 무관한 커맨드들이 직렬화 실패로 재시도된다. SERIALIZABLE 트랜잭션 안에서 이 테이블들에 하는 일은 INSERT뿐이고, 읽기는 별도 READ COMMITTED 트랜잭션에서 한다. (소비자 체크포인트와 작업 리스는 갱신하지만, SERIALIZABLE이 아닌 별도 트랜잭션에서만 한다, §8.4.)
 
@@ -563,7 +563,7 @@ def pay(order: PayableOrder, wallet: ChargeableWallet, now: Now = INJECTED) -> C
     )
 ```
 
-`then`은 outbox 로그에 명령으로 기록되고, 작업 파이프라인(§4.10)이 커밋 이후 새 트랜잭션으로 실행한다. 바깥 트랜잭션이 롤백되면 기록되지 않는다.
+`then`은 유스케이스를 그 실행의 커밋 배치에서 작업으로 저장하고([ADR-0021](../adr/0021-jobs-of-then-and-process.md), #32), 커밋 뒤에 작업 파이프라인(§4.10)이 새 트랜잭션으로 실행한다. 바깥 트랜잭션이 롤백되면 아무것도 저장되지 않는다. 인자는 저장한 그대로 돌아온다. 엔티티는 `Order.ref(...)`로, 그 밖에 일반 값, enum, `@value` 객체, dataclass, 이들의 컬렉션을 쓸 수 있다. 테스트에서는 단계 호출 결과의 `result.then`에 묶인 유스케이스가 들어 있고, 같은 유스케이스를 같은 인자로 실행할 두 바인딩은 서로 같다.
 
 #### 요청 사이 낙관적 락
 
@@ -598,7 +598,7 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # 실행 �
 
 | 상황 | 동작 |
 |---|---|
-| 도메인 예외 (usecase가 raise) | 롤백, 그대로 전파, 재시도 없음 (작업 러너에서의 처리는 §4.10) |
+| 도메인 예외 (usecase가 raise. `DomainError`는 써도 되고 안 써도 되는 기반 클래스, #32) | 롤백, 그대로 전파, 재시도 없음 (작업 러너에서의 처리는 §4.10) |
 | 40001 직렬화 실패 / 40P01 데드락 | 롤백 후 처음부터 재시도. 한도 초과 시 `RetryExhausted` |
 | 실행의 `timeout=` 예산 소진: 마감이 지남, 백오프가 마감을 넘음, `COMMIT` 전 문장이 57014 | 롤백, `RunTimeout`, 재시도 없음 (ADR-0008) |
 | 23505 (실행 ID 테이블) | 멱등 경로: 저장된 결과 반환 |
@@ -831,7 +831,7 @@ def daily_revenue(e: OrderPaid) -> Ops[DailyRevenue]:                  # 날짜 
 - 본문은 유스케이스 다음에, 이벤트 순서대로 실행된다. 한 행에 대한 연산은 쓰기 하나로 합친다. `()`를 돌려주는 본문은 아무 행도 쓰지 않는다.
 - **async 프로젝션 소비자**는 직렬 경로다. 로그를 별도 READ COMMITTED 트랜잭션에서 읽고, 효과와 체크포인트를 **REPEATABLE READ** 트랜잭션에 함께 커밋한다(필드 연산이 교환 가능하고 체크포인트마다 소비자가 하나라 SERIALIZABLE이 필요 없다). 독성 메시지가 오면 건너뛰지 않고 **멈추고 알린다.** 건너뛰면 읽기 모델이 틀어진다.
 - **소비자 실행**([ADR-0020](../adr/0020-consumers-of-the-event-log.md), #31): `platina work`는 시그널을 받을 때까지 앱의 모든 async 프로젝션을 돌린다. `await app.work(poll="1s")`는 같은 일을 사용자의 프로세스에서 한다. `await app.catch_up()`(`catch_up_sync`)은 커밋된 것까지 적용하고 돌아오며, 테스트나 예약 작업에 쓴다. 워커가 둘이어도 해가 없다. 체크포인트는 그 워커가 읽은 위치에서만 움직인다.
-- **하나가 멈춰도** 나머지는 계속한다. 에러는 어떤 이벤트가 왜 문제인지 로그(`platina`)와 플러그인(`consumed`, §10.10)에 알린다. 모두 멈추면 `app.work()`가 `ConsumerStopped`를 낸다. 다시 시작하면 같은 이벤트를 다시 시도한다. 데이터베이스가 응답하지 않는 것으로는 멈추지 않는다.
+- **하나가 멈춰도** 나머지는 계속한다. 에러는 어떤 이벤트가 왜 문제인지 로그(`platina`)와 플러그인(`consumed`, §10.10)에 알린다. 모두 멈추면 `app.work()`가 `ConsumerStopped`를 낸다. 다시 시작하면 같은 이벤트를 다시 시도한다. 데이터베이스가 응답하지 않는 것으로는 멈추지 않는다. `then`과 `@process`의 작업을 테이블에서 가져오지 못할 때도 마찬가지다.
 - **async 프로젝션의 키**는 이벤트의 어떤 필드나 함수여도 된다. 그 행을 기다리는 실행이 없으므로 `allow_hot_key`를 함께 쓰면 `SealError`다.
 - `platina consumers list`는 소비자마다 남은 이벤트 수를 보여 주고, `forget NAME`은 소비자를 지우며, `skip NAME`은 지금까지의 이벤트 뒤로 옮긴다. inline 프로젝션을 async로 바꿀 때는 `skip`이 필요하다. 읽기 모델에 옛 이벤트가 이미 들어 있기 때문이다.
 
@@ -850,8 +850,9 @@ class InsufficientBalance(DomainError, retry_later=RetryLater(max_attempts=5, wi
 ```
 
 ```
-outbox 로그 ─[로그 리더: xid 워터마크, READ COMMITTED]→ 핸들러별 작업 테이블 INSERT (+ 리더 체크포인트, 같은 트랜잭션)
-작업 테이블 ─[워커: 짧은 READ COMMITTED 트랜잭션으로 리스 획득, SKIP LOCKED]→ 핸들러 실행 (외부 IO는 트랜잭션 밖)
+outbox 로그 ─[핸들러마다 리더 하나: xid 워터마크, READ COMMITTED]→ 작업 테이블에 자기 작업 INSERT (+ 자기 체크포인트, 같은 문장)
+`then(...)` ─[그 실행의 커밋 배치]→ 작업 테이블 INSERT
+작업 테이블 ─[워커: 짧은 READ COMMITTED 트랜잭션으로 작업을 가져옴, SKIP LOCKED]→ 핸들러 실행 (외부 IO는 트랜잭션 밖)
            ─[디스패처: 작업 ID를 실행 ID로 해서 돌려받은 유스케이스 실행. run_claim이 곧 완료 기록]→ 완료
 ```
 
@@ -859,13 +860,18 @@ outbox 로그 ─[로그 리더: xid 워터마크, READ COMMITTED]→ 핸들러�
 - **외부 멱등성은 따로 필요하다.** 외부 IO는 끝났는데 디스패처가 커밋하기 전에 죽으면 재전달되고, 외부 호출이 반복된다. 그래서 프레임워크가 이벤트 기반 `ctx.idempotency_key`를 주고, 외부 호출에 이 키를 쓰는 것을 규칙으로 한다. 멱등 키를 받지 않는 외부 API는 "상태를 먼저 조회한 뒤 판단"으로 짠다.
 - **리스는 트랜잭션 밖에서.** 행 락을 쥔 채 외부 IO를 기다리면, 그 트랜잭션이 xid를 가진 채 열려 있어 로그 리더의 xid 워터마크 전체가 멈춘다. 리스 획득과 완료 기록은 각각 짧은 트랜잭션이다.
 - **완료 기록과 펜싱은 `run_claim` 하나로.** 디스패처는 작업 ID를 실행 ID로 쓰므로, 유스케이스 트랜잭션의 첫 문장인 `run_claim` INSERT가 곧 완료 기록이다. 리스가 만료돼 두 워커가 같은 작업을 끝내면, 늦은 쪽은 23505를 받고 아무것도 하지 않는다(먼저 온 쪽이 아직 진행 중이면 유니크 키에서 기다렸다가 결정된다). 핸들러가 `None`을 돌려줘도 디스패처는 `run_claim`만 담은 트랜잭션을 커밋해 완료를 남긴다. 리스 토큰을 읽지 않으므로 내부 테이블 규칙을 지킨다.
-- **같은 집계 안의 순서**: 집계 키마다 가장 앞선 작업 하나만 처리 중일 수 있다(예: 같은 주문의 `PaymentCancelled`가 `PaymentRequested`를 앞지르지 않음).
+- **같은 집계 안의 순서**: 핸들러와 집계 키마다 가장 앞선 작업 하나만 처리 중일 수 있다(예: 같은 주문의 `PaymentCancelled`가 `PaymentRequested`를 앞지르지 않음). 두 종류의 이벤트를 받는 핸들러 `on=(PaymentRequested, PaymentCancelled)`는 둘을 한 순서로 처리하고, 서로 다른 두 핸들러 사이에는 순서가 없다. `ordered=False` 이벤트와 `then`의 유스케이스는 서로 기다리지 않는다.
 - **실패 종류 구분**:
-  - 일시적 오류(연결, `RunTimeout`, 40001 한도 초과): 백오프 재시도.
-  - 도메인 예외: 기본은 즉시 dead-letter. 예외 타입이 `retry_later=RetryLater(max_attempts, within)`를 선언했을 때만 나중에 재시도한다. 이 설정은 작업 러너에서만 의미가 있고, HTTP에서 부른 `app.run`에서는 즉시 전파된다. 상한을 넘으면 dead-letter.
-  - 맨 앞 작업이 dead-letter로 가면 **그 키의 뒤 작업도 막는다.** 피해가 집계 하나로 격리된다. "막힌 키 수" 메트릭과, 감사 기록을 남기며 다시 보내거나 건너뛰는 운영 도구를 함께 제공한다.
+  - 데이터베이스 문제(연결, `RunTimeout`, `OutcomeUnknown`, 40001 한도 초과): 1초에서 시작해 5분까지 두 배씩 늘려 가며 횟수 제한 없이 재시도한다. 아래의 시도 횟수에는 들어가지 않지만, 그 기간은 계속 흐른다. 핸들러도 같은 키로 다시 호출된다.
+  - 핸들러가 던진 예외와 `timeout=`(30초) 초과: `retry=RetryLater(...)` 안에서 재시도한다. 기본은 첫 실패부터 24시간 동안 15번이다.
+  - 유스케이스가 던진 예외: 기본은 즉시 dead-letter. 예외 타입이 `retry_later=RetryLater(max_attempts, within)`를 선언한 `DomainError`일 때만 나중에 재시도한다. 대기 시간은 두 배씩 늘어 그 기간을 채운다. 이 설정은 작업 러너에서만 의미가 있고, HTTP에서 부른 `app.run`에서는 즉시 전파된다. 상한을 넘으면 dead-letter. 핸들러가 `DomainError`를 던져도 똑같이 처리한다.
+  - 맨 앞 작업이 dead-letter로 가면 **그 키의 뒤 작업도 막는다.** 피해가 집계 하나로 격리된다. `platina jobs list`(`platina.migrate.count_jobs`)는 기다리는 작업, 죽은 작업, 막힌 키의 수를 센다. `platina jobs dead`는 죽은 작업을 보여 준다. `platina jobs retry N --reason ...`과 `skip N --reason ...`으로 처리를 결정하고, 누가 언제 왜 그랬는지가 작업에 남는다. `job_ended`를 가진 플러그인은 시도마다 호출된다(§10.10).
 - `then` 유스케이스는 유스케이스 의미론 그대로 SERIALIZABLE로 실행된다.
-- `pg: PgClient`처럼 외부 의존성은 `app.provide(PgClient, factory)`로 등록해 주입한다. 유스케이스에는 이런 주입이 없다.
+- `pg: PgClient`처럼 외부 의존성은 `app.provide(PgClient, factory)`로 등록해 주입한다. 객체는 워커마다 하나다. 팩토리가 async 컨텍스트 매니저를 돌려주면 끝날 때 닫는다. 두 번째 `provide`는 첫 번째를 대신하므로, 테스트에서 가짜 객체로 바꿀 수 있다. 유스케이스에는 이런 주입이 없다.
+- **작업도 `platina work`가 처리한다.** 핸들러마다 동시에 `--jobs 10`개까지다. `app.work()`와 `app.catch_up()`도 마찬가지이고, `catch_up`은 기한이 된 작업과 거기서 이어지는 작업까지 모두 처리한다. 워커는 몇 개든 띄울 수 있다.
+- **새 핸들러는 이벤트 로그의 처음부터 시작한다.** 처음 시작하기 전에 `platina consumers skip NAME`을 실행하면 옛 이벤트를 건너뛴다.
+- **작업이 기다리는 동안** 그 이벤트와 유스케이스는 이름과 필드를 유지해야 한다. 새 릴리스가 추가하는 필드나 파라미터에는 기본값이 필요하다. 더는 맞지 않는 것은 dead-letter로 간다.
+- `platina expire-jobs --days 7`은 끝난 작업을 실행 ID와 함께 지운다. 사용자가 주기적으로 실행하며, 최소 하루는 남긴다.
 
 ### 4.11 웹 프레임워크 통합 (FastAPI 예)
 
@@ -1094,7 +1100,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 ### 7.7 인프라 테이블의 비용
 - 모든 커맨드가 실행 ID 행을 INSERT한다(호출자 키면 결과 행까지 2줄). 보존 기간이 지난 행은 정리 작업이 필요하다.
-- `then`·`@process` 이벤트는 핸들러별 작업 테이블로 한 번 더 복사된다. 쓰기 증폭과 정리 비용이 생긴다.
+- `then`·`@process` 이벤트는 작업 테이블로 한 번 더 복사되고, 작업은 두 번 갱신된다. 이벤트와 핸들러 하나마다 WAL이 약 1.6 KB로, 이벤트 자체의 세 배가 넘는다([스파이크 0017](../spikes/0017-job-table.md)).
 - 오래 열린 쓰기 트랜잭션 하나가 xid 워터마크를 붙잡으면 모든 소비자가 그만큼 지연된다.
 - 이 비용들은 "감지보다 제거"의 대가다. 실행 ID 하나로 멱등성과 커밋 판정을 처리하고, 작업 테이블로 독성 메시지를 격리하는 대신 쓰기가 늘어난다. 실제 크기는 §9의 실험으로 잰다.
 
@@ -1543,11 +1549,11 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 **작업 처리: then과 @process의 2계층 파이프라인**
 - 결정:
-  - **로그 리더**: xid 워터마크로 빠짐없이 읽어 핸들러별 작업 테이블에 INSERT하고, 리더 체크포인트를 같은 트랜잭션에 기록한다.
+  - **로그 리더**: 핸들러마다 하나다. xid 워터마크로 빠짐없이 읽어 작업 테이블 `platina_internal.job`에 INSERT하고, 자기 체크포인트를 같은 문장으로 기록한다. `then`은 그것을 부른 실행 안에서 작업을 INSERT한다. 읽는 쪽이 하나뿐이라 로그를 거치면 두 번 쓰기만 하기 때문이다([ADR-0021](../adr/0021-jobs-of-then-and-process.md), #32).
   - **워커**: 짧은 READ COMMITTED 트랜잭션에서 `SKIP LOCKED`로 리스를 잡고, 외부 IO는 트랜잭션 밖에서 한다.
   - **디스패처**: 작업 ID를 실행 ID로 해서 핸들러가 돌려준 유스케이스를 실행한다. 첫 문장인 `run_claim` INSERT가 완료 기록이자 펜싱이다. 리스가 만료돼 두 워커가 같은 작업을 끝내면 늦은 쪽은 23505를 받고 아무것도 하지 않는다. 핸들러가 `None`을 돌려주면 `run_claim`만 커밋한다.
-  - **순서**: 집계 키마다 가장 앞선 작업 하나만 처리 중일 수 있다.
-  - **실패**: 일시적 오류는 백오프 재시도. 도메인 예외는 즉시 dead-letter가 기본이고, 예외 타입이 `retry_later=RetryLater(max_attempts, within)`를 선언했을 때만 나중에 재시도한다(상한을 넘으면 dead-letter). 맨 앞 작업이 dead-letter로 가면 그 키의 뒤 작업도 막는다. "막힌 키 수" 메트릭과 감사 기록을 남기는 재전송·건너뛰기 도구를 둔다.
+  - **순서**: 핸들러와 집계 키마다 가장 앞선 작업 하나만 처리 중일 수 있다. 워커는 기한이 된 작업 중 앞의 200개만 본다. 그중 다수가 같은 키의 앞선 작업을 기다리면 뒤로 빼 두고, 작업이 끝날 때 그다음 작업을 다시 불러온다.
+  - **실패**: 데이터베이스 문제는 횟수 제한 없이 백오프로 재시도하고, 핸들러가 던진 것은 `retry=` 안에서 재시도한다. 유스케이스의 예외는 즉시 dead-letter가 기본이고, 예외 타입이 `retry_later=RetryLater(max_attempts, within)`를 선언했을 때만 나중에 재시도한다(상한을 넘으면 dead-letter). 맨 앞 작업이 dead-letter로 가면 그 키의 뒤 작업도 막는다. "막힌 키 수" 메트릭과 감사 기록을 남기는 재전송·건너뛰기 도구를 둔다.
   - **@process는 서술을 돌려준다.** `app.run`을 부르지 않는다. 외부 호출에는 프레임워크가 주는 `ctx.idempotency_key`를 쓴다. 멱등 키를 받지 않는 외부 API는 상태를 먼저 조회한 뒤 판단하도록 짠다.
 - 변천:
   1. 소비자당 워커 하나 + 순서 체크포인트를 모든 소비자에 적용: 느린 외부 IO가 파티션 수만큼으로 처리량을 묶고, 독성 메시지 하나가 뒤를 전부 막았다.
@@ -1660,7 +1666,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 | 7 | 미결제 주문 일괄 만료 | 집합 변경, `emit_each` 순서 번호 | 표현됨, 주문마다 유스케이스 하나로 해야 해서 어색함. 집합 변경으로는 표현되지 않는다 |
 | 8 | 계좌 이체 | 원장, 교환 가능한 증감 | 표현 불가: 1과 같은 키 재사용 문제. 한 행에 몰리는 증감은 여전히 충돌한다(ADR-0005) |
 | 9 | 프로필 편집 | `expected_version`, `owned` 자식 | 표현됨 |
-| 10 | 결제 승인 알림 | `@process`, 작업 파이프라인, 외부 멱등 키 | 표현됨, 어색함: 알림은 `then`이 아니라 두 번째 `@process`이고, 일시적 오류 규칙이 명시돼 있지 않다 |
+| 10 | 결제 승인 알림 | `@process`, 작업 파이프라인, 외부 멱등 키 | 표현됨, 어색함: 알림은 `then`이 아니라 두 번째 `@process`다 |
 
 ### 9.5 그 밖의 측정
 - [x] 파이프라인 효과: 로드 단계를 한 왕복에 보낼 때와 순차 실행 대비 지연 (로컬 / 리전 간) ([스파이크 0016](../spikes/0016-prototype-measurements.md), #28: 클라이언트와 서버 사이가 1 ms일 때 3.0~3.8배, 멀리서는 3.5~5배, 같은 기계에서는 약 2배 빠르다)
@@ -1668,7 +1674,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - [ ] 읽기 추적(§10.8)의 오버헤드: 아직 만들지 않아 스파이크 0016에서 잴 수 없었다. 만들 때 잰다
 - [x] `Load.after`가 실제로 얼마나 자주 필요하고 왕복을 몇 단계 늘리는지 ([스파이크 0016](../spikes/0016-prototype-measurements.md): 스파이크 0002의 유스케이스 열 개 중 셋, 각각 한 단계)
 - [ ] `.set(Column.to(...))`의 장황함이 실사용에서 수용 가능한지 ([스파이크 0016](../spikes/0016-prototype-measurements.md)의 측정: 같은 함수를 속성 대입으로 쓸 때의 1.4배 토큰. 판단은 메인테이너의 몫이다)
-- [ ] 실행 ID·작업 테이블의 쓰기 증폭과 정리 비용 (#6에서 나눔: 실행 ID 테이블 #72 - 끝남, [스파이크 0013](../spikes/0013-run-id-table-cleanup.md): 파티션 없이 묶음 `DELETE`, outbox 로그 #73 - 끝남, [스파이크 0014](../spikes/0014-outbox-log-cleanup.md): 파티션 없이 `PRIMARY KEY (xid, seq)`가 유일한 인덱스, 작업 테이블 #32)
+- [ ] 실행 ID·작업 테이블의 쓰기 증폭과 정리 비용 (#6에서 나눔: 실행 ID 테이블 #72, [스파이크 0013](../spikes/0013-run-id-table-cleanup.md): 파티션 없이 묶음 `DELETE`, outbox 로그 #73, [스파이크 0014](../spikes/0014-outbox-log-cleanup.md): 파티션 없이 `PRIMARY KEY (xid, seq)`가 유일한 인덱스, 작업 테이블 #32, [스파이크 0017](../spikes/0017-job-table.md): 테이블 하나, 앞선 작업을 기다리는 작업은 뒤로 빼 둠. 재현에서 결함 셋과 잘못된 한계 하나가 나와 고쳤고, 고친 형태는 아직 재현하지 않았다)
 - [x] seal 시간 (유스케이스 수백 개 규모) ([스파이크 0016](../spikes/0016-prototype-measurements.md): 유스케이스 500개에 약 60 ms, 선형)
 - [ ] 엔티티 키 생성기([ADR-0007](../adr/0007-ever-increasing-entity-keys.md), 결정 전에; #65): 기본 키 인덱스가 `shared_buffers`의 약 1배와 10배일 때 uuid4와 uuid7의 INSERT 속도와 INSERT당 WAL 바이트; 계속 커지는 키의 거짓 충돌 창(스파이크 0003 C3에서 읽는 행을 INSERT N건만큼 묵혀 가며); 실제 외래 키가 있는 "부모와 자식 생성" 부하(스파이크 0003 A7을 동시 실행으로)에서 uuid7과 uuid4의 40001 비율과 `RetryExhausted` 비율
 
@@ -1682,7 +1688,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름. 완료: 스파이크 0002의 유스케이스 3과 5가 PostgreSQL에서 통과한다), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
   - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24, `--existing`).
-- **2차**: async 프로젝션(#31, 완료), `then`·`@process`와 작업 파이프라인, 배치 유스케이스와 집합 변경(#33. 집합 단위 삭제와 `insert_all`은 [ADR-0010](../adr/0010-writes-beyond-set.md)를 따른다), 마이그레이션 충실도(rename, 파생 이름, CHECK·부분 인덱스 변경, #70), `platina pull`(#71). 1차에는 외부 세계와의 경계가 없다. 스파이크 0002의 유스케이스 넷에 필요한 `@process` 핸들러는 여기서 들어온다.
+- **2차**: async 프로젝션(#31, 완료), `then`·`@process`와 작업 파이프라인(#32, 완료), 배치 유스케이스와 집합 변경(#33. 집합 단위 삭제와 `insert_all`은 [ADR-0010](../adr/0010-writes-beyond-set.md)를 따른다), 마이그레이션 충실도(rename, 파생 이름, CHECK·부분 인덱스 변경, #70), `platina pull`(#71). 1차에는 외부 세계와의 경계가 없다. 스파이크 0002의 유스케이스 넷에 필요한 `@process` 핸들러는 여기서 들어온다.
 - **이후**: MySQL·MariaDB 방언, saga 헬퍼, free-threaded 공식 지원, 사용자 정의 컬럼 타입의 공개 선언 API(#88), 숫자 타입이 다른 컬럼끼리 비교하기 위한 명시적 캐스트(#89)
 - `platina pull`이 들어오기 전까지 도입 0단계(§6)는 조회 경로뿐이고, 손으로 쓴 엔티티는 drift 검사로 기존 스키마와 대조한다. §6은 최종 상태를 설명한다.
 
@@ -1989,7 +1995,7 @@ ChangeSet
 | `QueryTransformer` | 로드·조회 AST에 조건 추가 (순수) | soft delete 필터, 테넌트 필터 |
 | `Observer` | 실행 결과 관찰 (읽기 전용, 부수효과 허용) | 메트릭, 로그, 트레이싱 |
 
-지금까지 구현한 것은 `Observer`다(#23). `run_ended(report: RunReport)`는 `app.run`마다 끝난 뒤 한 번 호출되며, 취소된 실행도 마찬가지다. 잘못된 호출이라 거부된 것은 실행이 아니다. 보고에는 유스케이스, 걸린 초, 에러, 그리고 트랜잭션을 시도할 때마다 `Attempt`가 있다. `Attempt`는 `outcome`(`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`. `unknown`은 응답을 잃었고 반영됐는지 알아내지 못한 커밋이다), `sqlstate`, 쓰려던 `projections`, 문장이 실패한 `refused`를 담는다. `COMMIT`에서야 드러난 충돌은 어느 문장의 것도 아니다. 관찰자가 던진 예외는 로그로 남기고, 실행에는 영향을 주지 않는다. `consumed(report: ConsumerReport)`를 가진 플러그인(`ConsumerObserver`, #31)은 소비자가 이벤트 로그를 볼 때마다 호출된다. 보고에는 `projection`, `outcome`(`applied`, `idle`, `moved`, `failed`, `stopped`), `events`, `seconds`, `error`, `lag`(커밋됐지만 아직 적용하지 않은 가장 오래된 이벤트의 나이), `held`(먼저 시작해 아직 열려 있는 트랜잭션을 기다리는 가장 오래된 이벤트의 나이)가 있다.
+지금까지 구현한 것은 `Observer`다(#23). `run_ended(report: RunReport)`는 `app.run`마다 끝난 뒤 한 번 호출되며, 취소된 실행도 마찬가지다. 잘못된 호출이라 거부된 것은 실행이 아니다. 보고에는 유스케이스, 걸린 초, 에러, 그리고 트랜잭션을 시도할 때마다 `Attempt`가 있다. `Attempt`는 `outcome`(`committed`, `conflict`, `claimed`, `deadline`, `unknown`, `cancelled`, `failed`. `unknown`은 응답을 잃었고 반영됐는지 알아내지 못한 커밋이다), `sqlstate`, 쓰려던 `projections`, 문장이 실패한 `refused`를 담는다. `COMMIT`에서야 드러난 충돌은 어느 문장의 것도 아니다. 관찰자가 던진 예외는 로그로 남기고, 실행에는 영향을 주지 않는다. `consumed(report: ConsumerReport)`를 가진 플러그인(`ConsumerObserver`, #31)은 소비자가 이벤트 로그를 볼 때마다, 그리고 작업을 가져오지 못할 때마다 호출된다(이때 `projection`은 핸들러 이름이나 `then`이다). 보고에는 `projection`, `outcome`(`applied`, `idle`, `moved`, `failed`, `stopped`), `events`, `seconds`, `error`, `lag`(커밋됐지만 아직 적용하지 않은 가장 오래된 이벤트의 나이), `held`(먼저 시작해 아직 열려 있는 트랜잭션을 기다리는 가장 오래된 이벤트의 나이)가 있다. `job_ended(report: JobReport)`를 가진 플러그인(`JobObserver`, #32)은 작업을 시도할 때마다 끝난 뒤 호출된다. 보고에는 `job`, `handler`, `ending`(`done`, `later`, `dead`), `attempt`, `seconds`, `wait`, `error`가 있다.
 
 변환 플러그인도 순수 함수라 등록 순서대로 결정적으로 적용되고, 단위 테스트할 수 있다.
 
@@ -2016,7 +2022,7 @@ PlatinaError
 ├── InvariantViolation        # 단계가 쓴 행에 대해 @invariant가 False를 반환 (ADR-0016. 재시도 안 함. 필드 invariant)
 ├── NotFound                  # 루트 ref나 필수 의존 로드의 행이 없음
 ├── IdempotencyKeyReuse       # 호출자 키를 다른 인자로 재사용 (#58. 재시도 없음, 클라이언트의 실수)
-├── ConsumerStopped           # async 프로젝션이 적용할 수 없는 이벤트를 만났고, 지나치지 않는다 (#31)
+├── ConsumerStopped           # 이벤트 로그의 소비자가 적용할 수 없는 이벤트나 다른 서버의 위치를 만났거나, 작업을 가져올 수 없다 (#31, #32)
 ├── RunTimeout                # 실행의 timeout= 예산 소진: 마감 또는 COMMIT 전 57014 (ADR-0008. 재시도 없음.
 │                             #   필드 budget, stage "load" / "backoff" / "commit", sqlstate)
 ├── OutcomeUnknown            # 커밋 도중 연결이 끊겼고, 커밋됐는지 알아낼 수 없음 (#17. 필드 run_id)
@@ -2034,7 +2040,7 @@ PlatinaError
 
 - 메시지만 위치 인자이고, 필드는 키워드 전용이며 읽기 전용이다. `usecase: str | None`(유스케이스의 레지스트리 이름), `entity: type[object] | None`(엔티티 클래스), `field: str | None`(`entity` 기준 속성 경로, `"address.city"`), `location: SourceLocation | None`(`file`, `line`, `function`. `file`은 최상위 패키지 기준 경로이며 절대 경로가 아니다), `hint: str | None`(`Fix:`로 렌더링), 그리고 다섯 필드로 담을 수 없는 줄을 순서대로 담는 `details: tuple[tuple[str, str], ...]`.
 - 계층 밖에 내부 신호가 하나 있다. `platina.drivers.interface.SessionUnavailable`(연결을 얻을 수 없음: 풀이 닫힘, 시간 초과, 연결 거부)은 드라이버 fault를 담고 사용자에게 보이지 않는다. 드라이버나 세션을 여는 쪽(실행기, 풀을 여는 `App`)이 이를 `database_error(e.fault, usecase=...)`로 바꾼다([ADR-0013](../adr/0013-psycopg-driver-replies.md)). `platina.core.engine.reading.NoRows`는 사용자에게는 `UsageError`다(`app.query`에 준 문장이 행을 내지 않을 때). 이 클래스는 블록이 끝났다는 것을 리더에게만 알린다.
-- `DatabaseError`는 필수 `sqlstate: str | None`을 더 가진다(파이프라인 안에서 연결이 끊긴 경우처럼 SQLSTATE가 없는 드라이버 에러는 `None`). 원본 드라이버 예외는 필드가 아니라 `__cause__`다. `UniqueViolation`과 `CheckViolation`은 이 값을 고정하고(`"23505"`, `"23514"`) `sqlstate`를 받지 않는다. `ForeignKeyViolation`은 둘 중 하나를 받는다(`Literal["23503", "23001"]`). `platina.drivers.errors.database_error`가 드라이버의 fault와 실행기가 넘긴 유스케이스로 이들을 만들고, `Constraint:` / `Table:` 상세 줄을 붙이며, 키 값이 들어 있는 서버의 `DETAIL` 텍스트는 절대 넣지 않는다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
+- `DatabaseError`는 필수 `sqlstate: str | None`을 더 가진다(파이프라인 안에서 연결이 끊긴 경우처럼 SQLSTATE가 없는 드라이버 에러는 `None`). 연결이 끊겼거나 연결을 얻지 못했으면 `connection_lost`가 참이다. 원본 드라이버 예외는 필드가 아니라 `__cause__`다. `UniqueViolation`과 `CheckViolation`은 이 값을 고정하고(`"23505"`, `"23514"`) `sqlstate`를 받지 않는다. `ForeignKeyViolation`은 둘 중 하나를 받는다(`Literal["23503", "23001"]`). `platina.drivers.errors.database_error`가 드라이버의 fault와 실행기가 넘긴 유스케이스로 이들을 만들고, `Constraint:` / `Table:` 상세 줄을 붙이며, 키 값이 들어 있는 서버의 `DETAIL` 텍스트는 절대 넣지 않는다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - 모든 예외는 `pickle`, `copy`, `deepcopy`를 거쳐도 모든 필드를 유지한다(`PlatinaError`의 `__reduce__` 하나로).
 
 ---

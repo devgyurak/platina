@@ -151,6 +151,7 @@ def test_a_lost_connection_names_the_use_case(variant):
     (reply,) = asked.replies
     assert isinstance(reply, ConnectionLost)
     assert reply.error.usecase == "pay"
+    assert reply.error.connection_lost
 
 
 @both
@@ -163,6 +164,7 @@ def test_no_connection_to_be_had_is_a_lost_connection(variant):
     first, second = asked.replies
     assert isinstance(first, ConnectionLost)
     assert first.error.usecase == "pay"
+    assert first.error.connection_lost
     assert isinstance(second, Ran)
 
 
@@ -268,6 +270,7 @@ def test_a_failure_with_time_left_is_not_the_deadlines(variant):
     (reply,) = asked.replies
     assert isinstance(reply, StatementFailed)
     assert not reply.deadline_passed
+    assert not reply.error.connection_lost
 
 
 @both
@@ -277,7 +280,9 @@ def test_no_connection_with_time_left_is_a_lost_connection(variant):
     # when
     drive(variant, asks(asked, Pipeline(SELECT)), script, LONG)
     # then
-    assert isinstance(asked.replies[0], ConnectionLost)
+    (reply,) = asked.replies
+    assert isinstance(reply, ConnectionLost)
+    assert reply.error.connection_lost
 
 
 @pytest.mark.parametrize(

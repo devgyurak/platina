@@ -69,7 +69,7 @@ def test_the_consumers_are_listed_skipped_and_forgotten(shop, database_dsn):
 @pytest.mark.parametrize(
     ("command", "message"),
     [
-        ("skip", "the app has no async projection 'shop.models.other'"),
+        ("skip", "the app has no async projection and no handler 'shop.models.other'"),
         ("forget", "the database has no consumer 'shop.models.other'"),
     ],
 )

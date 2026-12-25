@@ -105,9 +105,9 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 7. **Keys.** `run_claim` is one column, `id text COLLATE "C"`. An automatic run ID is its uuid7,
    whose order is that of time, so a cleanup deletes a range of the key and needs no column or
    index for the age. A caller's key is stored as `key:<key>` and a job's ID as `job:<id>`: both
-   sort after every uuid7, and neither can be taken for an ID of another kind. The time in a job's
-   ID is that of the job, which can wait long before it runs, so its claim can be younger than
-   its ID says; it is removed with the job (#32) and not by age. The age of a caller's claim is that of its row in
+   sort after every uuid7, and neither can be taken for an ID of another kind. A job's ID
+   is a random uuid and says nothing about time, so its claim is removed with the job
+   (ADR-0021) and not by age. The age of a caller's claim is that of its row in
    `run_result` (`stored_at`, indexed). `run_result` holds the fingerprint, the result as `jsonb`
    and the `xid` of the commit, which a replayed token needs.
 8. **Steps.** Each is one `DO` block that looks at the version and raises it, all in one
@@ -176,3 +176,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   to autogenerate are #25's, `platina check` is #26's.
 - 2026-12-25 - spike 0014 (#73) answers Decision 4 for the outbox log: no partitions, the key
   `(xid, seq)`. For the maintainer to accept.
+- 2026-12-25 - amended in place with #32 (Proposed): step 4 is one table for all jobs, and a job's ID is
+  random (ADR-0021).

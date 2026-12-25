@@ -26,12 +26,12 @@ def test_an_app_that_is_not_sealed_consumes_nothing(name):
 
 
 @pytest.mark.parametrize("name", ["work", "catch_up"])
-def test_an_app_without_an_async_projection_has_nothing_to_consume(name):
+def test_an_app_with_nothing_to_do_after_a_commit_is_told(name):
     # given
     app = App(dsn="", modules=["tests.market.models"])
     app.seal()
     # when / then
-    with pytest.raises(UsageError, match="has no async projection"):
+    with pytest.raises(UsageError, match="so there is nothing to do"):
         anyio.run(getattr(app, name))
 
 

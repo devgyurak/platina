@@ -30,7 +30,7 @@ from platina.drivers.interface import (
     SessionUnavailable,
 )
 from platina.drivers.shield import shielded
-from platina.runners._common import Deadline, ErrorOf, facts
+from platina.runners._common import Deadline, ErrorOf, facts, lost
 
 
 async def drive_async[T](
@@ -106,7 +106,7 @@ class AsyncHeldSession:
             error = self._error_of(unavailable.fault)
             if self._deadline.stops(command):
                 return DeadlineReached(error)
-            return ConnectionLost((), error)
+            return lost((), error)
         if self._deadline.stops(command):  # the wait for a connection took the rest
             return DeadlineReached()
         statements = self._deadline.bind(command.statements)

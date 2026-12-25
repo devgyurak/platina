@@ -26,7 +26,9 @@ class ParameterInfo:
 class UsecaseRecord:
     """``name`` is the registry name (``shop.billing.usecases.pay``, ADR-0006). ``invoke`` runs
     the function on a value for every parameter, without I/O. ``loads`` has the stages that load
-    its rows."""
+    its rows. ``defaults`` has those of the parameters a caller binds, and ``classes`` the entities,
+    enums and classes of objects that the annotations name, by module and name: what is needed to
+    read stored arguments."""
 
     name: str
     location: SourceLocation | None
@@ -34,3 +36,5 @@ class UsecaseRecord:
     parameters: tuple[ParameterInfo, ...]
     loads: LoadPlan
     invoke: Callable[[Mapping[str, object]], StepResult]
+    defaults: Mapping[str, object]
+    classes: Mapping[str, type[object]]

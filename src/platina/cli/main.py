@@ -1,6 +1,7 @@
 """``platina internal-schema print | apply | version`` (#63), ``platina expire-runs`` (#22),
 ``platina expire-events`` (#23), ``platina migrate new | up | down | status`` (#25), ``platina gen``
-(#24), ``platina check`` (#26), ``platina work`` and ``platina consumers`` (#31)."""
+(#24), ``platina check`` (#26), ``platina work`` and ``platina consumers`` (#31), ``platina jobs`` and
+``platina expire-jobs`` (#32)."""
 
 import argparse
 import signal
@@ -20,11 +21,16 @@ from platina.core.errors import PlatinaError, UsageError
 from platina.migrate import (
     apply_internal_schema,
     consumers,
+    count_jobs,
+    dead_jobs,
     expire_events,
+    expire_jobs,
     expire_runs,
     forget_consumer,
     internal_schema_version,
+    retry_job,
     skip_events,
+    skip_job,
 )
 from platina.sql.dialects.postgresql.internal import BEGIN, VERSION, grants, internal_schema
 
@@ -76,15 +82,21 @@ def _expire_events(options: argparse.Namespace) -> str:
     return f"removed {count} event(s) older than {options.days} day(s)\n"
 
 
+def _expire_jobs(options: argparse.Namespace) -> str:
+    count = expire_jobs(options.dsn, older_than=_age(options))
+    return f"removed {count} job(s) done more than {options.days} day(s) ago\n"
+
+
 def _work(options: argparse.Namespace) -> str:
     app = project(Path.cwd()).load()
     app.seal()
-    anyio.run(_until_told_to_end, app, options.poll)
+    anyio.run(_until_told_to_end, app, options.poll, options.jobs)
     return "the worker has ended\n"
 
 
-async def _until_told_to_end(app: App, poll: str) -> None:
-    """Cancelling is safe at any moment: a consumer's place says what has been applied."""
+async def _until_told_to_end(app: App, poll: str, jobs: int) -> None:
+    """Cancelling is safe at any moment: a consumer's place says what has been applied, and a job
+    that was cut off is given back."""
     stopped: PlatinaError | None = None
     async with app, anyio.create_task_group() as group:
 
@@ -95,7 +107,7 @@ async def _until_told_to_end(app: App, poll: str) -> None:
 
         group.start_soon(listen)
         try:
-            await app.work(poll=poll)
+            await app.work(poll=poll, jobs=jobs)
         except PlatinaError as error:
             stopped = error
         group.cancel_scope.cancel()
@@ -119,14 +131,46 @@ def _forget(options: argparse.Namespace) -> str:
 
 def _skip(options: argparse.Namespace) -> str:
     """The name is checked: a consumer that nobody runs would keep every event from now on."""
-    declared = project(Path.cwd()).load().seal().projections.consumed
-    if options.name not in [one.name for one in declared]:
+    registry = project(Path.cwd()).load().seal()
+    declared = [one.name for one in registry.projections.consumed]
+    declared += [one.name for one in registry.processes]
+    if options.name not in declared:
         raise UsageError(
-            f"the app has no async projection {options.name!r}",
-            hint=f"it has {', '.join(one.name for one in declared) or 'none'}",
+            f"the app has no async projection and no handler {options.name!r}",
+            hint=f"it has {', '.join(declared) or 'none'}",
         )
     skip_events(options.dsn, options.name)
     return f"{options.name} begins after the events of now\n"
+
+
+def _count_jobs(options: argparse.Namespace) -> str:
+    lines = [
+        f"{one.handler}: {one.waiting} waiting"
+        + ("" if one.oldest is None else f", the oldest {one.oldest.total_seconds():.0f}s old")
+        + (f"; {one.dead} dead" if one.dead else "")
+        + (f", {one.blocked} blocked by them" if one.blocked else "")
+        for one in count_jobs(options.dsn)
+    ]
+    return "".join(f"{line}\n" for line in lines) or "every job is done\n"
+
+
+def _dead_jobs(options: argparse.Namespace) -> str:
+    lines = [
+        f"{one.job}  {one.handler}  {one.key or '-'}  after {one.failures} failure(s), "
+        f"{one.age.total_seconds():.0f}s ago: {one.error}"
+        for one in dead_jobs(options.dsn)
+    ]
+    return "".join(f"{line}\n" for line in lines) or "no job is dead\n"
+
+
+def _retry_job(options: argparse.Namespace) -> str:
+    retry_job(options.dsn, options.job, reason=options.reason)
+    return f"job {options.job} is tried again\n"
+
+
+def _skip_job(options: argparse.Namespace) -> str:
+    skip_job(options.dsn, options.job, reason=options.reason)
+    return f"job {options.job} is skipped\n"
 
 
 def _new(options: argparse.Namespace) -> str:
@@ -199,6 +243,11 @@ _COMMANDS = {
     "version": _version,
     "expire-runs": _expire,
     "expire-events": _expire_events,
+    "expire-jobs": _expire_jobs,
+    "count-jobs": _count_jobs,
+    "dead": _dead_jobs,
+    "retry-job": _retry_job,
+    "skip-job": _skip_job,
     "work": _work,
     "list": _list_consumers,
     "forget": _forget,
@@ -236,13 +285,21 @@ def _parser() -> argparse.ArgumentParser:
     )
     forgetting.add_argument("--days", type=int, required=True, help="how long they are kept")
     working = groups.add_parser(
-        "work", help="run the app's consumers, which write its async projections, until a signal"
+        "work",
+        help="write the async projections, call the @process handlers and run the use cases of "
+        "then(...), until a signal",
     )
     working.add_argument(
-        "--poll", default="1s", help="how often they look for new events (default: %(default)s)"
+        "--poll", default="1s", help="how often it looks for new events (default: %(default)s)"
+    )
+    working.add_argument(
+        "--jobs",
+        type=int,
+        default=10,
+        help="how many jobs of one handler run at a time (default: %(default)s)",
     )
     consuming = groups.add_parser(
-        "consumers", help="where the async projections are in the event log"
+        "consumers", help="where the async projections and the handlers are in the event log"
     ).add_subparsers(dest="command", required=True)
     listing = consuming.add_parser("list", help="name them and what they have not applied")
     skipping = consuming.add_parser(
@@ -253,6 +310,24 @@ def _parser() -> argparse.ArgumentParser:
     )
     for one in (skipping, removing):
         one.add_argument("name", help="module and function, as `list` prints it")
+    ending = groups.add_parser(
+        "expire-jobs", help="remove jobs that were done long ago; run it regularly"
+    )
+    ending.add_argument("--days", type=int, required=True, help="how long they are kept")
+    deciding = groups.add_parser(
+        "jobs", help="what then(...) and the @process handlers have still to do"
+    ).add_subparsers(required=True)
+    counting = deciding.add_parser("list", help="count it by handler")
+    counting.set_defaults(command="count-jobs")
+    burying = deciding.add_parser("dead", help="list the jobs that failed for good")
+    retrying = deciding.add_parser("retry", help="try a dead job again")
+    retrying.set_defaults(command="retry-job")
+    leaving = deciding.add_parser("skip", help="let a dead job be; the later ones of its key go on")
+    leaving.set_defaults(command="skip-job")
+    burying.set_defaults(command="dead")
+    for one in (retrying, leaving):
+        one.add_argument("job", type=int, help="its number, as `dead` prints it")
+        one.add_argument("--reason", required=True, help="why; it stays with the job")
     migrating = groups.add_parser(
         "migrate", help="the tables of the entities, as Alembic migrations"
     ).add_subparsers(dest="command", required=True)
@@ -291,7 +366,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     where.add_argument("--offline", action="store_true", help="compare no database")
     migrating_too = (writing, upgrading, downgrading, status)
-    consumers_too = (listing, skipping, removing)
+    consumers_too = (listing, skipping, removing, ending, counting, burying, retrying, leaving)
     for one in (
         applying,
         showing,

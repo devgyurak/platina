@@ -14,8 +14,11 @@ The loads of a use case are checked in ``seal_loads``; each record has the plan 
 """
 
 import annotationlib
+import dataclasses
+import enum
 import inspect
 import types
+import typing
 from collections.abc import Mapping
 from functools import partial
 from typing import Any, NoReturn
@@ -72,7 +75,50 @@ def _record(registry: Registry, entities: EntityMap, declared: Usecase[...]) -> 
         parameters=tuple(info for info, _ in parameters),
         loads=seal_plan(declared, entities, [loaded for _, loaded in parameters]),
         invoke=partial(invoke, declared),
+        defaults=types.MappingProxyType(_defaults(declared)),
+        classes=types.MappingProxyType(_classes([info.annotation for info, _ in parameters])),
     )
+
+
+def _defaults(declared: Usecase[...]) -> dict[str, object]:
+    return {
+        name: parameter.default
+        for name, parameter in declared.__platina_signature__.parameters.items()
+        if parameter.default is not parameter.empty and not is_injected(parameter.default)
+    }
+
+
+def _classes(named: list[object]) -> dict[str, type[object]]:
+    """The entities, enums, ``@value`` classes and dataclasses that ``named`` annotations name, with
+    those the fields of an object name."""
+    found: dict[str, type[object]] = {}
+    seen: set[int] = set()
+    while named:
+        resolved = annotations.resolved(named.pop())
+        if id(resolved) in seen or typing.get_origin(resolved) is typing.Literal:
+            continue
+        seen.add(id(resolved))
+        named.extend(typing.get_args(resolved))
+        if not isinstance(resolved, type):
+            continue
+        tp: type[object] = resolved
+        holds_fields = is_value_class(tp) or dataclasses.is_dataclass(tp)
+        if holds_fields or annotations.is_entity(tp) or issubclass(tp, enum.Enum):
+            found[f"{tp.__module__}.{tp.__qualname__}"] = tp
+        if holds_fields:
+            named.extend(_field_types(tp))
+    return found
+
+
+def _field_types(cls: type[object]) -> list[object]:
+    """Those that can be evaluated; an object with another field cannot be stored for later."""
+    return [
+        held
+        for base in cls.__mro__
+        for held in annotationlib.get_annotations(
+            base, format=annotationlib.Format.FORWARDREF
+        ).values()
+    ]
 
 
 def _annotations(declared: Usecase[...]) -> dict[str, Any]:
