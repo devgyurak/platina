@@ -69,6 +69,8 @@ class Prepared:
     rows: Rows
     calls: list[Any]
     """What the use case noted: ``CALLS.append(...)``."""
+    others: Mapping[str, UsecaseRecord] = field(default_factory=dict[str, UsecaseRecord])
+    """The other use cases of the module, by function name."""
 
     def engine(
         self, run_id: RunId = RUN, settings: RunSettings = SETTINGS, jitter: float = 1.0
@@ -95,8 +97,11 @@ def prepared(source: str, bind: str, rows: Rows = ()) -> Prepared:
     bound: Bound = eval(f"run_act.bind({bind})", vars(module))
     name = bound_usecase(bound)
     assert name == f"{MODULE}.run_act"
-    record = seal_usecases(registry, entities)[name]
-    return Prepared(module, record, entities, bound_arguments(bound), rows, module.CALLS)
+    records = seal_usecases(registry, entities)
+    others = {full.rpartition(".")[2]: one for full, one in records.items() if full != name}
+    return Prepared(
+        module, records[name], entities, bound_arguments(bound), rows, module.CALLS, others
+    )
 
 
 ORDER_ROW: Final = (key(11), key(1), 7, 3, START.date(), None, 10)

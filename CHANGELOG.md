@@ -544,6 +544,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   `tools/syncgen.py` (`make sync-gen`, `make sync-check`). `session()` of a driver takes
   `max_wait`, a lost connection makes the pool replace its idle ones, and a cancelled load ends on
   the server too. New runtime dependency: anyio.
+- Every row of the type mapping is written and loaded by integration tests (#103). A loaded
+  `datetime` is in UTC. The driver sets the session settings that change how values are written
+  (`TimeZone`, `DateStyle`, `extra_float_digits`, `client_encoding`, ...) on each new connection, so
+  a server's or a role's own do not change what is loaded. A value that could not be stored or loaded
+  again is a `UsageError`: a moment outside years 1 to 9999 in UTC, a NUL or a lone surrogate in a
+  text, an `int` beyond a `float`. No custom psycopg adapter is needed; native enums wait for #25.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

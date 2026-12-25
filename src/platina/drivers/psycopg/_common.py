@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, LiteralString
+from typing import Any, Final, LiteralString
 
 import psycopg
 from psycopg import errors, pq
@@ -114,6 +114,19 @@ def any_fault_of(error: Exception) -> DatabaseFault:
         schema=None,
         cause=error.with_traceback(None),
     )
+
+
+SESSION_SETTINGS: Final = (
+    "SELECT set_config('TimeZone', 'UTC', false), set_config('DateStyle', 'ISO', false), "
+    "set_config('IntervalStyle', 'postgres', false), set_config('bytea_output', 'hex', false), "
+    "set_config('extra_float_digits', '1', false), set_config('client_encoding', 'UTF8', false), "
+    "set_config('array_nulls', 'on', false)"
+)
+"""Sent once on every new connection. A server, a database or a role can set each of these otherwise,
+and psycopg reads values as text: a ``float`` would lose digits without an error, a time near the end
+of the calendar would not load in another zone, and other styles do not load at all. A commit sends
+columns as arrays, and without ``array_nulls`` a ``None`` among texts is stored as the word NULL
+(#103)."""
 
 
 def connection_kwargs(adapters: AdaptersMap | None) -> dict[str, Any]:

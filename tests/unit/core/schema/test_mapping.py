@@ -30,7 +30,7 @@ on a non-``str`` and ``enum_as`` on a non-enum are ignored here (seal rejects th
 import dataclasses
 import enum
 import typing
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Any, Literal, NewType
 from uuid import UUID
@@ -462,6 +462,45 @@ def test_accepts_rejects_a_datetime_whose_tzinfo_breaks_utcoffset_without_raisin
     accepted = accepts(datetime, value)
     # then
     assert not accepted
+
+
+EAST = timezone(timedelta(hours=14))
+WEST = timezone(timedelta(hours=-8))
+
+
+@pytest.mark.parametrize(
+    ("cls", "value", "message"),
+    [
+        (datetime, datetime(9999, 12, 31, 20, tzinfo=WEST), "from year 1 to year 9999 in UTC"),
+        (datetime, datetime(1, 1, 1, tzinfo=EAST), "from year 1 to year 9999 in UTC"),
+        (float, 10**400, "not an int beyond its range"),
+        (str, "a\x00b", "NUL character"),
+        (str, "\udc80", "lone surrogate"),
+    ],
+)
+def test_a_value_that_the_database_cannot_give_back_is_refused(cls, value, message):
+    # when
+    accepted = accepts(cls, value)
+    # then
+    assert not accepted
+    assert message in mismatch_message(cls, value)
+    assert f"type {cls.__name__}" not in mismatch_hint(cls, value)
+
+
+@pytest.mark.parametrize(
+    ("cls", "value"),
+    [
+        (datetime, datetime(9999, 12, 31, 23, tzinfo=EAST)),
+        (datetime, datetime(1, 1, 1, tzinfo=WEST)),
+        (float, 10**300),
+        (str, "한글 😀"),
+    ],
+)
+def test_a_value_near_the_limits_is_accepted(cls, value):
+    # when
+    accepted = accepts(cls, value)
+    # then
+    assert accepted
 
 
 def test_accepts_rejects_a_date_for_a_datetime():
