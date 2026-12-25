@@ -64,3 +64,5 @@ jobs:
       - run: uv sync --locked
       - run: make db-up
       - run: make test-int
+      # What a user installs, in an empty environment: the wheel runs the quickstart (#30).
+      - run: make test-wheel

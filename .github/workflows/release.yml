@@ -70,8 +70,9 @@ jobs:
           uv version --frozen "$VERSION"
           git diff --exit-code -- uv.lock
       - run: uv build --no-sources
-      # Install each distribution into an empty environment, outside the checkout, and compare
-      # the installed metadata with the tag.
+      # Install each distribution into an empty environment, outside the checkout, compare the
+      # installed metadata with the tag and run the command. `import platina` needs a libpq, which
+      # the package does not bring (ADR-0013). CI runs the quickstart too (`make test-wheel`).
       - name: install the wheel and the sdist and check the version
         env:
           VERSION: ${{ steps.tag.outputs.version }}
@@ -83,7 +84,8 @@ jobs:
           print("platina", found, "from", platina.__file__)'
           for dist in "dist/platina-$VERSION-py3-none-any.whl" "dist/platina-$VERSION.tar.gz"; do
             (cd "$RUNNER_TEMP" && uv run --isolated --no-project --with "$GITHUB_WORKSPACE/$dist" \
-              python -c "$check")
+              --with "psycopg[binary]" \
+              sh -c 'python -c "$0" && platina internal-schema print > /dev/null' "$check")
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

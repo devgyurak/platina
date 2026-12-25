@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=9839788dda33 translation-sha256=70225c7eeee1 -->
+<!-- i18n: source=README.md source-sha256=b2d04231e9c1 translation-sha256=bf71dde000f0 -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -46,6 +46,21 @@ Alembic 왕복([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alemb
 - 저장소 개발 방식(코딩 에이전트 + 사람 메인테이너):
   [`docs/workflow.md`](docs/workflow.md) (한국어: [`workflow-KO.md`](docs/workflow-KO.md))
 
+## 빠른 시작
+
+[`examples/quickstart.py`](examples/quickstart.py)는 엔티티 하나와 유스케이스 둘을 담은 파일 하나다.
+주문을 넣고, 같은 요청이 두 번 와도 한 번만 결제한다. Python 3.14.1+와 PostgreSQL이
+필요하다. 첫 릴리스 전까지는 체크아웃에서 설치한다.
+
+```bash
+git clone https://github.com/devgyurak/platina
+cd platina/examples
+pip install "psycopg[binary]" ..             # psycopg[binary] 대신 시스템 libpq도 된다
+export DATABASE_URL=postgresql://user:password@localhost:5432/database
+platina internal-schema apply --dsn "$DATABASE_URL"
+python quickstart.py
+```
+
 ## 개발
 
 [uv](https://docs.astral.sh/uv/)가 필요하고, 통합 테스트에는 Docker, free-threaded 테스트에는 시스템 libpq가 필요하다.
@@ -54,7 +69,8 @@ Alembic 왕복([`docs/spikes/0004-alembic-round-trip.md`](docs/spikes/0004-alemb
 uv sync              # 의존성 (libpq는 `binary` 그룹의 psycopg-binary에서)
 make check           # 빠른 게이트: lint, pyright + mypy, 가드, 단위·타입 테스트
 make db-up           # PostgreSQL 18, localhost:26432
-make check-all       # 전부: + free-threaded 단위 테스트, 통합 테스트
+make check-all       # 전부: + free-threaded 단위 테스트, 통합 테스트, wheel
+make test-wheel      # 빌드한 wheel만 설치해 예제를 실행
 make test-unit-ft    # free-threaded CPython 3.14t에서 단위 테스트
 make help            # 전체 타깃
 ```

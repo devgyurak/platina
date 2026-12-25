@@ -86,7 +86,7 @@ are tags on `main`: pushing `vX.Y.ZrcN` publishes a release candidate to TestPyP
 release to PyPI with a GitHub Release from its `CHANGELOG.md` section (`release.yml`, the version
 comes from the tag; any other `v*` tag fails). CI (`ci.yml`) runs on every pull request and on pushes to `develop`
 and `main`: `make check` on 3.14.1 (the lowest supported release, [ADR-0015](adr/0015-python-3-14-1-floor.md)) and 3.15, the unit tests on free-threaded 3.14t
-(`make test-unit-ft`), and the integration tests. Commit/PR titles use one prefix: `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the
+(`make test-unit-ft`), the integration tests and the installed wheel (`make test-wheel`). Commit/PR titles use one prefix: `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the
 `commit` skill).
 
 ## 3. Sub-agents
@@ -120,6 +120,7 @@ repository files.
 | Generated sync modules (`sync_.py` of the runners and the psycopg driver) out of date | `tools/syncgen.py --check` | `make sync-check`, pre-commit, CI |
 | Agent config drift | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
 | Database semantics | pytest on real PostgreSQL | `make test-int`, CI |
+| The package a user installs | `tools/wheel_check.py`: the wheel alone runs `examples/quickstart.py` | `make test-wheel`, CI |
 | Thread safety on free-threaded CPython: unit tests on 3.14t, each on 8 threads (pytest-run-parallel), failing when the GIL is on before or after the run, a test ran on one thread without `thread_unsafe(reason=...)`, a warning was recorded, ADR-0002's counter test did not pass, or an unsafe `n += 1` control counter showed no race | `tools/freethreaded.py` | `make test-unit-ft`, CI |
 | Branch flow | GitHub rulesets + `branch-policy.yml` + `CODEOWNERS` | every push / PR to `develop` and `main` |
 | Release matches its tag: `vX.Y.Z` / `vX.Y.ZrcN` only, a final release's `CHANGELOG.md` section present (`tools/release.py`); the tagged commit on `main`, the built version equal to the tag (workflow steps) | `release.yml` | every pushed `v*` tag |
@@ -191,7 +192,7 @@ milestones and labels only when the maintainer asks.
 (release candidates too), writes the tag's version with `uv version --frozen` (the
 `pyproject.toml` `version` stays a placeholder, `uv.lock` is untouched), runs `uv build`, installs
 the wheel and the sdist into empty environments and compares `importlib.metadata.version` with
-the tag. Then `vX.Y.ZrcN` is published to TestPyPI (environment `testpypi`) and `vX.Y.Z` to PyPI
+the tag; each also has to run `platina internal-schema print`, next to `psycopg[binary]`. Then `vX.Y.ZrcN` is published to TestPyPI (environment `testpypi`) and `vX.Y.Z` to PyPI
 (environment `pypi`) by trusted publishing with PEP 740 attestations (`astral-sh/attest-action`,
 because `uv publish` uploads attestations but does not create them); only the publish jobs get
 `id-token: write`. A final tag then gets a GitHub Release with the `## [X.Y.Z]` section of
