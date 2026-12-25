@@ -49,6 +49,21 @@ and the Alembic round trip
 - How the repository is developed (coding agents + a human maintainer):
   [`docs/workflow.md`](docs/workflow.md)
 
+## Quickstart
+
+[`examples/quickstart.py`](examples/quickstart.py) is one file with an entity and two use cases. It
+places an order, pays it once although the request comes twice, and needs Python 3.14.1+ and a
+PostgreSQL. Until the first release, install from a checkout:
+
+```bash
+git clone https://github.com/devgyurak/platina
+cd platina/examples
+pip install "psycopg[binary]" ..             # or a system libpq instead of psycopg[binary]
+export DATABASE_URL=postgresql://user:password@localhost:5432/database
+platina internal-schema apply --dsn "$DATABASE_URL"
+python quickstart.py
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and, for integration tests, Docker; the free-threaded tests need a system libpq.
@@ -57,7 +72,8 @@ Requires [uv](https://docs.astral.sh/uv/) and, for integration tests, Docker; th
 uv sync              # dependencies (libpq from psycopg-binary, the `binary` group)
 make check           # fast gate: lint, pyright + mypy, guards, unit and type tests
 make db-up           # PostgreSQL 18 on localhost:26432
-make check-all       # everything: + free-threaded unit tests and integration tests
+make check-all       # everything: + free-threaded unit tests, integration tests, the wheel
+make test-wheel      # the built wheel, installed alone, runs the quickstart
 make test-unit-ft    # unit tests on free-threaded CPython 3.14t
 make help            # all targets
 ```

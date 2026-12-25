@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=71519485e3cc translation-sha256=33e193fc76ca -->
+<!-- i18n: source=docs/workflow.md source-sha256=1a52db2c4298 translation-sha256=5606316179af -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -81,7 +81,7 @@ pyright·mypy에서의 타입 표면, SSI 거짓 충돌, Alembic 왕복, 유스�
 `CHANGELOG.md`의 해당 절로 GitHub Release가 만들어진다(`release.yml`, 버전은 태그에서 나오며 그 밖의
 `v*` 태그는 실패한다).
 CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돈다: 3.14.1(지원하는 가장 낮은 릴리스, [ADR-0015](adr/0015-python-3-14-1-floor.md))·3.15의 `make check`,
-free-threaded 3.14t의 단위 테스트(`make test-unit-ft`), 통합 테스트. 커밋·PR 제목은 접두어 하나를 쓴다:
+free-threaded 3.14t의 단위 테스트(`make test-unit-ft`), 통합 테스트, 설치한 wheel(`make test-wheel`). 커밋·PR 제목은 접두어 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
 
 ## 3. 서브에이전트
@@ -115,6 +115,7 @@ free-threaded 3.14t의 단위 테스트(`make test-unit-ft`), 통합 테스트. 
 | 생성된 동기 모듈(실행기와 psycopg 드라이버의 `sync_.py`)이 낡음 | `tools/syncgen.py --check` | `make sync-check`, pre-commit, CI |
 | 에이전트 설정 어긋남 | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
 | DB 의미 | 실제 PostgreSQL 위의 pytest | `make test-int`, CI |
+| 사용자가 설치하는 패키지 | `tools/wheel_check.py`: wheel만 설치한 환경에서 `examples/quickstart.py` 실행 | `make test-wheel`, CI |
 | free-threaded CPython에서의 스레드 안전성: 3.14t에서 단위 테스트를 테스트마다 8개 스레드로 실행(pytest-run-parallel), 실행 전후에 GIL이 켜져 있거나, `thread_unsafe(reason=...)` 없이 한 스레드로 돈 테스트가 있거나, 경고가 기록됐거나, ADR-0002의 카운터 테스트가 통과하지 않았거나, 안전하지 않은 `n += 1` 대조 카운터에서 경합이 보이지 않으면 실패 | `tools/freethreaded.py` | `make test-unit-ft`, CI |
 | 브랜치 흐름 | GitHub 룰셋 + `branch-policy.yml` + `CODEOWNERS` | `develop`·`main`으로의 모든 푸시·PR |
 | 릴리스가 태그와 맞음: `vX.Y.Z` / `vX.Y.ZrcN`만, 정식 릴리스의 `CHANGELOG.md` 절이 있음(`tools/release.py`), 태그가 가리키는 커밋이 `main`에 있음, 빌드한 버전이 태그와 같음(워크플로 단계) | `release.yml` | 푸시된 모든 `v*` 태그 |
@@ -179,7 +180,7 @@ uv run python -m tools.guards --changed
 태그를 검사하고(`vX.Y.Z`와 `vX.Y.ZrcN`만), 태그가 가리키는 커밋이 `main`에 있는지 검사하며(릴리스
 후보도 마찬가지), `uv version --frozen`으로 태그의 버전을 쓰고(`pyproject.toml`의 `version`은
 자리표시자로 남고 `uv.lock`은 건드리지 않는다), `uv build`를 돌린 뒤 wheel과 sdist를 빈 환경에
-설치해 `importlib.metadata.version`을 태그와 비교한다. 그다음 `vX.Y.ZrcN`은 TestPyPI(environment
+설치해 `importlib.metadata.version`을 태그와 비교하고, `psycopg[binary]`와 함께 설치한 각각으로 `platina internal-schema print`도 실행한다. 그다음 `vX.Y.ZrcN`은 TestPyPI(environment
 `testpypi`)에, `vX.Y.Z`는 PyPI(environment `pypi`)에 trusted publishing과 PEP 740 attestation으로
 게시된다(`uv publish`는 attestation을 올리기만 하고 만들지는 않으므로 `astral-sh/attest-action`을
 쓴다). `id-token: write`는 게시 잡에만 있다. 정식 태그는 그 뒤 `CHANGELOG.md`의 `## [X.Y.Z]` 절과

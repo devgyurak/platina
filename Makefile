@@ -83,10 +83,14 @@ test-types: ## Type tests: tests/typing/pass_* and fail_* under pyright AND mypy
 test-int: ## Integration tests on real PostgreSQL (needs db-up)
 	uv run pytest tests/integration -n $(INT_WORKERS) $(PYTEST_ARGS)
 
+.PHONY: test-wheel
+test-wheel: ## Build the wheel, install it alone and run examples/quickstart.py with it (needs db-up)
+	uv run python -m tools.wheel_check
+
 test: test-unit test-types test-int ## Unit + type + integration tests
 
 # ------------------------------------------------------------------ gates
 .PHONY: check check-all
 check: lint typecheck guard agents-check sync-check test-unit test-types ## Fast gate (no DB)
 
-check-all: check test-unit-ft test-int ## Full gate: + free-threaded unit tests, integration (needs db-up)
+check-all: check test-unit-ft test-int test-wheel ## Full gate: + free-threaded unit tests, integration, the wheel (needs db-up)

@@ -7,7 +7,7 @@ requires-python = ">=3.14.1"  # the lowest release CI tests (ADR-0015)
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 2 - Pre-Alpha",
     "Framework :: AnyIO",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.14",
@@ -73,6 +73,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tools/**" = ["T20"]
 "spikes/**" = ["T20"]
+"examples/**" = ["T20"]
 
 # --------------------------------------------------------------------------- types
 # `make typecheck`: pyright (strict on src) + mypy --strict on src. `make test-types`:
@@ -83,7 +84,7 @@ ignore = [
 # checked when passed explicitly, with the `strict` setting of their path.
 [tool.pyright]
 pythonVersion = "3.14"
-include = ["src", "tools", "tests/unit", "tests/support", "tests/integration"]
+include = ["src", "tools", "examples", "tests/unit", "tests/support", "tests/integration"]
 strict = ["src", "tests/typing", "spikes"]
 
 [tool.mypy]
