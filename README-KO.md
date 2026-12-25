@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=173bd026d8a5 translation-sha256=03bf1ecf1f67 -->
+<!-- i18n: source=README.md source-sha256=5a5cdffe4b07 translation-sha256=f2914e3cb8ea -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -33,7 +33,7 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 재시도를 포함한 SERIALIZABLE, 비동기와 동기를 모두 지원한다([`tests/market`](tests/market/)이 작은 예제
 애플리케이션이다). 첫 실행 전에 `platina internal-schema apply --dsn ...`으로 Platina가
 쓰는 내부 테이블을 만든다. 엔티티 테이블의 마이그레이션은 `platina migrate`(추가 설치 `platina[migrate]`)가
-쓰고 적용한다. 이벤트는 실행의 변경과 함께 저장되고, inline 프로젝션이 읽기 모델을 갱신한다. 쿼리와 이벤트 소비자는 아직 없다. 문법은 설계 문서의 것이며 아직 바뀔 수 있다. Platina는 `anyio`와, libpq를
+쓰고 적용한다. 이벤트는 실행의 변경과 함께 저장되고, inline 프로젝션이 읽기 모델을 갱신한다. `app.query`는 Python이나 SQL로 쓴 쿼리를 실행하고, `platina gen`은 `.sql` 파일로 타입 붙은 함수를 만든다. 이벤트 소비자는 아직 없다. 문법은 설계 문서의 것이며 아직 바뀔 수 있다. Platina는 `anyio`와, libpq를
 번들하지 않은 `psycopg[pool]`에 의존한다. 그 옆에 `psycopg[binary]`를 설치하거나 시스템
 libpq 14+를 둔다([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). 실험은
 [`docs/spikes/`](docs/spikes/)에 있고, 그중에는 타입 표면([`docs/spikes/0001-type-surface.md`](docs/spikes/0001-type-surface.md)),

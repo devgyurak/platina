@@ -1,6 +1,7 @@
 """The configuration of an ``App``: its connection pool and the defaults of its runs (design 4.1)."""
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Final
 
 from platina.core.engine.run import RunSettings
@@ -57,3 +58,9 @@ def settings_of(defaults: TxDefaults, stated: RunOptions, timeout: str | None, /
         retry=stated.retry or defaults.retry,
         budget=call.timeout or stated.timeout or own.timeout,
     )
+
+
+def query_budget(defaults: TxDefaults, timeout: str | None, /) -> timedelta | None:
+    """The budget of a query: ``timeout`` of the call, then the app's."""
+    call = run_options(None, None, timeout)
+    return call.timeout or run_options(None, None, defaults.timeout).timeout

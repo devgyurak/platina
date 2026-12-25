@@ -1,5 +1,6 @@
 """``platina internal-schema print | apply | version`` (#63), ``platina expire-runs`` (#22),
-``platina expire-events`` (#23) and ``platina migrate new | up | down | status`` (#25)."""
+``platina expire-events`` (#23), ``platina migrate new | up | down | status`` (#25) and ``platina
+gen`` (#24)."""
 
 import argparse
 import sys
@@ -8,7 +9,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from platina.cli.project import project
+from platina.cli.project import Project, project
+from platina.codegen import check, generate, placeholders
 from platina.core.errors import PlatinaError, UsageError
 from platina.migrate import (
     apply_internal_schema,
@@ -19,6 +21,8 @@ from platina.migrate import (
 from platina.sql.dialects.postgresql.internal import BEGIN, VERSION, grants, internal_schema
 
 if TYPE_CHECKING:
+    from platina.app import App
+    from platina.core.schema.entities import EntityMap
     from platina.migrate.commands import Migrations
 
 
@@ -28,7 +32,7 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     try:
         sys.stdout.write(_COMMANDS[options.command](options))
     except PlatinaError as error:
-        sys.stderr.write(f"{error}\n")
+        sys.stderr.write("\n".join([str(error), *getattr(error, "__notes__", ())]) + "\n")
         return 1
     return 0
 
@@ -80,20 +84,46 @@ def _status(options: argparse.Namespace) -> str:
     return f"the database is at {_migrations(options).current()}\n"
 
 
+def _gen(options: argparse.Namespace) -> str:
+    found = project(Path.cwd())
+    app, entities = _declared(found)
+    if options.check:
+        return check(app.modules, entities)
+    if options.existing or found.migrations is None:
+        return generate(app.modules, entities, options.dsn)
+    try:
+        from platina.migrate.scratch import migrated_database
+    except ModuleNotFoundError as error:
+        raise _needs(error) from error
+    with migrated_database(options.dsn, entities, found.migrations) as scratch:
+        return generate(app.modules, entities, scratch)
+
+
+def _declared(found: Project) -> tuple[App, EntityMap]:
+    """The app and what it declares. A module of ``platina gen`` may be missing or older than the
+    code that imports it: its tables come from the migrations, and those from the declarations."""
+    with placeholders():
+        app = found.load()
+        return app, app.seal().entities
+
+
+def _needs(error: ModuleNotFoundError) -> UsageError:
+    return UsageError(f"the migrations need {error.name}", hint="install `platina[migrate]`")
+
+
 def _migrations(options: argparse.Namespace) -> Migrations:
     try:
         from platina.migrate.commands import Migrations
     except ModuleNotFoundError as error:
-        raise UsageError(
-            f"platina migrate needs {error.name}", hint="install `platina[migrate]`"
-        ) from error
+        raise _needs(error) from error
     found = project(Path.cwd())
     if found.migrations is None:
         raise UsageError(
             "the project has no folder for migrations",
             hint='add `migrations = "migrations"` under [tool.platina] in pyproject.toml',
         )
-    return Migrations(found.load().seal().entities, found.migrations, options.dsn)
+    _, entities = _declared(found)
+    return Migrations(entities, found.migrations, options.dsn)
 
 
 _COMMANDS = {
@@ -106,6 +136,7 @@ _COMMANDS = {
     "version": _version,
     "expire-runs": _expire,
     "expire-events": _expire_events,
+    "gen": _gen,
 }
 
 
@@ -149,7 +180,20 @@ def _parser() -> argparse.ArgumentParser:
     downgrading = migrating.add_parser("down", help="take migrations back")
     downgrading.add_argument("revision", help="the one to go back to; -1 takes the last one back")
     status = migrating.add_parser("status", help="say which migration the database is at")
-    for one in (applying, showing, expiring, forgetting, writing, upgrading, downgrading, status):
+    generating = groups.add_parser(
+        "gen", help="write typed functions from the .sql files in the app's `queries` folders"
+    )
+    generating.add_argument(
+        "--check", action="store_true", help="write nothing and fail if one is out of date"
+    )
+    generating.add_argument(
+        "--existing",
+        action="store_true",
+        help="take the tables from the database as it is; without it, a project with migrations "
+        "gets them from a new database on the same server, which is dropped again",
+    )
+    migrating_too = (writing, upgrading, downgrading, status)
+    for one in (applying, showing, expiring, forgetting, generating, *migrating_too):
         one.add_argument(
             "--dsn",
             default="",

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=bb22c137b5e9 translation-sha256=f28a54ffa70c -->
+<!-- i18n: source=docs/design/design.md source-sha256=e56a8dbff41f translation-sha256=72cc9444519c -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -152,7 +152,7 @@ N+1, `MissingGreenlet`, expire 사고, 흐릿한 레이어 경계, DB 없이 테
 ### 3.3 Query (읽기) 경로
 - TypedSQL: `.sql` 파일 → 코드젠 → 타입 붙은 함수
 - t-string 즉석 쿼리: `t"SELECT … WHERE id = {x}"` → DTO 매핑 (컬럼 런타임 검증)
-- 추적 없는 조회 전용 모드, READ COMMITTED (레플리카 라우팅 가능)
+- 추적 없는 `READ ONLY` 트랜잭션, READ COMMITTED(레플리카 라우팅 가능), 재시도 없음([ADR-0019](../adr/0019-query-path-and-generated-queries.md))
 - 결과는 읽기 전용 Row / DTO. `.set()` 가능한 `Snapshot`은 유스케이스 로드로만 획득 → **CQRS를 타입으로 강제**
 
 ### 3.4 CQRS / 프로젝션
@@ -231,7 +231,7 @@ app.seal()   # 로드 계획·모듈 경계·불변식·프로젝션 키·DTO �
 - **적은 이름이 뜻하는 것**(#21): 모듈은 그 모듈 자신이고, 패키지는 자신과 그 아래의 모든 모듈이다. 이름 순서로 읽으며 `__main__`은 뺀다. `seal()`이 전부 import한다. import할 수 없는 모듈이 있으면 그 이름을 담은 `SealError`다. 앱이 import하지 말아야 할 모듈(테스트)을 담은 패키지는 모듈 단위로 적는다. 일부를 빼는 옵션은 없다. `__init__.py`가 없는 디렉터리는 패키지 아래의 모듈이 아니다. 아무도 적지 않은 모듈의 엔티티, 값, 유스케이스는 앱의 일부가 아니다. 그것을 가리키는 선언은 `SealError`이고, 그런 유스케이스를 실행하거나 그런 엔티티를 쓰면 `UsageError`다.
 - **`seal()`은 기동할 때 한 번 부른다**(#21): seal하지 않은 앱의 `run`은 `UsageError`다. 잘못을 첫 요청이 아니라 앱이 뜰 때 찾기 위해서다. 다시 부르면 같은 `SealedRegistry`를 준다. `seal()`이 import하는 모듈이 다시 `seal()`을 부르면 `SealError`다. 다른 스레드에서 부르면 먼저 부른 쪽을 최대 60초 기다리고, 그래도 끝나지 않으면 지금 import 중인 모듈을 알려 주는 `SealError`가 난다.
 - **커넥션**(#21): `run`과 `run_sync`는 풀을 하나씩 가지며, 첫 실행이 연다. 커넥션을 기다리는 시간은 그 실행의 예산에 든다. `await app.aclose()`는 둘 다 닫고 `app.close()`는 `run_sync`의 것을 닫는다. `async with app:`과 `with app:`도 블록 끝에서, 취소로 끝날 때도, 같은 일을 한다. `run`의 풀은 그것을 연 이벤트 루프의 것이고 그 루프가 끝날 때 닫히므로, 다음 루프에서 앱을 다시 실행할 수 있다. (`asyncio.run`과 달리 태스크를 취소하지 않고 닫은 루프는 커넥션을 가비지 컬렉터에 남긴다.) 같은 시각에 다른 루프에서 실행하면 `UsageError`다. 실행은 커넥션을 최대 30초 기다리고, 예산이 더 짧으면 예산만큼 기다린다. 에러는 마지막 접속 시도가 실패한 이유를 알려 준다. fork된 프로세스는 자기 커넥션을 새로 연다. 그래서 gunicorn 같은 서버가 워커를 fork하기 전에 앱을 seal해도, 이미 사용했어도 괜찮다. `run`에 준 `timeout=`이 유스케이스의 것보다, 유스케이스의 것이 `TxDefaults`보다 앞선다.
-- `replicas=`는 쿼리 경로(#24)와 함께 온다. `app.query`와 `app.read`도 그렇다. 그 전에는 실행할 쿼리 서술이 없다.
+- `replicas=`는 레플리카 지원(#34)과 함께 온다. 쿼리의 `after=`도 그렇다. 그 전까지 모든 쿼리는 `dsn`에서 실행된다.
 
 ### 4.2 엔티티, 값 객체, 이벤트
 
@@ -370,6 +370,7 @@ orders, wallets = OrderRepo(), WalletRepo()
 - **요청 사이 낙관적 락**: `Order.ref(id, expected_version=v)`로 넘기면, 로드한 버전이 다를 때 `VersionMismatch`다. 편집 화면을 열 때 받은 버전을 저장 요청에 실어 보내는 패턴(HTTP `If-Match`)이다.
 - Finder 인자는 컬럼 타입으로 검사되고, 호출할 때도 검사한다. 키워드 문자열이 없다. `Repository[Order]`의 Finder는 `Order`의 컬럼으로 만들어야 하고, 다른 엔티티의 컬럼은 Finder를 읽는 곳에서 타입 에러이고(ADR-0004), 클래스를 만들 때 `UsageError`다(#11). 리포지토리는 엔티티 하나를 지정한다(`Repository[Order]`). ref의 에러 메시지에는 ref의 컬럼만 나오고 값은 나오지 않는다. 클래스는 엔티티의 컬럼 하나면 무엇이든 받는다. Finder가 한 행을 찾도록, 그 컬럼이 기본 키이거나 `unique=True`로 선언됐는지는 seal이 검사한다(#14). 사용자마다 지갑이 하나인 경우처럼 `fk(...)`도 `unique=True`를 받는다.
 - **쿼리는 자신이 select하거나 join한 엔티티만 참조할 수 있다.** 그 밖의 엔티티 컬럼은 쿼리 서술을 만들 때 거부된다. 이는 타입으로 검사하지 않는다. 여러 엔티티의 컬럼을 받는 호출에서 pyright와 mypy가 소유자를 다르게 추론하기 때문이다(ADR-0004). seal에서도 잡을 수 있는지는 열린 질문이다(#52).
+- **`@query`가 반환하는 것**(#24, [ADR-0019](../adr/0019-query-path-and-generated-queries.md)): `Select[Dto]` 또는 `Query[Dto]`. `@dto`는 행의 클래스를 만들며, 고정된 키워드 전용 dataclass다. `select(Dto, 필드=컬럼, ...)`은 모든 필드를 적는다. `join`은 관계를 받으므로 조건은 선언된 것이고, 뒤의 `join`은 이미 join한 엔티티에서 시작할 수 있다. 한 쿼리에서 엔티티는 한 번씩만 읽고 집계는 `count(...)`뿐이다. 나머지는 SQL로 쓴다(§4.9). 필드와 맞지 않는 타입, 그룹에 없는 컬럼, outer join 뒤의 컬럼을 `None` 없는 필드에 담는 것은 서술을 만들 때 `UsageError`다.
 - **Repository는 선택이다.** 처음엔 유스케이스 시그니처에 `Load(...)`를 직접 쓰다가, 같은 로드가 반복되면 `Profile`로 옮긴다.
 - **모듈 경계**: Repository는 자기 모듈의 엔티티만 다룬다. `Module("billing", exposes=[orders.summaries])`로 공개한 조회만 다른 모듈에서 쓸 수 있다.
 
@@ -577,11 +578,13 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # 실행 �
 
 async with app.read(consistency="snapshot") as r:                    # REPEATABLE READ READ ONLY
     summary = await r.query(orders.summaries(user_id=uid))
-    stats   = await r.query(sql.order_stats(since=day))
+    stats   = await r.query(sql.order_stats(since=midnight))
 ```
 
 - 단일 조회는 READ COMMITTED(레플리카 가능), 여러 조회를 한 시점으로 묶을 때는 `app.read(consistency="snapshot")`.
 - `app.read(consistency="serializable")`는 `SERIALIZABLE READ ONLY DEFERRABLE`로 실행한다.
+- **모든 쿼리는 `READ ONLY`이고 한 번만 실행된다**(#24, [ADR-0019](../adr/0019-query-path-and-generated-queries.md)). 재시도가 없으므로 실패는 호출한 쪽이 다룬다. `query`의 `timeout=`은 `run`과 같은 예산이며 다 쓰면 `RunTimeout`이다. `read`의 `timeout=`은 블록이 시작될 때부터 블록 전체에 적용되는 하나의 예산이고, `"serializable"` 읽기가 기다리는 시간도 제한한다. 주지 않으면 `TxDefaults`의 값을 쓴다. 동기 형태는 `app.query_sync(...)`와 `with app.read_sync(...) as r:`이다.
+- `app.read`의 시점은 첫 쿼리의 시점이다. PostgreSQL이 거부한 쿼리가 나오면 블록은 끝난 것이며, 그 안에서 또 쿼리하면 `UsageError`다.
 
 #### 예외 처리
 
@@ -732,6 +735,7 @@ await app.run_batch(apply_interest)   # 청크마다 커밋, 체크포인트는 
 ```sql
 -- shop/billing/queries/order_stats.sql
 -- name: order_stats
+-- not null: day, orders
 SELECT date_trunc('day', created_at) AS day, count(*) AS orders, sum(total_amount) AS revenue
 FROM orders
 WHERE created_at >= :since
@@ -742,11 +746,17 @@ ORDER BY 1;
 ```python
 from shop.billing.generated import sql          # platina gen 결과 (저장소에 커밋됨)
 
-stats: list[sql.OrderStatsRow] = await app.query(sql.order_stats(since=date(2026, 11, 1)))
+stats: list[sql.OrderStatsRow] = await app.query(sql.order_stats(since=datetime(2026, 11, 1, tzinfo=UTC)))
 
 # 즉석 쿼리: t-string + DTO, 컬럼은 런타임에 검증
 rows = await app.query(raw(OrderSummary, t"SELECT id, number, total_amount AS total, 0 AS item_count FROM orders WHERE user_id = {uid}"))
 ```
+
+- **`platina gen`**(#24, [ADR-0019](../adr/0019-query-path-and-generated-queries.md))은 `<package>/queries/*.sql`에서 `<package>/generated/sql.py`를 만든다. 한 파일에 쿼리를 몇 개든 둘 수 있고 각 쿼리는 `-- name:` 아래에 온다. `:since`가 파라미터이며, 문자열·따옴표 붙은 이름·주석 안의 글자는 건드리지 않는다. 배열 슬라이스는 `a[low : high]`로 쓴다. `:high`처럼 붙이면 파라미터가 된다. 함수는 파라미터를 키워드로 받고, 클래스는 PostgreSQL이 알려준 타입에서 온다.
+- **`NULL`**: 어떤 결과가 `NULL`일 수 있는지 PostgreSQL은 알려주지 않는다. 그래서 `-- not null:`에 적지 않은 필드는 `T | None`이고, 적은 것은 실행할 때마다 검사한다. 파라미터는 `-- optional:`에 적은 것만 `None`을 받는다.
+- 엔티티 컬럼에서 온 결과는 엔티티가 정한 클래스를 갖는다(`Id[Order]`, enum). 타입 매핑에 클래스가 없는 타입(`jsonb`, `interval`, 결과로 나온 배열이나 데이터베이스의 enum)은 캐스트하라고 알려주는 오류다. 파라미터로는 데이터베이스의 enum이 `str`을 받는다.
+- **실행할 때마다 컬럼을 DTO와 비교한다.** `raw(...)`와 생성 함수가 같으며 이름, 타입, `NULL`을 본다. 맞지 않으면 그 컬럼을 짚는 `UsageError`다.
+- `raw(...)` 안의 값은 텍스트가 아니라 항상 파라미터이고, 그 클래스의 컬럼 타입으로 캐스트된다. 리스트, 튜플 등의 시퀀스는 배열이다(`= ANY({ids})`).
 
 ### 4.10 이벤트 소비: 프로젝션, then, process
 
@@ -1493,7 +1503,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 ### 8.5 도구·생태계
 
 **코드젠의 스키마 출처**
-- 결정: 엔티티 테이블은 Python 엔티티 정의가 정본. TypedSQL 타입 추론은 마이그레이션을 적용한 임시 PostgreSQL에서 prepared statement describe로 수행. **생성 코드는 저장소에 커밋**하고 CI에서는 `platina gen --check`로 최신성만 검사.
+- 결정: 엔티티 테이블은 Python 엔티티 정의가 정본. TypedSQL 타입 추론은 마이그레이션을 적용한 임시 데이터베이스에서 prepared statement describe로 수행. `platina gen`이 `--dsn`의 서버에 만들고 다시 지운다. `migrations`가 없는 프로젝트이거나 `--existing`을 주면 데이터베이스를 있는 그대로 쓴다([ADR-0019](../adr/0019-query-path-and-generated-queries.md)). **생성 코드는 저장소에 커밋**하고 CI에서는 `platina gen --check`로 최신성만 검사. 생성 모듈에 SQL과 그 SQL이 언급하는 선언된 테이블의 다이제스트, 그리고 모듈 본문의 다이제스트가 있어 데이터베이스가 필요 없다. 마이그레이션이 엔티티보다 뒤처져 있으면 `platina gen`은 오류를 낸다.
 - 근거: Prisma TypedSQL은 타입 생성 시 실행 중인 DB 연결이 필요하고, 무상태 CI에서 이 제약이 불편하다는 요구가 반복된다. sqlc도 정적 분석만으로는 복잡한 쿼리의 타입 추론에 한계가 있어 DB 기반 분석을 추가했다.
 
 **스키마 도구: SQLAlchemy Core + Alembic 혼합 (선택 extra)**
@@ -1611,7 +1621,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 - **Phase 1b - Events, queries and tooling**: inline 프로젝션과 outbox 로그(#23), Query 경로(TypedSQL, #24), 스키마 도구(선택 extra, #25, CLI #26), 테스트 키트(#27), §9.5 측정(#28), 테스트로서의 문서 예제(#29). 종료 조건: 도입 3단계(§6).
   - 1b에 함께 들어가는 것: 집합 로드 구현(#83, #59와 [ADR-0011](../adr/0011-row-set-loads.md)을 따름), #23 전에 outbox 로그의 정리 비용(#73), SSI 부하에서 `53200`의 분류(#74. 아무것도 막지 않으며, 그때까지는 재시도하지 않고 `DatabaseError`로 드러난다).
   - 1차의 스키마 도구([스파이크 0004](../spikes/0004-alembic-round-trip.md)): 왕복되는 것은 Alembic이 생성한다(생성, 컬럼 추가·삭제, 타입 변경, `version` 트리거). 제약·인덱스 이름 규칙은 1b에서, 첫 이름이 만들어지기 전에 정한다. Alembic이 보지 못하는 것은 shadow 스키마 카탈로그 diff가 보고한다. `platina migrate`를 쓰는 프로젝트에서는 `platina check`가 CI에서 이를 실행하며, Platina가 마이그레이션하지 않는 DB의 선언된 테이블도 검사할 수 있다. rename, 바뀐 CHECK나 부분 인덱스는 손으로 쓰는 마이그레이션이고 drift 보고가 이를 잡는다. 내부 테이블은 #63을 따른다([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): 전용 스키마의 버전 붙은 SQL, #72 이후에만 제공).
-  - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24).
+  - `platina gen`은 기존 DB를 스키마 소스로 받는다(#24, `--existing`).
 - **2차**: async 프로젝션, `then`·`@process`와 작업 파이프라인, 배치 유스케이스와 집합 변경(#33. 집합 단위 삭제와 `insert_all`은 [ADR-0010](../adr/0010-writes-beyond-set.md)를 따른다), 마이그레이션 충실도(rename, 파생 이름, CHECK·부분 인덱스 변경, #70), `platina pull`(#71). 1차에는 외부 세계와의 경계가 없다. 스파이크 0002의 유스케이스 넷에 필요한 `@process` 핸들러는 여기서 들어온다.
 - **이후**: MySQL·MariaDB 방언, saga 헬퍼, free-threaded 공식 지원, 사용자 정의 컬럼 타입의 공개 선언 API(#88), 숫자 타입이 다른 컬럼끼리 비교하기 위한 명시적 캐스트(#89)
 - `platina pull`이 들어오기 전까지 도입 0단계(§6)는 조회 경로뿐이고, 손으로 쓴 엔티티는 drift 검사로 기존 스키마와 대조한다. §6은 최종 상태를 설명한다.
@@ -1906,7 +1916,7 @@ ChangeSet
 
 - 선언은 아무것도 등록하지 않는다. seal 때 `app`이 `App(modules=[...])`의 모듈을 import하고, 그 모듈들이 정의한 선언(엔티티, 값, 이벤트, Repository, 유스케이스, `Module(...)` 선언)으로 불변 `Registry`를 만든다([ADR-0014](../adr/0014-explicit-registry.md)). seal의 순수 검사는 그것을 인자로 받는다.
 - `seal()`은 검증을 모두 통과하면 **불변 `SealedRegistry`**를 만든다. 레지스트리 밖의 클래스는 앱의 일부가 아니다. free-threaded 환경에서도 런타임에 공유되는 메타데이터에 락이 필요 없다.
-- seal 검증 단계: ① 엔티티·관계·제약 해석(지연 어노테이션 평가) → ② 로드 계획 해석·컴파일 → ③ 모듈 경계 → ④ 불변식과 집합 변경 충돌 → ⑤ DTO·`@query` 매핑 → ⑥ DB 카탈로그와의 drift 비교. 데이터베이스가 필요하므로 `seal()`은 실행하지 않고 `platina check`가 실행한다(#26). `platina migrate`를 쓰는 프로젝트의 CI에서는 필수, 코어만 설치한 경우에는 선택이다.
+- seal 검증 단계: ① 엔티티·관계·제약 해석(지연 어노테이션 평가) → ② 로드 계획 해석·컴파일 → ③ 모듈 경계 → ④ 불변식과 집합 변경 충돌 → ⑤ DTO 필드의 타입과 `@query` 메서드의 반환 어노테이션(쿼리의 컬럼은 서술을 만들 때, 그리고 실행할 때 데이터베이스와 비교해 검사한다) → ⑥ DB 카탈로그와의 drift 비교. 데이터베이스가 필요하므로 `seal()`은 실행하지 않고 `platina check`가 실행한다(#26). `platina migrate`를 쓰는 프로젝트의 CI에서는 필수, 코어만 설치한 경우에는 선택이다.
 - 단계가 있는 곳(ADR-0001, ADR-0012): 순수 검사(①, ③, ④, ⑤ 중 SQL이 필요 없는 부분)와 그것이 읽는 `Registry`는 `core/model`에 있다. `app`이 seal을 조립해 `SealedRegistry`를 만들고, `SealedRegistry`는 `app`에 있다. 로드 계획은 seal에서 정해지고, 계획의 SQL 텍스트는 처음 쓸 때 컴파일해 캐시한다(#21). seal이 검사하지 않은 잘못이 거기서 새로 나올 수 없기 때문이다. ⑥단계는 껍데기에서 돈다. 그 고정된 엔티티 메타데이터는 `core/schema`의 것이고 seal된 유스케이스 기록은 `core/plan`의 것이다. `outbox`, `migrate`, `codegen`은 `SealedRegistry`가 아니라 이 부분들을 받는다. 공개 이름은 `platina/__init__.py`가 `core`, `sql`, `app`에서만 재수출한다.
 
 ### 10.10 확장 지점: 명시적 플러그인
@@ -1962,7 +1972,7 @@ PlatinaError
 모든 예외는 메시지 외에 구조화된 필드(`usecase`, `entity`, `field`, `location`, `hint`, 그리고 추가 줄을 담는 `details`)를 가진다. CLI·IDE 연동이나 테스트 단언에서 문자열 파싱이 필요 없다. 필드의 타입, 생성자, 렌더링은 [ADR-0006](../adr/0006-exception-fields-and-rendering.md)이 정한다.
 
 - 메시지만 위치 인자이고, 필드는 키워드 전용이며 읽기 전용이다. `usecase: str | None`(유스케이스의 레지스트리 이름), `entity: type[object] | None`(엔티티 클래스), `field: str | None`(`entity` 기준 속성 경로, `"address.city"`), `location: SourceLocation | None`(`file`, `line`, `function`. `file`은 최상위 패키지 기준 경로이며 절대 경로가 아니다), `hint: str | None`(`Fix:`로 렌더링), 그리고 다섯 필드로 담을 수 없는 줄을 순서대로 담는 `details: tuple[tuple[str, str], ...]`.
-- 계층 밖에 내부 신호가 하나 있다. `platina.drivers.interface.SessionUnavailable`(연결을 얻을 수 없음: 풀이 닫힘, 시간 초과, 연결 거부)은 드라이버 fault를 담고 사용자에게 보이지 않는다. 드라이버나 세션을 여는 쪽(실행기, 풀을 여는 `App`)이 이를 `database_error(e.fault, usecase=...)`로 바꾼다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
+- 계층 밖에 내부 신호가 하나 있다. `platina.drivers.interface.SessionUnavailable`(연결을 얻을 수 없음: 풀이 닫힘, 시간 초과, 연결 거부)은 드라이버 fault를 담고 사용자에게 보이지 않는다. 드라이버나 세션을 여는 쪽(실행기, 풀을 여는 `App`)이 이를 `database_error(e.fault, usecase=...)`로 바꾼다([ADR-0013](../adr/0013-psycopg-driver-replies.md)). `platina.core.engine.reading.NoRows`는 사용자에게는 `UsageError`다(`app.query`에 준 문장이 행을 내지 않을 때). 이 클래스는 블록이 끝났다는 것을 리더에게만 알린다.
 - `DatabaseError`는 필수 `sqlstate: str | None`을 더 가진다(파이프라인 안에서 연결이 끊긴 경우처럼 SQLSTATE가 없는 드라이버 에러는 `None`). 원본 드라이버 예외는 필드가 아니라 `__cause__`다. `UniqueViolation`과 `CheckViolation`은 이 값을 고정하고(`"23505"`, `"23514"`) `sqlstate`를 받지 않는다. `ForeignKeyViolation`은 둘 중 하나를 받는다(`Literal["23503", "23001"]`). `platina.drivers.errors.database_error`가 드라이버의 fault와 실행기가 넘긴 유스케이스로 이들을 만들고, `Constraint:` / `Table:` 상세 줄을 붙이며, 키 값이 들어 있는 서버의 `DETAIL` 텍스트는 절대 넣지 않는다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - 모든 예외는 `pickle`, `copy`, `deepcopy`를 거쳐도 모든 필드를 유지한다(`PlatinaError`의 `__reduce__` 하나로).
 

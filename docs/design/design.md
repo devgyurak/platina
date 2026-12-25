@@ -152,7 +152,7 @@ These priorities are used in real decisions. Example: making SERIALIZABLE the de
 ### 3.3 Query (read) path
 - TypedSQL: `.sql` file → codegen → typed function
 - Ad hoc t-string queries: `t"SELECT … WHERE id = {x}"` → DTO mapping (columns validated at runtime)
-- Read-only mode without tracking, READ COMMITTED (replica routing possible)
+- `READ ONLY` transactions without tracking, READ COMMITTED (replica routing possible), not retried ([ADR-0019](../adr/0019-query-path-and-generated-queries.md))
 - Results are read-only Rows / DTOs. A `Snapshot` that supports `.set()` can only be obtained through a use case load → **CQRS enforced by types**
 
 ### 3.4 CQRS / projections
@@ -231,7 +231,7 @@ app.seal()   # validates load plans, module boundaries, invariants, projection k
 - **What a listed name stands for** (#21): a module stands for itself; a package for itself and every module under it, in the order of their names, except `__main__`. `seal()` imports them all. One that cannot be imported is a `SealError` naming it, and a package that holds modules the app should not import (tests) is listed module by module: there is no option to leave some out. A directory without an `__init__.py` is not a module under the package. An entity, a value or a use case of a module nobody listed is not part of the app: a declaration that names it is a `SealError`, running such a use case or writing such an entity a `UsageError`.
 - **`seal()` is called once, at startup** (#21): `run` on an app that is not sealed is a `UsageError`, so that a mistake is found when the app starts and not by its first request. A second call gives the same `SealedRegistry`. One from a module that `seal()` is importing is a `SealError`. One from another thread waits at most 60 seconds for the first and is then a `SealError` that names the module being imported.
 - **Connections** (#21): `run` and `run_sync` have a pool each, opened by the first run, whose wait for a connection is part of its own budget. `await app.aclose()` closes both and `app.close()` that of `run_sync`; `async with app:` and `with app:` do the same at the end of the block, also when a cancellation ends it. The pool of `run` belongs to the event loop that opened it, and is closed when that loop ends, so the next loop may run the app again. (A loop that is closed without cancelling its tasks, unlike `asyncio.run`, leaves the connections to the garbage collector.) A run in another loop at the same time is a `UsageError`. A run waits at most 30 seconds for a connection, or as long as its budget lasts if that is shorter; the error says why the last attempt to connect failed. A process that was forked opens connections of its own: an app can be sealed, and even used, before a server such as gunicorn forks its workers. A `timeout=` given to `run` goes before the use case's own, and that before `TxDefaults`.
-- `replicas=` arrives with the query path (#24), as do `app.query` and `app.read`: before it there is no description of a query to run.
+- `replicas=` arrives with the replicas (#34), as does `after=` of a query. Until then every query runs on `dsn`.
 
 ### 4.2 Entities, value objects, events
 
@@ -370,6 +370,7 @@ orders, wallets = OrderRepo(), WalletRepo()
 - **Optimistic locking across requests**: if you pass `Order.ref(id, expected_version=v)`, a different loaded version raises `VersionMismatch`. This is the pattern of sending the version received when opening an edit screen along with the save request (HTTP `If-Match`).
 - Finder arguments are checked against the column type, at the call too. There are no keyword strings. A Finder of `Repository[Order]` must be built on a column of `Order`; another entity's column is a type error where the Finder is read (ADR-0004) and a `UsageError` when the class is created (#11). A repository names exactly one entity, `Repository[Order]`; the error of a ref names the ref's column, never its value. The class takes any single column of the entity; seal checks that it is the primary key or declared `unique=True`, so that the Finder finds one row (#14). `fk(...)` takes `unique=True` too, for a wallet per user.
 - **A query may reference only the entities it selects from or joins.** A column of any other entity is rejected when the query description is built. This is not checked by types: in a call that receives columns of several entities, pyright and mypy infer the owner differently (ADR-0004); whether seal can also catch it is open (#52).
+- **What a `@query` returns** (#24, [ADR-0019](../adr/0019-query-path-and-generated-queries.md)): a `Select[Dto]` or a `Query[Dto]`. `@dto` makes the class of the rows, a frozen keyword-only dataclass. `select(Dto, field=column, ...)` names every field; `join` takes a relation, so the condition is the declared one, and a later `join` can start from an entity already joined. Each entity is read once per query, and `count(...)` is the only aggregate: the rest is SQL (§4.9). A type that does not fit its field, a column that is not grouped, and a field without `None` for a column behind an outer join are `UsageError`s when the description is built.
 - **Repository is optional.** Start by writing `Load(...)` directly in the use case signature, and move it to a `Profile` once the same load repeats.
 - **Module boundary**: a Repository handles only the entities of its own module. Only queries published with `Module("billing", exposes=[orders.summaries])` can be used from other modules.
 
@@ -577,11 +578,13 @@ rows = await app.query(orders.summaries(user_id=uid), after=token)   # run optio
 
 async with app.read(consistency="snapshot") as r:                    # REPEATABLE READ READ ONLY
     summary = await r.query(orders.summaries(user_id=uid))
-    stats   = await r.query(sql.order_stats(since=day))
+    stats   = await r.query(sql.order_stats(since=midnight))
 ```
 
 - A single query is READ COMMITTED (replica possible); to bind several queries to one point in time, use `app.read(consistency="snapshot")`.
 - `app.read(consistency="serializable")` runs as `SERIALIZABLE READ ONLY DEFERRABLE`.
+- **Every query is `READ ONLY` and runs once** (#24, [ADR-0019](../adr/0019-query-path-and-generated-queries.md)): there is no retry, so a failure is the caller's. `timeout=` of `query` is a budget as for `run` and ends in a `RunTimeout`; that of `read` is one budget for the whole block, from its beginning, and also limits the wait of a `"serializable"` read; without one, `TxDefaults` has it. `app.query_sync(...)` and `with app.read_sync(...) as r:` are the sync forms.
+- The moment of an `app.read` is that of its first query. After a query that PostgreSQL refused the block is over, and another query in it is a `UsageError`.
 
 #### Exception handling
 
@@ -732,6 +735,7 @@ await app.run_batch(apply_interest)   # commit per chunk, checkpoint written in 
 ```sql
 -- shop/billing/queries/order_stats.sql
 -- name: order_stats
+-- not null: day, orders
 SELECT date_trunc('day', created_at) AS day, count(*) AS orders, sum(total_amount) AS revenue
 FROM orders
 WHERE created_at >= :since
@@ -742,11 +746,17 @@ ORDER BY 1;
 ```python
 from shop.billing.generated import sql          # output of platina gen (committed to the repository)
 
-stats: list[sql.OrderStatsRow] = await app.query(sql.order_stats(since=date(2026, 11, 1)))
+stats: list[sql.OrderStatsRow] = await app.query(sql.order_stats(since=datetime(2026, 11, 1, tzinfo=UTC)))
 
 # Ad hoc query: t-string + DTO, columns validated at runtime
 rows = await app.query(raw(OrderSummary, t"SELECT id, number, total_amount AS total, 0 AS item_count FROM orders WHERE user_id = {uid}"))
 ```
+
+- **`platina gen`** (#24, [ADR-0019](../adr/0019-query-path-and-generated-queries.md)) writes `<package>/generated/sql.py` from `<package>/queries/*.sql`. A file holds any number of queries, each under its `-- name:`; `:since` is a parameter, and text in strings, quoted names and comments is left alone. In a slice, write `a[low : high]`: `:high` would be a parameter. The function takes its parameters by keyword, with the class PostgreSQL gives them.
+- **`NULL`**: PostgreSQL does not say which results can be `NULL`, so a field is `T | None` unless `-- not null:` names it, and that is checked at every run. A parameter takes `None` only where `-- optional:` names it.
+- A result that is a column of an entity has the entity's class for it (`Id[Order]`, an enum). A type without a class in the type mapping (`jsonb`, `interval`, an array or an enum of the database as a result) is an error that says to cast it. An enum of the database takes a `str` as a parameter.
+- **The columns are compared with the DTO at every run**, for `raw(...)` and generated functions alike: the names, the types and `NULL`. A misfit is a `UsageError` that names the column.
+- A value in `raw(...)` is a parameter, never text, and is cast to the column type of its class. A list, a tuple or another sequence is an array: `= ANY({ids})`.
 
 ### 4.10 Event consumption: projections, then, process
 
@@ -1493,7 +1503,7 @@ On highly contended tables, serialization failures and retries increase. Two kin
 ### 8.5 Tooling and ecosystem
 
 **Schema source for codegen**
-- Decision: for entity tables, the Python entity definitions are the source of truth. TypedSQL type inference is performed with prepared statement describe against a temporary PostgreSQL with migrations applied. **Generated code is committed to the repository**, and CI only checks that it is up to date with `platina gen --check`.
+- Decision: for entity tables, the Python entity definitions are the source of truth. TypedSQL type inference is performed with prepared statement describe against a temporary database with the migrations applied, which `platina gen` creates on the server of `--dsn` and drops again; a project without `migrations`, or `--existing`, takes the database as it is ([ADR-0019](../adr/0019-query-path-and-generated-queries.md)). **Generated code is committed to the repository**, and CI only checks that it is up to date with `platina gen --check`, which needs no database: the generated module has a digest of the SQL and of the declared tables it names, and one of its own text. Migrations that lag behind the entities are an error of `platina gen`.
 - Rationale: Prisma TypedSQL needs a connection to a running DB when generating types, and requests that this constraint is inconvenient in stateless CI come up repeatedly. sqlc also added DB-based analysis because static analysis alone has limits in inferring types of complex queries.
 
 **Schema tooling: SQLAlchemy Core + Alembic hybrid (optional extra)**
@@ -1611,7 +1621,7 @@ Started as a proposal reflecting the comment that the scope is too broad; decide
 - **Phase 1b - Events, queries and tooling**: inline projections and the outbox log (#23), Query path (TypedSQL, #24), schema tooling (optional extra, #25, CLI #26), the test kit (#27), the §9.5 measurements (#28) and documentation examples as tests (#29). Exit: adoption step 3 (§6).
   - Also in 1b: the set-load implementation (#83, following #59 and [ADR-0011](../adr/0011-row-set-loads.md)), the cleanup cost of the outbox log (#73) before #23, and the classification of `53200` under SSI load (#74; it gates nothing - until then it is not retried and surfaces as `DatabaseError`).
   - Schema tooling in Phase 1 ([spike 0004](../spikes/0004-alembic-round-trip.md)): Alembic generates what round-trips (create, add or drop a column, a type change, `version` triggers); the constraint and index naming rule is decided in 1b, before the first name is created; a shadow-schema catalog diff reports what Alembic cannot see. `platina check` runs it in CI in projects that use `platina migrate`, and it can also check the declared tables of a database Platina does not migrate. A rename, or a changed CHECK or partial index, is a hand-written migration that the drift report catches. The internal tables follow #63 ([ADR-0009](../adr/0009-internal-tables-owned-by-the-core.md): versioned SQL in a dedicated schema, shipped only after #72).
-  - `platina gen` accepts an existing database as its schema source (#24).
+  - `platina gen` accepts an existing database as its schema source (#24, `--existing`).
 - **Phase 2**: async projections, `then` and `@process` with the job pipeline, batch use cases and set changes (#33; the set-level delete and `insert_all` follow [ADR-0010](../adr/0010-writes-beyond-set.md)), migration fidelity (renames, derived names, CHECK and partial-index changes, #70) and `platina pull` (#71). Phase 1 has no boundary with the outside world: the `@process` handlers that four of spike 0002's use cases need arrive here.
 - **Later**: MySQL and MariaDB dialects, saga helpers, official free-threaded support, a public declaration API for custom column types (#88) and an explicit cast for comparing columns of different numeric types (#89)
 - Until `platina pull` lands, adoption step 0 (§6) is the query path alone, and a hand-written entity is checked against an existing schema by the drift check; §6 describes the end state.
@@ -1907,7 +1917,7 @@ ChangeSet
 
 - A declaration registers nothing. At seal, `app` imports the modules of `App(modules=[...])` and builds an immutable `Registry` of the declarations they define - entities, values, events, Repositories, use cases and `Module(...)` declarations ([ADR-0014](../adr/0014-explicit-registry.md)); seal's pure checks take it as an argument.
 - When all validations pass, `seal()` creates an **immutable `SealedRegistry`**; a class outside the registry is not part of the app. Even in a free-threaded environment, the metadata shared at runtime needs no locks.
-- Seal validation stages: ① resolve entities, relations and constraints (evaluate deferred annotations) → ② resolve and compile load plans → ③ module boundaries → ④ conflicts between invariants and set changes → ⑤ DTO and `@query` mappings → ⑥ drift comparison against the DB catalog, which `seal()` never runs: it needs a database, so `platina check` runs it (#26) - required in CI for a project that uses `platina migrate`, optional for a core-only install.
+- Seal validation stages: ① resolve entities, relations and constraints (evaluate deferred annotations) → ② resolve and compile load plans → ③ module boundaries → ④ conflicts between invariants and set changes → ⑤ the types of DTO fields and the return annotations of `@query` methods (the columns of a query are checked when it is built, and against the database when it runs) → ⑥ drift comparison against the DB catalog, which `seal()` never runs: it needs a database, so `platina check` runs it (#26) - required in CI for a project that uses `platina migrate`, optional for a core-only install.
 - Where the stages live (ADR-0001, ADR-0012): the pure checks (①, ③, ④ and the parts of ⑤ that need no SQL) and the `Registry` they read are in `core/model`; `app` orchestrates seal and builds the `SealedRegistry`, which lives in `app`. Load plans are resolved at seal; the SQL text of a plan is compiled at its first use and cached (#21), because no mistake that seal has not checked can come up there. Stage ⑥ runs in the shell. Its frozen entity metadata is `core/schema`'s and its sealed use-case records are `core/plan`'s; `outbox`, `migrate` and `codegen` receive those parts, never the `SealedRegistry`. Public names are re-exported by `platina/__init__.py` from `core`, `sql` and `app` only.
 
 ### 10.10 Extension points: explicit plugins
@@ -1963,7 +1973,7 @@ PlatinaError
 Besides the message, every exception has structured fields (`usecase`, `entity`, `field`, `location`, `hint`, and `details` for extra lines). No string parsing is needed for CLI or IDE integration or for test assertions. Their types, the constructor and the rendering are fixed by [ADR-0006](../adr/0006-exception-fields-and-rendering.md):
 
 - The message is the only positional argument; the fields are keyword-only and read-only: `usecase: str | None` (the use case's registry name), `entity: type[object] | None` (the entity class), `field: str | None` (attribute path relative to `entity`, `"address.city"`), `location: SourceLocation | None` (`file`, `line`, `function`; `file` is the path from the top-level package, never absolute), `hint: str | None` (rendered as `Fix:`), and `details: tuple[tuple[str, str], ...]` for ordered lines the five fields cannot hold.
-- One internal signal sits outside the hierarchy: `platina.drivers.interface.SessionUnavailable` (no connection could be had: pool closed, timed out, connection refused) carries a driver fault and is never shown to users - whoever opens the driver or a session (the runner, `App` when it opens the pool) turns it into `database_error(e.fault, usecase=...)` ([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
+- One internal signal sits outside the hierarchy: `platina.drivers.interface.SessionUnavailable` (no connection could be had: pool closed, timed out, connection refused) carries a driver fault and is never shown to users - whoever opens the driver or a session (the runner, `App` when it opens the pool) turns it into `database_error(e.fault, usecase=...)` ([ADR-0013](../adr/0013-psycopg-driver-replies.md)). `platina.core.engine.reading.NoRows` is a `UsageError` for users (a statement in `app.query` that gives no rows); its class only tells the reader that the block is over.
 - `DatabaseError` adds a required `sqlstate: str | None` (`None` for driver errors without one, such as a connection lost inside a pipeline); the original driver exception is its `__cause__`, not a field. `UniqueViolation` and `CheckViolation` fix it (`"23505"`, `"23514"`) and take no `sqlstate`; `ForeignKeyViolation` takes one of its two (`Literal["23503", "23001"]`). `platina.drivers.errors.database_error` builds them from the driver's fault with the use case the runner passes, adding `Constraint:` / `Table:` detail lines and never the server's `DETAIL` text, which holds key values ([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - Every exception survives `pickle`, `copy` and `deepcopy` with all its fields (one `__reduce__` on `PlatinaError`).
 

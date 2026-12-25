@@ -367,14 +367,27 @@ def _child_class(ref: RelationRef, operation: str) -> type[object]:
     )
 
 
+def joined_class(ref: RelationRef, /) -> type[object]:
+    """The entity whose rows the relation gives, one or many, resolved now."""
+    annotation = annotationlib.get_annotations(ref.owner, format=annotationlib.Format.FORWARDREF)
+    (declared,) = typing.get_args(annotation[ref.name]) or (None,)
+    if typing.get_origin(declared) is list:
+        return related_entity(ref.owner, ref.name, typing.get_args(declared)[0])
+    return related_class(ref.owner, ref.name)[0]
+
+
 def related_class(owner: type[object], name: str, /) -> tuple[type[object], bool]:
     """The entity a ``many_to_one`` gives, resolved now, and whether it may be ``None``: ``T`` of
     ``Rel[T]`` (``Rel[User | None]``: ``(User, True)``)."""
     annotation = annotationlib.get_annotations(owner, format=annotationlib.Format.FORWARDREF)
     declared = (typing.get_args(annotation[name]) or (annotationlib.ForwardRef("?"),))[0]
     target, nullable = without_none(declared)
+    return related_entity(owner, name, target), nullable
+
+
+def related_entity(owner: type[object], name: str, target: object, /) -> type[object]:
     if isinstance(target, type) and is_entity_class(target):
-        return target, nullable
+        return target
     raise UsageError(
         f"{owner.__qualname__}.{name} needs its entity, which is not defined yet",
         entity=owner,

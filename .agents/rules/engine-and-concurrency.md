@@ -19,7 +19,8 @@ been wrong on paper (design section 9), so prefer a measurement over an argument
    `timeout=` is one budget for the whole run (ADR-0008) - the runner reports a passed deadline
    (`DeadlineReached`, also instead of a `Sleep` that would cross it), the engine emits the
    `set_config('statement_timeout', $1, true)` statement and turns the deadline or a budget
-   `57014` before `COMMIT` into `RunTimeout`.
+   `57014` before `COMMIT` into `RunTimeout`. A serializable read sets it with `SET LOCAL`
+   instead: a `SELECT` would itself wait for the safe snapshot, without a limit.
 2. **Run IDs decide "did it commit?"** Every run claims its ID with `INSERT INTO run_claim` as the
    first table statement (after `BEGIN` and the budget), without a read. Unknown commit outcome (connection lost during the commit
    batch, failover) is resolved by re-running with the **same** run ID - never by

@@ -52,6 +52,7 @@ from tests.support.statements import (
     SIXTH_EXECUTION_AFTER_A_FAILURE,
     SQL,
     TERMINATE_OWN_BACKEND,
+    columns_of,
     commit_status,
     fault_of,
     insert_item,
@@ -77,10 +78,25 @@ def test_pipeline_of_successful_statements_completes_with_one_result_each(driver
             BEGIN_RESULT,
             INSERT_RESULT,
             INSERT_RESULT,
-            StatementResult("SELECT 3", 3, ((1,), (2,), (3,))),
+            StatementResult("SELECT 3", 3, ((1,), (2,), (3,)), ANY),
             COMMIT_RESULT,
         )
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "columns"),
+    [
+        ("SELECT 1 AS a, 'x'::text AS a", (("a", 23), ("a", 25))),
+        ("SELECT now() AS t WHERE false", (("t", 1184),)),
+        ("SET LOCAL work_mem = '4MB'", ()),
+    ],
+)
+def test_pipeline_names_the_columns_and_their_types_without_a_row_too(driver, text, columns):
+    # when
+    reply = run_in_session(driver, [SQL(text)])
+    # then
+    assert columns_of(reply) == columns
 
 
 def test_pipeline_without_statements_completes_with_no_results(driver):
@@ -119,7 +135,7 @@ def test_pipeline_passes_params_always_so_percent_is_escaped(driver, statement, 
     # when
     reply = run_in_session(driver, [statement])
     # then
-    assert reply == Completed((StatementResult("SELECT 1", 1, rows),))
+    assert reply == Completed((StatementResult("SELECT 1", 1, rows, ANY),))
 
 
 # --------------------------------------------------------------------------- unreadable rows
@@ -132,7 +148,7 @@ def test_pipeline_unloadable_returning_value_completes_with_unreadable_rows(driv
     reply = run_in_session(driver, [BEGIN, INSERT_INFINITE_DAY, COMMIT])
     # then
     assert reply == Completed(
-        (BEGIN_RESULT, StatementResult("INSERT 0 1", 1, UnreadableRows(ANY)), COMMIT_RESULT)
+        (BEGIN_RESULT, StatementResult("INSERT 0 1", 1, UnreadableRows(ANY), ANY), COMMIT_RESULT)
     )
 
 
@@ -165,7 +181,7 @@ def test_pipeline_rows_a_caller_loader_cannot_load_complete_with_unreadable_rows
     reply = run_in_session(configured, [BEGIN, returning, COMMIT])
     # then
     assert reply == Completed(
-        (BEGIN_RESULT, StatementResult("INSERT 0 1", 1, UnreadableRows(ANY)), COMMIT_RESULT)
+        (BEGIN_RESULT, StatementResult("INSERT 0 1", 1, UnreadableRows(ANY), ANY), COMMIT_RESULT)
     )
 
 
@@ -175,8 +191,8 @@ def test_pipeline_rows_after_unreadable_rows_are_still_loaded(driver):
     # then
     assert reply == Completed(
         (
-            StatementResult("SELECT 1", 1, UnreadableRows(ANY)),
-            StatementResult("SELECT 1", 1, ((1,),)),
+            StatementResult("SELECT 1", 1, UnreadableRows(ANY), ANY),
+            StatementResult("SELECT 1", 1, ((1,),), ANY),
         )
     )
 
@@ -454,7 +470,7 @@ def test_pipeline_rollback_after_a_client_error_discards_the_earlier_rows(driver
         session.pipeline([ROLLBACK])
         # then
         assert session.pipeline([SQL(ITEM_IDS)]) == Completed(
-            (StatementResult("SELECT 1", 1, ((1,),)),)
+            (StatementResult("SELECT 1", 1, ((1,),), ANY),)
         )
 
 
@@ -635,7 +651,7 @@ def test_pipeline_next_session_after_a_skipped_sixth_execution_completes(driver)
         reply = session.pipeline([BEGIN, ADD_ONE, COMMIT])
     # then
     assert reply == Completed(
-        (BEGIN_RESULT, StatementResult("SELECT 1", 1, ((2,),)), COMMIT_RESULT)
+        (BEGIN_RESULT, StatementResult("SELECT 1", 1, ((2,),), ANY), COMMIT_RESULT)
     )
 
 

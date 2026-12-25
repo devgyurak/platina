@@ -3,7 +3,15 @@ generated from it by ``tools/syncgen.py`` and never edited by hand (design secti
 """
 
 from platina.runners._common import real_sources
-from platina.runners.async_ import drive_async
-from platina.runners.sync_ import drive_sync
+from platina.runners.async_ import AsyncHeldSession, drive_async, held_async
+from platina.runners.sync_ import SyncHeldSession, drive_sync, held_sync
 
-__all__ = ["drive_async", "drive_sync", "real_sources"]
+__all__ = [
+    "AsyncHeldSession",
+    "SyncHeldSession",
+    "drive_async",
+    "drive_sync",
+    "held_async",
+    "held_sync",
+    "real_sources",
+]

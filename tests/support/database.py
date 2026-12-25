@@ -93,6 +93,13 @@ def fetch_plain(dsn: str, query: LiteralString) -> list[tuple[Any, ...]]:
         return conn.execute(query).fetchall()
 
 
+def databases(dsn: str, like: str) -> list[str]:
+    """The databases of the server whose names are ``like`` the pattern."""
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        rows = conn.execute("SELECT datname FROM pg_database WHERE datname LIKE %s", (like,))
+        return [name for (name,) in rows.fetchall()]
+
+
 def create_items(dsn: str) -> None:
     """``items (id PK, qty CHECK > 0)`` with the committed row ``(1, 1)``.
 

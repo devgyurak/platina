@@ -80,5 +80,5 @@ def facts(reply: driver.Reply, error_of: ErrorOf, deadline: Deadline, /) -> Repl
 
 def _result(one: driver.StatementResult, error_of: ErrorOf) -> Result:
     if isinstance(one.rows, driver.UnreadableRows):
-        return Result(one.status, error_of(one.rows.fault))
-    return Result(one.status, one.rows)
+        return Result(one.status, error_of(one.rows.fault), one.columns)
+    return Result(one.status, one.rows, one.columns)

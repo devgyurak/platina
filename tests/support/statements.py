@@ -103,3 +103,10 @@ def commit_status(reply: Reply) -> str | None:
     """
     found = [r.status for r in reply.results if r.status in {"COMMIT", "ROLLBACK"}]
     return found[-1] if found else None
+
+
+def columns_of(reply: Reply) -> tuple[tuple[str, int], ...]:
+    """The columns of the one statement of a ``Completed`` reply."""
+    assert isinstance(reply, Completed), f"expected success, got {reply!r}"
+    (result,) = reply.results
+    return result.columns

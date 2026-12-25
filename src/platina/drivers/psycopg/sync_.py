@@ -37,6 +37,7 @@ from platina.drivers.psycopg._common import (
     Connecting,
     Propagate,
     any_fault_of,
+    columns_of,
     connection_kwargs,
     copy_query_of,
     fault_of,
@@ -224,7 +225,9 @@ def _received(cursors: Sequence[Cursor[TupleRow]]) -> tuple[StatementResult, ...
         if cursor.pgresult is None or not cursor.statusmessage:
             break
         rows = _rows(cursor)
-        results.append(StatementResult(cursor.statusmessage, cursor.rowcount, rows))
+        results.append(
+            StatementResult(cursor.statusmessage, cursor.rowcount, rows, columns_of(cursor))
+        )
     return tuple(results)
 
 

@@ -8,7 +8,7 @@ import enum
 import re
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Final
+from typing import Final, Literal
 
 from platina.core.errors import UsageError
 
@@ -20,6 +20,10 @@ class Isolation(enum.Enum):
     SERIALIZABLE = "SERIALIZABLE"
     REPEATABLE_READ = "REPEATABLE READ"
 
+
+type ReadLevel = Literal["statement", "snapshot", "serializable"]
+"""What the queries of a read see: each its own moment, all one moment, or one that a serial order
+of the commands passes through (design 4.6)."""
 
 SERIALIZABLE: Final = Isolation.SERIALIZABLE
 REPEATABLE_READ: Final = Isolation.REPEATABLE_READ

@@ -38,7 +38,7 @@ NAMES: Final[Mapping[str, str]] = {
     "AsyncPsycopgDriver": "SyncPsycopgDriver",
     "AsyncSession": "Session",
     "AsyncSessionSource": "SessionSource",
-    "_AsyncHeldSession": "_SyncHeldSession",
+    "AsyncHeldSession": "SyncHeldSession",
     "_AsyncPsycopgSession": "_SyncPsycopgSession",
     "async_check_connection": "check_connection",
     "asynccontextmanager": "contextmanager",
@@ -46,6 +46,7 @@ NAMES: Final[Mapping[str, str]] = {
     "enter_async_context": "enter_context",
     "InterruptibleConnection": "PlainConnection",
     "interruptible": "uninterrupted",
+    "held_async": "held_sync",
     "shielded": "unshielded",
 }
 ASYNC_ONLY: Final = frozenset(

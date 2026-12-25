@@ -10,16 +10,19 @@ from enum import Enum
 from typing import Protocol
 
 from platina.core.expr.nodes import Node
-from platina.core.plan.options import Isolation
+from platina.core.plan.options import Isolation, ReadLevel
 from platina.core.planner.commit import Statement
 from platina.core.planner.events import AppendEvents
 from platina.core.planner.upserts import UpsertRows
+from platina.core.schema.mapping import ColumnKind
 
 
 class RemainingMs(Enum):
     """The parameter a runner replaces with what is left of the budget (``commands.with_budget``)."""
 
     REMAINING_MS = "REMAINING_MS"
+    IN_TEXT = "REMAINING_MS_IN_TEXT"
+    """For a statement that takes no parameters: the number goes where its text has this value."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +54,12 @@ class Dialect(Protocol):
     def capabilities(self) -> DialectCapabilities: ...
 
     def read(self, node: Node, /) -> CompiledSQL:
-        """A statement that reads rows (``platina.core.expr.selects``)."""
+        """A statement that reads rows (``platina.core.expr.selects``, and ``RawSelect``)."""
+        ...
+
+    def result_kind(self, type_id: int, /) -> ColumnKind | None:
+        """What a result column of the database's type ``type_id`` holds; ``None`` for a type
+        that no field has."""
         ...
 
     def write(
@@ -69,9 +77,18 @@ class Dialect(Protocol):
 
     def begin(self, isolation: Isolation, /) -> CompiledSQL: ...
 
+    def begin_read(self, level: ReadLevel, /) -> CompiledSQL:
+        """Begin a transaction in which nothing can be written."""
+        ...
+
     def budget(self) -> CompiledSQL:
         """Limit each later statement of the transaction to what is left of the run's budget.
         Its one parameter is ``REMAINING_MS``."""
+        ...
+
+    def budget_of_a_wait(self) -> CompiledSQL:
+        """The same limit, set without a snapshot, for a transaction whose first snapshot has to
+        be waited for (``begin_read("serializable")``)."""
         ...
 
     def claim(self, run_id: str, /) -> CompiledSQL:
