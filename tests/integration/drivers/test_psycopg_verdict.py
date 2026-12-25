@@ -15,6 +15,7 @@ from tests.support.database import ITEM_IDS, create_items, fetch_plain
 from tests.support.drivers import (
     Unsendable,
     failing_uuid_adapters,
+    lost_within,
     pipeline_capturing,
     raising_uuid_loader_adapters,
     run_capturing,
@@ -176,14 +177,14 @@ def test_pipeline_comment_only_statement_is_lost_never_completed(driver, databas
     assert reply == Lost((BEGIN_RESULT, INSERT_RESULT, COMMIT_RESULT), ANY)
 
 
-def test_pipeline_copy_after_commit_is_lost_with_the_commit_result(driver, database_dsn):
-    # given: COPY cannot run inside a pipeline
+def test_pipeline_copy_after_commit_is_lost(driver, database_dsn):
+    # given: COPY cannot run inside a pipeline, and psycopg drops what arrived together with it
     create_items(database_dsn)
     statements = [BEGIN, insert_item(2), COMMIT, SQL("COPY items FROM STDIN")]
     # when
     reply = run_in_session(driver, statements)
     # then
-    assert reply == Lost((BEGIN_RESULT, INSERT_RESULT, COMMIT_RESULT), ANY)
+    assert lost_within(reply, BEGIN_RESULT, INSERT_RESULT, COMMIT_RESULT)
 
 
 def test_pipeline_copy_after_commit_keeps_the_data_committed(driver, database_dsn):
@@ -196,13 +197,13 @@ def test_pipeline_copy_after_commit_keeps_the_data_committed(driver, database_ds
 
 
 def test_pipeline_copy_before_commit_is_lost_without_a_commit_result(driver, database_dsn):
-    # given
+    # given: psycopg drops the results that arrived together with that of COPY
     create_items(database_dsn)
     statements = [BEGIN, insert_item(2), SQL("COPY items FROM STDIN"), COMMIT]
     # when
     reply = run_in_session(driver, statements)
     # then
-    assert reply == Lost((BEGIN_RESULT, INSERT_RESULT), ANY)
+    assert lost_within(reply, BEGIN_RESULT, INSERT_RESULT)
 
 
 def test_pipeline_copy_before_commit_commits_nothing(driver, database_dsn):
