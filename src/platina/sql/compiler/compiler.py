@@ -76,7 +76,7 @@ class Compiler(ABC):
             self._cache[key] = template
         return CompiledSQL(template.sql, template.params(values))
 
-    def write(self, statement: Statement, /) -> CompiledSQL:
+    def write(self, statement: Statement, /, *, keep_keys: int | None = None) -> CompiledSQL:
         """Values are bound as one array per column, so the text does not depend on the number of
         rows."""
         key: Hashable
@@ -97,7 +97,8 @@ class Compiler(ABC):
             slots = Slots()
             template = slots.template(self._write(statement, slots))
             self._cache[key] = template
-        return CompiledSQL(template.sql, template.params(values))
+        compiled = CompiledSQL(template.sql, template.params(values))
+        return compiled if keep_keys is None else self.keeping_keys(compiled, keep_keys)
 
     def _write(self, statement: Statement, slots: Slots) -> str:
         match statement:
@@ -110,6 +111,10 @@ class Compiler(ABC):
 
     @abstractmethod
     def insert(self, statement: InsertRows, slots: Slots, /) -> str: ...
+
+    @abstractmethod
+    def keeping_keys(self, insert: CompiledSQL, number: int, /) -> CompiledSQL:
+        """``insert``, which also keeps the keys it returns under ``number`` for ``store_result``."""
 
     @abstractmethod
     def update(self, statement: UpdateRows, slots: Slots, /) -> str: ...

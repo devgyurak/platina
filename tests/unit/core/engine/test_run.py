@@ -2,12 +2,13 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
 from platina.core.engine.commands import Rollback
 from platina.core.engine.fingerprint import fingerprint
-from platina.core.engine.result import ConsistencyToken
+from platina.core.engine.result import ConsistencyToken, RunResult, entity_name
 from platina.core.engine.run import RESOLVE_TRIES, RunId
 from platina.core.errors import (
     CheckViolation,
@@ -43,11 +44,14 @@ from tests.support.replay import (
     pay,
     prepared,
     replay,
+    result_of,
     sql_of,
     statements_of,
+    tick,
 )
 
 COMMITTED = ConsistencyToken("900", "0/1A")
+EMPTY = '{"value":null,"created":[]}'
 HAPPY = ["Pipeline", "Pipeline", "CommitBatch"]
 RETRIED = [*HAPPY, "Rollback", "Sleep", *HAPPY]
 
@@ -539,7 +543,7 @@ def test_a_key_that_ran_before_gives_the_stored_result_without_the_use_case():
     given = pay()
     stored = fingerprint(given.record.name, given.arguments)
     # when
-    trace = replay(given, run_id=CALLER, claimed=True, stored=[(stored, "777")])
+    trace = replay(given, run_id=CALLER, claimed=True, stored=[(stored, "777", EMPTY)])
     # then
     assert trace.names == ["Pipeline", "Rollback", "StoredResult", "FreshLsn"]
     assert trace.value().already_done
@@ -560,7 +564,7 @@ def test_the_stored_result_is_read_in_a_transaction_of_its_own():
 
 def test_a_key_of_a_run_with_other_arguments_is_refused():
     # when
-    trace = replay(pay(), run_id=CALLER, claimed=True, stored=[(b"other", "777")])
+    trace = replay(pay(), run_id=CALLER, claimed=True, stored=[(b"other", "777", EMPTY)])
     # then
     assert isinstance(trace.error, IdempotencyKeyReuse)
     assert "use a new key for a new request" in str(trace.error)
@@ -659,6 +663,95 @@ def test_an_argument_without_a_canonical_form_is_refused_before_anything_runs():
     # when / then
     with pytest.raises(UsageError, match="the argument order holds a object"):
         replay(given, run_id=CALLER)
+
+
+# --------------------------------------------------------------------------- what a run gives back
+
+
+def test_a_run_gives_the_returned_value_and_the_keys_the_database_made():
+    # given
+    given = tick()
+    # when
+    result = replay(given).value()
+    # then
+    assert result.value == {"order": key(11), "ticks": 2}
+    assert result.created(given.module.Tick) == (501, 502)
+
+
+def test_a_repeated_request_gets_the_same_value_and_keys():
+    # given
+    given = tick()
+    first = replay(given, run_id=CALLER)
+    kept = result_of(first)
+    # when
+    again = replay(given, run_id=CALLER, claimed=True, stored=[kept])
+    # then
+    assert first.names == ["Pipeline", "CommitBatch"]
+    assert again.value().value == first.value().value == {"order": key(11), "ticks": 2}
+    assert again.value().created(given.module.Tick) == (501, 502)
+
+
+def test_the_keys_that_were_lost_with_the_connection_are_an_error_when_asked_for():
+    # given
+    given = tick()
+    # when
+    before = replay(given, {1: Lost(at=1, committed=True)}).value()
+    after = replay(given, {1: Lost(at=3, committed=True)}).value()
+    # then
+    assert after.created(given.module.Tick) == (501, 502)
+    assert before.value == {"order": key(11), "ticks": 2}
+    with pytest.raises(DatabaseError, match="the run committed, and the keys"):
+        before.created(given.module.Tick)
+
+
+@pytest.mark.parametrize("run_id", [RUN, CALLER])
+def test_the_keys_are_found_behind_the_statement_of_the_budget(run_id):
+    # given
+    given = tick()
+    # when
+    result = replay(given, settings=BUDGETED, run_id=run_id).value()
+    # then
+    assert result.created(given.module.Tick) == (501, 502)
+
+
+def test_the_keys_of_several_inserts_of_an_entity_are_one_answer():
+    # given
+    tick_class = tick().module.Tick
+    made = (
+        (entity_name(tick_class), (1, 2)),
+        ("shop.Other", (9,)),
+        (entity_name(tick_class), (3,)),
+    )
+    # when
+    result = RunResult("1", COMMITTED, created_keys=made)
+    # then
+    assert result.created(tick_class) == (1, 2, 3)
+    assert hash(result) == hash(RunResult("1", COMMITTED, created_keys=made))
+
+
+@pytest.mark.parametrize("asked", ["Order", "'Tick'", "None", "5"])
+def test_only_an_entity_whose_key_the_database_makes_has_created_keys(asked):
+    # given
+    given = tick()
+    cls: Any = eval(asked, vars(given.module))
+    # when / then
+    with pytest.raises(UsageError, match=r"Changes\.returning\(order\.id\)"):
+        replay(given).value().created(cls)
+
+
+def test_a_value_that_cannot_be_stored_is_refused_only_with_a_key():
+    # given
+    given = prepared(
+        "@usecase\ndef act() -> Changes:\n    return Changes().returning(object())\n", ""
+    )
+    # when
+    plain, keyed = replay(given), replay(given, run_id=CALLER)
+    # then
+    assert type(plain.value().value) is object
+    assert isinstance(keyed.error, UsageError)
+    assert "returned a object, which cannot be stored" in str(keyed.error)
+    assert not keyed.committed
+    assert "CommitBatch" not in keyed.names
 
 
 # --------------------------------------------------------------------------- a relation not loaded

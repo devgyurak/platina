@@ -308,8 +308,8 @@ def _shape(cls: type[object], layout: Layout) -> RowShape:
     return RowShape(
         names=layout.names,
         key=layout.key,
-        parent=parent,
         identity=layout.specs[layout.key].generated == "identity",
+        parent=parent,
         parent_class=None if parent is None else layout.specs[parent].target,
         relations=types.MappingProxyType(
             {name: _relation_shape(spec) for name, spec in layout.relations.items()}

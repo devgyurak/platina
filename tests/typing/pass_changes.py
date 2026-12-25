@@ -64,7 +64,7 @@ def checkout(order: Order, wallet: Wallet, coupon: Wallet | None) -> Changes:
         assert_type(order, Order)
         assert_type(wallet, Wallet)
         assert_type(coupon, Wallet | None)
-        c.run(pay, order, wallet)
+        assert_type(c.run(pay, order, wallet), object)
         c.run(pay, order, wallet, fee=2)
         assert_type(c.original(order), Order)
         assert_type(c.changes, Changes)
@@ -74,6 +74,8 @@ def checkout(order: Order, wallet: Wallet, coupon: Wallet | None) -> Changes:
 def results(order: Order, wallet: Wallet) -> None:
     result = pay(order, wallet, fee=1)
     assert_type(result, StepResult)
+    assert_type(result.value, object)
+    assert_type(Changes().returning(order.id), Changes)
     assert_type(result.events, Sequence[object])
 
 

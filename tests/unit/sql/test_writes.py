@@ -91,7 +91,7 @@ def test_a_row_without_a_value_is_filled_by_the_database():
     counter = ODD.entities[1]
     # when / then
     assert odd_compiler().write(InsertRows(counter, (), ((), ()))) == CompiledSQL(
-        'INSERT INTO "counters" SELECT FROM generate_series(1, %s::bigint)', (2,)
+        'INSERT INTO "counters" SELECT FROM generate_series(1, %s::bigint) RETURNING "id"', (2,)
     )
 
 
@@ -146,3 +146,27 @@ def test_a_statement_never_gets_the_text_of_another_shape(first, second):
     compiler.write(first)
     # then
     assert compiler.write(second).sql == shop_compiler().write(second).sql
+
+
+def test_an_insert_keeps_the_keys_it_made_for_the_stored_result():
+    # given
+    counter = ODD.entities[1]
+    compiler = odd_compiler()
+    # when
+    kept = compiler.write(InsertRows(counter, (), ((), ())), keep_keys=1)
+    stored = compiler.store_result("caller:1", b"f", '{"value":null}', ["shop.A", "shop.B"])
+    # then
+    assert kept == CompiledSQL(
+        'WITH made (id) AS (INSERT INTO "counters" SELECT FROM generate_series(1, %s::bigint) '
+        "RETURNING \"id\"), kept AS MATERIALIZED (SELECT set_config('platina.created_1', "
+        "coalesce((SELECT jsonb_agg(id) FROM made), '[]')::text, true) AS keys) "
+        "SELECT made.id FROM made, kept WHERE kept.keys IS NOT NULL",
+        (2,),
+    )
+    assert stored == CompiledSQL(
+        "INSERT INTO platina_internal.run_result (id, fingerprint, result) VALUES (%s, %s, "
+        "jsonb_set(%s::text::jsonb, '{created}', jsonb_build_array("
+        "jsonb_build_array(%s::text, current_setting('platina.created_0')::jsonb), "
+        "jsonb_build_array(%s::text, current_setting('platina.created_1')::jsonb))))",
+        ("caller:1", b"f", '{"value":null}', "shop.A", "shop.B"),
+    )

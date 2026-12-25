@@ -110,6 +110,11 @@ class EntityInfo:
     checks: tuple[CheckInfo, ...] = ()
     invariants: tuple[InvariantInfo, ...] = ()
 
+    @property
+    def identity(self) -> str | None:
+        """The key's column when the database makes the key; its insert returns it."""
+        return self.key if self.column(self.key).generated == "identity" else None
+
     def column(self, *path: str) -> ColumnInfo:
         """The column at the field path ``path``; a ``KeyError`` when there is none."""
         for info in self.columns:

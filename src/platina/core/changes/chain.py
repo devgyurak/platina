@@ -136,9 +136,13 @@ class Chain:
         self._originals[id(cell)] = (snapshot, row)
         return view
 
-    def run[**P](self, step: Callable[P, StepResult], /, *args: P.args, **kwargs: P.kwargs) -> None:
-        """Call ``step``; a view among the arguments is passed as the snapshot of this moment. One
-        inside another argument, such as a list, stays a view."""
+    def run[**P](
+        self, step: Callable[P, StepResult], /, *args: P.args, **kwargs: P.kwargs
+    ) -> object:
+        """Call ``step`` and give what it returned with ``Changes.returning(...)``. A view among
+        the arguments is passed as the snapshot of this moment; one inside another argument, such
+        as a list, stays a view. The value goes no further: the step that chains returns its
+        own."""
         if self._closed:
             raise ChainClosed(
                 "c.run(...) was called after the chain block",
@@ -156,6 +160,7 @@ class Chain:
                 hint="decorate the function with @step",
             )
         self._absorb(record_of(result))
+        return result.value
 
     def original[E](self, view: E, /) -> E:
         """The row behind ``view`` as it was before the chain."""

@@ -10,6 +10,7 @@ from platina.core.engine.run import RunId
 from platina.core.errors import RunTimeout, UniqueViolation
 from platina.core.plan.options import REPEATABLE_READ
 from tests.support.commits import key
+from tests.support.database import execute, fetch_plain
 from tests.support.engine_runs import (
     claims,
     run_on,
@@ -18,7 +19,18 @@ from tests.support.engine_runs import (
     with_orders,
     with_tables,
 )
-from tests.support.replay import BUDGETED, JOB, SETTINGS, load_only, numbers_of, pay
+from tests.support.replay import (
+    BUDGETED,
+    CALLER,
+    JOB,
+    RUN,
+    SETTINGS,
+    load_only,
+    numbers_of,
+    pay,
+    tick,
+    tock,
+)
 from tests.support.schema import stored
 
 SHORT = timedelta(seconds=1)
@@ -113,3 +125,59 @@ def test_loaded_rows_arrive_as_snapshots(driver, database_dsn):
     assert numbers_of(order.items[1].allocations) == [32, 31]
     assert wallet.id == key(41)
     assert numbers_of(again) == [23, 21]
+
+
+@pytest.mark.parametrize("settings", [SETTINGS, BUDGETED])
+@pytest.mark.parametrize("run_id", [RUN, CALLER])
+def test_the_keys_the_database_made_and_the_returned_value_come_back(
+    driver, database_dsn, run_id, settings
+):
+    # given
+    given = with_tables(database_dsn, tick())
+    # when
+    first = run_on(driver, given.engine(run_id, settings), settings.budget)
+    # then
+    made = first.created(given.module.Tick)
+    assert fetch_plain(database_dsn, "SELECT array_agg(id ORDER BY id) FROM ticks") == [
+        (sorted(made),)
+    ]
+    assert first.value == {"order": key(11), "ticks": 2}
+
+
+def test_a_repeated_request_gets_the_keys_and_the_value_of_the_first(driver, database_dsn):
+    # given
+    given = with_tables(database_dsn, tick())
+    first = run_on(driver, given.engine(CALLER))
+    # when
+    again = run_on(driver, given.engine(CALLER))
+    # then
+    assert again.already_done
+    assert again.value == first.value
+    assert again.created(given.module.Tick) == first.created(given.module.Tick)
+
+
+def test_a_repeated_request_knows_the_keys_of_each_entity(driver, database_dsn):
+    # given
+    given = with_tables(database_dsn, tock())
+    execute(database_dsn, "ALTER TABLE tocks ALTER id RESTART WITH 70")
+    first = run_on(driver, given.engine(CALLER))
+    # when
+    again = run_on(driver, given.engine(CALLER))
+    # then
+    assert (again.created(given.module.Tick), again.created(given.module.Tock)) == ((1,), (70, 71))
+    assert first.created_keys == again.created_keys
+
+
+def test_a_trigger_that_skips_every_row_leaves_no_key(driver, database_dsn):
+    # given
+    given = with_tables(database_dsn, tick())
+    execute(
+        database_dsn,
+        "CREATE FUNCTION skip() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'",
+        "CREATE TRIGGER skip BEFORE INSERT ON ticks FOR EACH ROW EXECUTE FUNCTION skip()",
+    )
+    # when
+    first = run_on(driver, given.engine(CALLER))
+    again = run_on(driver, given.engine(CALLER))
+    # then
+    assert (first.created(given.module.Tick), again.created(given.module.Tick)) == ((), ())

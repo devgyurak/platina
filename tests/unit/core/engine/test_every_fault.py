@@ -16,10 +16,12 @@ from tests.support.replay import (
     pay,
     points,
     replay,
+    tick,
 )
 
 POINTS = points(BUDGETED)
 CALLER_POINTS = points(BUDGETED, CALLER)
+TICK_POINTS = points(BUDGETED, CALLER, tick())
 
 
 def test_the_points_are_every_statement_of_the_run():
@@ -86,6 +88,15 @@ def test_a_deadline_before_any_round_trip_is_a_timeout(command):
 def test_a_run_with_a_key_is_consistent_after_a_fault_anywhere(command, at, fault):
     # when
     trace = replay(pay(), {command: replace(fault, at=at)}, settings=BUDGETED, run_id=CALLER)
+    # then
+    assert_consistent(trace, CALLER)
+
+
+@pytest.mark.parametrize("fault", [Fails("40001"), Fails("XX000"), Lost(), Lost(committed=True)])
+@pytest.mark.parametrize(("command", "at"), TICK_POINTS)
+def test_a_run_that_keeps_created_keys_is_consistent_after_a_fault_too(command, at, fault):
+    # when
+    trace = replay(tick(), {command: replace(fault, at=at)}, settings=BUDGETED, run_id=CALLER)
     # then
     assert_consistent(trace, CALLER)
 

@@ -1,5 +1,6 @@
 """``App``: what it takes and what a run gives (#21, design 4.1, 4.5)."""
 
+from collections.abc import Sequence
 from typing import assert_type
 
 from platina import (
@@ -24,6 +25,10 @@ class Order(Entity, table="orders"):
     id: Col[Id[Order]] = pk()
 
 
+class Tick(Entity, table="ticks"):
+    id: Col[int] = pk(generated="identity")
+
+
 @usecase
 def keep(order: Order) -> Changes:
     return Changes()
@@ -43,6 +48,8 @@ async def runs(order: Order) -> None:
     assert_type(result, RunResult)
     assert_type(result.run_id, str)
     assert_type(result.already_done, bool)
+    assert_type(result.value, object)
+    assert_type(result.created(Tick), Sequence[int])
     assert_type(await app.run(keep.bind(order=order), idempotency_key="request-1"), RunResult)
     assert_type(result.token, ConsistencyToken)
     async with app as opened:
