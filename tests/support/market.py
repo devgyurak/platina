@@ -5,7 +5,6 @@ Every run here goes through ``App``, as a user's does. :class:`Variant` runs one
 """
 
 import asyncio
-import gc
 import os
 import re
 import socket
@@ -32,6 +31,7 @@ from platina.migrate import apply_internal_schema
 from tests.market.models import Account, Address, Item, Money, Order, User
 from tests.market.usecases import AddressInput, transfer
 from tests.support.commits import key
+from tests.support.drivers import collecting_nothing
 from tests.support.schema import create_tables, store, stored
 
 type Variant = Literal["run", "run_sync"]
@@ -256,16 +256,6 @@ class Market:
 
         with ThreadPoolExecutor(len(bounds)) as threads:
             return list(threads.map(one, bounds))
-
-
-@contextmanager
-def collecting_nothing() -> Iterator[None]:
-    """No garbage collection in the block, which would close connections that nobody closed."""
-    gc.disable()
-    try:
-        yield
-    finally:
-        gc.enable()
 
 
 @contextmanager
