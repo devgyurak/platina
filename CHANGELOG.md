@@ -652,6 +652,14 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   jobs of a handler and puts aside those that wait for an earlier one of their key, so that its cost does
   not grow with the backlog. The reproduction refuted parts of the first write-up; its second round is
   pending.
+- A run is tried again when PostgreSQL has no room left to track SERIALIZABLE transactions (`53200` from
+  SSI, #74, ADR-0022, Proposed), like after a serialization failure. When no attempt is left, the
+  error says to look for a transaction that stays open. Any other `53200` still ends the run, and any
+  in a query is the caller's: PostgreSQL can lose room for good when a read-only one fails. Spike
+  0015 says what causes it; design 7.3 has the settings that avoid it.
+- Spike 0017 (design 9.5, #32): about 1.6 KB of WAL per event and handler; a take that joined the jobs of
+  a key with each other took minutes behind one dead job, so it probes for the first one instead and
+  puts off those that wait for a dead one.
 
 ### Changed
 - `requires-python` is `>=3.14.1` (ADR-0015, Proposed; #95). On 3.14.0 a class with a name that is

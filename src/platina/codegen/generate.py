@@ -124,6 +124,7 @@ def _described(query: Sql, found: Described | DatabaseFault) -> Described:
                 found.table,
                 found.schema,
                 found.cause,
+                found.source_file,
             ),
             usecase=None,
         )

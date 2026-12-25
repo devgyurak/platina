@@ -127,6 +127,8 @@ class StatementFailed:
     results: tuple[Result, ...]
     error: DatabaseError
     deadline_passed: bool = False
+    source_file: str | None = None
+    """The file of the server's source code that raised the error, if the server said so."""
 
     @property
     def at(self) -> int:

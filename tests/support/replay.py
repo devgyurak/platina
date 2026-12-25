@@ -368,6 +368,7 @@ class Fails:
     sqlstate: str
     at: int = 0
     deadline_passed: bool = False
+    source_file: str | None = None
     message: str = "scripted"
 
 
@@ -510,7 +511,9 @@ class _Script:
                 if statement.sql in ("COMMIT", "ROLLBACK"):  # over, or the session is closed
                     self._trace.open = False
                 failed = error_of(fault.sqlstate, fault.message)
-                return StatementFailed(tuple(results), failed, fault.deadline_passed)
+                return StatementFailed(
+                    tuple(results), failed, fault.deadline_passed, fault.source_file
+                )
             if _is_claim(statement) and (self._taken or self._trace.committed):
                 return StatementFailed(tuple(results), error_of("23505"))
             if isinstance(command, StoredResult):

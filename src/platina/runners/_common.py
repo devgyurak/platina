@@ -73,7 +73,7 @@ def facts(reply: driver.Reply, error_of: ErrorOf, deadline: Deadline, /) -> Repl
             return Ran(results)
         case driver.Failed(fault=fault):
             error = error_of(fault)
-            return StatementFailed(results, error, deadline.passed)
+            return StatementFailed(results, error, deadline.passed, fault.source_file)
         case driver.Lost(fault=fault):
             return lost(results, error_of(fault))
 

@@ -64,7 +64,9 @@ class DatabaseFault:
 
     ``sqlstate`` is ``None`` for errors without one: a lost connection inside a pipeline, a value
     the driver cannot adapt, a pool timeout. Never read ``None`` as "connection lost"; that is the
-    ``Lost`` reply. ``constraint``, ``table`` and ``schema`` come from the server's diagnostics.
+    ``Lost`` reply. ``constraint``, ``table`` and ``schema`` come from the server's diagnostics, and so
+    does ``source_file``, the file of the server's source code that raised the error: the one thing
+    that tells some errors with the same SQLSTATE apart in every language.
     ``cause`` is the driver's exception; ``platina.drivers.errors.database_error`` chains it as the
     ``__cause__`` of the public error.
     """
@@ -75,6 +77,7 @@ class DatabaseFault:
     table: str | None
     schema: str | None
     cause: Exception
+    source_file: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

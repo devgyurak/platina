@@ -31,8 +31,9 @@ REPEATABLE_READ: Final = Isolation.REPEATABLE_READ
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Retry:
-    """How a run is retried after ``40001`` / ``40P01``, and after a unique violation if
-    ``on_unique``. The wait before a retry is random between 0 and ``base_ms`` doubled for every
+    """How a run is retried after ``40001`` / ``40P01``, after a ``53200`` that says the
+    server cannot track more SERIALIZABLE transactions, and after a unique violation if ``on_unique``.
+    The wait before a retry is random between 0 and ``base_ms`` doubled for every
     attempt, at most ``cap_ms``."""
 
     max_attempts: int = 4

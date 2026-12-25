@@ -87,6 +87,8 @@ def test_the_end_of_the_budget_is_a_run_timeout(reply):
     [
         StatementFailed((DONE,), error_of("57014")),
         StatementFailed((DONE,), error_of("42P01")),
+        # not tried again: each could leave an entry on the server (spike 0015)
+        StatementFailed((DONE,), error_of("53200"), source_file="predicate.c"),
         ConnectionLost((), error_of("08006")),
     ],
 )
