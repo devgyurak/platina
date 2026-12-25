@@ -19,6 +19,7 @@ from platina import (
     UsageError,
     VersionMismatch,
 )
+from platina.drivers.psycopg import async_
 from tests.market.models import Address, Item, Leg, Order, Transfer, User
 from tests.market.usecases import (
     AddressInput,
@@ -29,6 +30,11 @@ from tests.market.usecases import (
     ProfilePatch,
     edit_profile,
     merge,
+)
+from tests.support.cancellation import (
+    WAIT_FOR_THE_LOCK,
+    end_the_loop_while_configuring,
+    end_the_loop_while_connecting,
 )
 from tests.support.commits import key
 from tests.support.market import (
@@ -278,6 +284,22 @@ def test_aclose_closes_the_connections_of_run_sync_too(market):
 def test_an_event_loop_that_ends_leaves_no_connection(market):
     # when: nobody closes the app
     run_in_two_loops(market.app, moving(1))
+    # then
+    assert market.connections_left() == 0
+
+
+def test_an_event_loop_that_ends_during_a_connection_attempt_closes_it():
+    # when / then: although the log record of the attempt is kept, as pytest does
+    assert end_the_loop_while_connecting()
+
+
+def test_an_event_loop_that_ends_before_a_connection_has_its_settings_closes_it(
+    market, monkeypatch
+):
+    # given
+    monkeypatch.setattr(async_, "SESSION_SETTINGS", WAIT_FOR_THE_LOCK)
+    # when
+    end_the_loop_while_configuring(market.dsn)
     # then
     assert market.connections_left() == 0
 
