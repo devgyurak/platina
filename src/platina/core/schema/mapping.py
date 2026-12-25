@@ -20,7 +20,7 @@ import types
 import typing
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from platina.core.schema.types import EnumAs, Id, is_value_class
@@ -154,15 +154,20 @@ def accepts(cls: type, value: object, /) -> bool:
     """Whether ``value`` is a value of a column whose value class is ``cls``: a ``bool`` is not a
     number, an ``int`` is a ``float``, a ``date`` column takes exactly a ``date``, and a
     ``datetime`` is aware - ``utcoffset()`` is not ``None`` (a naive value is read in the
-    session ``TimeZone``, maintainer 2026-12-01)."""
+    session ``TimeZone``, maintainer 2026-12-01). Values that the database
+    cannot store, or would never give back, are none either (#103): an ``int`` too large for a
+    ``float``, a text with a NUL or a lone surrogate, and a ``datetime`` whose moment has no year
+    from 1 to 9999 in UTC."""
     if isinstance(value, bool) and cls in NUMBERS:
         return False
     if cls is float:
-        return isinstance(value, (int, float))
+        return isinstance(value, float) or (isinstance(value, int) and _fits_a_float(value))
     if cls is date:
         return isinstance(value, date) and not isinstance(value, datetime)
     if cls is datetime:
-        return isinstance(value, datetime) and _offset(value) is not None
+        return isinstance(value, datetime) and _offset(value) is not None and _in_utc(value)
+    if cls is str:
+        return isinstance(value, str) and _storable(value)
     return isinstance(value, cls)
 
 
@@ -185,6 +190,12 @@ def no_column_type_hint(declared: object, /) -> str:
 
 def mismatch_message(cls: type, value: object, /) -> str:
     """The end of the message for a value ``accepts`` refused: what was expected and given."""
+    if cls is datetime and isinstance(value, datetime) and _offset(value) is not None:
+        return "takes a datetime from year 1 to year 9999 in UTC"
+    if cls is str and isinstance(value, str):
+        return "takes no text with a NUL character or a lone surrogate"
+    if cls is float and isinstance(value, int) and not isinstance(value, bool):
+        return "takes a value of type float, not an int beyond its range"
     if cls is datetime and isinstance(value, datetime):
         return "takes an aware datetime, not a naive one (its utcoffset() is None or fails)"
     return f"takes a value of type {cls.__qualname__}, not {type(value).__qualname__}"
@@ -199,11 +210,19 @@ def mismatch_hint(cls: type, value: object, /) -> str:
             "pass a date (`value.date()`): a datetime never equals a date column and is "
             "truncated when stored"
         )
+    if cls is datetime and isinstance(value, datetime) and _offset(value) is not None:
+        return (
+            "the column stores the moment, and it is loaded in UTC: pass one that has a date there"
+        )
     if cls is datetime and isinstance(value, datetime):
         return (
             "pass an aware datetime, one whose utcoffset() is not None (e.g. "
             "`value.replace(tzinfo=UTC)`): a naive one is read in the session TimeZone"
         )
+    if cls is str and isinstance(value, str):
+        return "PostgreSQL cannot store it: remove the character, or store the text encoded"
+    if cls is float and isinstance(value, int):
+        return "declare the column as Decimal for numbers of this size"
     return f"pass a value of type {cls.__qualname__}"
 
 
@@ -218,6 +237,32 @@ def _offset(value: datetime) -> object:
         return value.utcoffset()
     except Exception:  # any failure of a user tzinfo means "no offset"
         return None
+
+
+def _in_utc(value: datetime) -> bool:
+    try:
+        value.astimezone(UTC)
+    except OverflowError:
+        return False
+    return True
+
+
+def _storable(value: str) -> bool:
+    if "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _fits_a_float(value: int) -> bool:
+    try:
+        float(value)
+    except OverflowError:
+        return False
+    return True
 
 
 def _base(declared: object) -> object | None:

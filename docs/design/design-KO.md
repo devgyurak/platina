@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=f1a0c2dfca21 translation-sha256=13322e8008c1 -->
+<!-- i18n: source=docs/design/design.md source-sha256=647d78e9a2bf translation-sha256=c44176c4bdb0 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -1097,9 +1097,12 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
     - 규칙: `datetime` 필드는 `timestamptz`로 매핑된다. 값 검사는 aware `datetime`, 곧 `utcoffset()`이 `None`이 아닌 것만 받는다. Phase 1a에는 naive 값을 위한 컬럼 타입이 없다(#88).
     - 이유: `timestamptz`에 넣은 naive 값은 세션의 `TimeZone`으로 읽히므로, 같은 코드가 세션마다 다른 시각을 저장한다. `timestamp`에 넣은 aware 값은 세션의 시간대로 변환된다. 둘에 걸친 비교는 세션마다 다르게 일치하고, 에러도 나지 않는다(스파이크 0012).
     - 런타임: naive 값을 쓴 `==`, `.to()`, `in_`은 aware 값을 알려 주는 힌트를 단 `UsageError`다.
+    - 로드(#103): 로드한 `datetime`은 UTC다. 그래서 스냅샷의 `.date()`와 `.isoformat()`이 서버 설정에 따라 달라지지 않는다.
+  - **값의 표기를 바꾸는 세션 설정은 드라이버가 고정한다**(#103): `TimeZone`(`UTC`), `DateStyle`, `IntervalStyle`, `bytea_output`, `extra_float_digits`, `client_encoding`, `array_nulls`를 새 연결마다 한 번 설정한다. 서버, 데이터베이스, 롤이 이것들을 다르게 정해 둘 수 있고 psycopg는 값을 텍스트로 읽기 때문이다. `extra_float_digits=0`이면 `float`가 에러 없이 자릿수를 잃고, 다른 시간대에서는 달력 끝에 가까운 시각이 로드되지 않으며, 다른 `DateStyle`은 아예 로드되지 않고, `array_nulls`가 꺼져 있으면 `None`이 `NULL`이라는 텍스트로 저장된다. 따라서 직접 쓴 SQL(`raw`, 트리거)에서도 세션 시간대는 `UTC`이고, 그 안에서 이 설정들을 `SET`하면 안 된다. 연결이 그 값을 다음 실행까지 가지고 가기 때문이다.
+  - **드라이버가 담지 못하는 값**(#103): `date`나 `timestamptz` 컬럼에 저장된 `infinity`, 9999년을 넘는 값, 기원전 값은 다른 프로그램만 쓸 수 있으며, 실행이 그것을 로드하면 `DatabaseError`다. 저장하거나 다시 로드할 수 없는 값은 값 검사가 거부한다. UTC로 1년에서 9999년 사이에 들지 않는 `datetime`, NUL이나 짝 없는 서로게이트가 든 텍스트, `float`의 범위를 넘는 `int`다. PostgreSQL이 에러 없이 바꾸는 값은 셋이다. `Decimal("sNaN")`은 `NaN`으로, `Decimal("-0")`은 `0`으로 저장되고(`numeric`에는 각각 하나뿐이다), `varchar(n)`은 길이를 넘는 공백을 버린다. 표의 어느 행에도 psycopg의 사용자 정의 어댑터는 필요 없다. `tests/integration/engine/test_type_mapping.py`가 행마다 쓰고 로드한다.
   - **enum 컬럼은 멤버의 값을 저장한다**(메인테이너, 2026-12-01)
     - 규칙: `enum_as`의 기본값은 `"text"`이고 각 멤버의 값을 저장하므로, 모든 멤버 값이 `str`이어야 한다. `IntEnum`과 `int` 값을 가진 평범한 `Enum`에는 행이 없으므로, 연산자가 그런 컬럼을 거부하고 seal도 거부한다(#9 부분 E2). `enum_as="native"`에는 타입 이름이 필요하고 그 이름을 짓는 일은 #25의 몫이므로, 그때까지 seal이 거부한다. `int` 컬럼에 주는 `IntEnum` 멤버는 그대로 값이다(D 부분).
-    - 이유: psycopg의 기본 덤퍼는 평범한 `Enum` 멤버의 값이 아니라 이름을 보낸다(스파이크 0012). 값을 보내는 것은 컴파일러가 한다(#16, §10.6).
+    - 이유: psycopg의 기본 덤퍼는 평범한 `Enum` 멤버의 값이 아니라 이름을 보낸다(스파이크 0012). 그래서 컴파일러가 값을 바인딩하고, 스냅샷을 만드는 쪽이 멤버를 찾는다. `text` 컬럼의 결과에는 enum 정보가 없으므로 드라이버는 할 수 없는 일이다(#103). 저장된 text가 어느 멤버의 값도 아니면 필드 이름을 담은 `DatabaseError`다.
     - 런타임: 힌트가 원인을 말한다. enum 컬럼은 멤버의 값을 저장하므로 `StrEnum`을 쓰거나, 컬럼을 값의 타입(`Col[int]`)으로 선언하라는 것이다.
   - **Phase 1a에는 `Literal[...]`과 제네릭 타입의 컬럼 타입이 없다**(메인테이너, 2026-12-01)
     - 규칙: `Literal[...]`, 제네릭 별칭(`list[str]`), `object`, `Any`, `X | None`이 아닌 union에는 행이 없다. 닫힌 값 집합은 `Enum`이다(한 가지 방법). 나중에 그중 하나를 허용하는 것은 호환된다.

@@ -1,5 +1,7 @@
 """What a use case gets for the rows of its loads (#17, design 4.7)."""
 
+from datetime import UTC, datetime, timedelta, timezone
+
 import pytest
 
 from platina.core.errors import (
@@ -15,6 +17,9 @@ from tests.support.replay import ORDER_ROW, START, WALLET_ROW, got, load_only, n
 
 ORDER = "order=Order.ref(key(11))"
 USER = "user=User.ref(key(1))"
+
+
+SEOUL = timezone(timedelta(hours=9))
 
 
 def item_row(number, order=11):
@@ -371,9 +376,47 @@ def test_a_value_that_is_no_member_is_reported_with_its_column():
     assert "mauve" not in str(trace.error)
 
 
-def _paint(stored):
+def test_an_enum_that_fails_in_its_own_way_is_reported_too():
+    # when
+    trace = replay(
+        _paint("mauve", "    @classmethod\n    def _missing_(cls, value):\n        {}[value]\n")
+    )
+    # then
+    assert isinstance(trace.error, DatabaseError)
+    assert trace.error.field == "color"
+
+
+@pytest.mark.parametrize(
+    ("stored", "loaded"),
+    [
+        (datetime(2026, 7, 1, 9, tzinfo=SEOUL), "2026-07-01T00:00:00+00:00"),
+        (datetime(2026, 7, 1, tzinfo=UTC), "2026-07-01T00:00:00+00:00"),
+        (None, "None"),
+    ],
+)
+def test_a_time_is_read_in_utc_in_a_field_and_in_a_value(stored, loaded):
+    # when
+    visit = got(_visit(stored))
+    # then
+    assert visit.said == (loaded, loaded)
+
+
+def _visit(stored):
+    before = (
+        "from datetime import datetime\n@value\nclass Stay:\n    end: Col[datetime | None]\n"
+        'class Visit(Entity, table="visits"):\n    id: Col[Id[Visit]] = pk()\n'
+        "    start: Col[datetime | None]\n    stay: Col[Stay] = embedded(prefix='stay_')\n"
+        "    @property\n    def said(self):\n"
+        "        return tuple(str(at and at.isoformat()) for at in (self.start, self.stay.end))\n"
+    )
+    row = (key(1), stored, stored)
+    return load_only("visit: Visit", "visit=Visit.ref(key(1))", [[row]], before=before)
+
+
+def _paint(stored, more=""):
     before = (
         "from enum import Enum\nclass Color(Enum):\n    RED = 'red'\n"
-        'class Paint(Entity, table="paints"):\n    id: Col[Id[Paint]] = pk()\n    color: Col[Color]\n'
+        + more
+        + 'class Paint(Entity, table="paints"):\n    id: Col[Id[Paint]] = pk()\n    color: Col[Color]\n'
     )
     return load_only("paint: Paint", "paint=Paint.ref(key(1))", [[(key(1), stored)]], before=before)

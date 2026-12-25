@@ -32,6 +32,7 @@ from platina.drivers.interface import (
 )
 from platina.drivers.psycopg._common import (
     IN_TRANSACTION,
+    SESSION_SETTINGS,
     Abandon,
     Propagate,
     any_fault_of,
@@ -71,6 +72,7 @@ class SyncPsycopgDriver:
             min_size=min_size,
             max_size=max_size,
             kwargs=connection_kwargs(adapters),
+            configure=_configure,
             timeout=timeout,
             open=False,
         )
@@ -215,6 +217,10 @@ def _rows(cursor: Cursor[TupleRow]) -> tuple[tuple[object, ...], ...] | Unreadab
         return tuple(cursor.fetchall())
     except Exception as e:  # a loader runs after the statement ran: report, never raise
         return UnreadableRows(any_fault_of(e))
+
+
+def _configure(conn: PlainConnection) -> None:
+    conn.execute(SESSION_SETTINGS)
 
 
 def _release(pool: ConnectionPool[PlainConnection], conn: PlainConnection) -> None:

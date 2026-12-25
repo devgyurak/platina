@@ -178,6 +178,11 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 7. **Adapters per pool, fixed at construction.** The driver takes an optional `AdaptersMap` in its
    constructor and gives the pool a child of it (or of psycopg's global map); nothing is ever
    registered globally and there is no way to register after the pool opened (F6).
+   **#103 (2026-12-24):** Phase 1a passes no map. The compiler binds plain values and the core
+   turns a loaded row into field values, so no row of the type mapping needs an adapter. Native
+   enums (#25) will be the first use. What the core cannot repair is how the server writes a value:
+   the pool sets `TimeZone`, `DateStyle`, `IntervalStyle`, `bytea_output`, `extra_float_digits`,
+   `client_encoding` and `array_nulls` on each new connection (one round trip, before its first use).
 8. **Dependencies.** Runtime: `psycopg[pool]>=3.3`, no libpq bundled - an application installs
    `psycopg[binary]` or a system libpq. Development and CI: a `binary` dependency group, in
    `default-groups`, outside `dev`; the free-threaded unit-test job installs with
@@ -302,3 +307,6 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - 2026-11-30 - accepted by the maintainer, every decision as written.
 - 2026-11-30 - renumbered 0013 before merging `develop`, where #87 took 0012 for the layering
   inside the core; content unchanged.
+- 2026-12-25 - amended with #19 and #103, for the maintainer to accept: `max_wait`, the pool's idle
+  connections are replaced after a loss, a cancelled statement ends on the server (decision 4); no
+  adapters in Phase 1a, session settings fixed on each connection (decision 7).

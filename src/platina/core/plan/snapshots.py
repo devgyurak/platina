@@ -7,6 +7,7 @@ the database answered into a value per parameter. A row that has to exist and do
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import cast
 
 from platina.core.errors import DatabaseError, NotFound, UsageError, VersionMismatch
@@ -363,13 +364,16 @@ def _fields(usecase: str, info: EntityInfo, row: Sequence[object]) -> Iterator[t
 
 
 def _value(usecase: str, info: EntityInfo, column: ColumnInfo, stored: object) -> object:
-    """A stored value as the field's type: the driver gives every type but an enum's as it is."""
+    """A stored value as the field's type (design 8.2): an enum's text is its member, and a time
+    is in UTC, whatever the driver gives. The rest the driver gives as is."""
+    if column.type.kind == "timestamptz" and isinstance(stored, datetime):
+        return stored.astimezone(UTC)
     members = column.type.enum
     if members is None or stored is None:
         return stored
     try:
         return members(stored)
-    except ValueError as error:
+    except Exception as error:  # an ``_missing_`` of the user may raise anything
         raise DatabaseError(
             f"{info.cls.__qualname__}.{'.'.join(column.path)} holds a value that is no member of "
             f"{members.__qualname__}",
