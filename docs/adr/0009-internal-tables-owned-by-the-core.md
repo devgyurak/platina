@@ -15,7 +15,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
 - Design 8.5 hands DDL to SQLAlchemy Core and Alembic in the optional extra. Spike 0004 item 5:
   for these tables that does not round-trip - partitions created outside migrations are proposed
   for `drop_table`, the downgrade cannot re-create them, and the partition scheme and `xid8`
-  columns are not compared. Whether the tables are partitioned is not known yet: it waits for the
+  columns are not compared. Whether the tables are partitioned was not known then: it waited for the
   cleanup-cost measurements (#72 for the run-ID tables, #73 for the outbox log, #32 for the jobs).
 - The maintainer chose option 3b of #63 on 2026-11-26 (direction only; the issue stays open): the
   core owns versioned SQL for these tables, there is no DDL at startup, and `platina[migrate]`
@@ -79,6 +79,8 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
    for their tables). No internal-table DDL is shipped before #72 has measured the cleanup cost,
    because the partition key must be part of every unique key (PostgreSQL 18, "Partitioning";
    spike 0004 H6) and changing it later is a table rewrite.
+   **Answered for the run-ID tables (Proposed, 2026-12-25):** no partitions
+   ([spike 0013](../spikes/0013-run-id-table-cleanup.md)). The keys are #63's.
 
 ## Consequences
 - A core-only install can create and upgrade what `app.run` needs; `platina[migrate]` users keep
@@ -130,3 +132,5 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   removed.
 - 2026-11-26 - accepted by the maintainer, on the condition that the decisions above (Decisions 1-3,
   Consequences) are in the text; #63 stays open for the items listed there.
+- 2026-12-25 - spike 0013 (#72) answers Decision 4 for `run_claim` and `run_result`: no partitions. For
+  the maintainer to accept.
