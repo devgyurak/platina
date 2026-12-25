@@ -43,6 +43,7 @@ from platina.drivers.interface import (
     SessionSource,
     SessionUnavailable,
     Statement,
+    StatementResult,
 )
 from platina.drivers.psycopg import AsyncPsycopgDriver, SyncPsycopgDriver
 from tests.support.database import fetch_plain, terminate_backend
@@ -225,6 +226,12 @@ class _BareStringParams:
 
     sql: str
     params: str
+
+
+def lost_within(reply: Reply, *results: StatementResult) -> bool:
+    """Whether ``reply`` is ``Lost`` with the first of ``results``, perhaps none: how many arrive
+    before the connection is given up is a matter of time."""
+    return isinstance(reply, Lost) and reply.results == results[: len(reply.results)]
 
 
 def with_string_params(sql: str, params: str) -> Statement:
