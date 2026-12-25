@@ -65,13 +65,14 @@ def resolved(tp: object, /) -> object:
     return tp
 
 
-def parts(tp: object, /) -> Iterator[object]:
+def parts(tp: object, /, *, but_not_in: type | None = None) -> Iterator[object]:
     """``tp`` and every type inside it: through ``type`` aliases, their arguments, ``NewType``s,
-    unions and collections, ``Callable`` included. An alias that names itself is read once."""
-    return _parts(tp, set())
+    unions and collections, ``Callable`` included. An alias that names itself is read once.
+    ``but_not_in``: a generic class whose arguments are left out."""
+    return _parts(tp, set(), but_not_in)
 
 
-def _parts(tp: object, seen: set[int]) -> Iterator[object]:
+def _parts(tp: object, seen: set[int], but_not_in: type | None) -> Iterator[object]:
     yield tp
     origin = typing.get_origin(tp)
     alias = origin if isinstance(origin, typing.TypeAliasType) else tp
@@ -84,11 +85,11 @@ def _parts(tp: object, seen: set[int]) -> Iterator[object]:
     arguments = typing.get_args(tp)
     if origin is typing.Annotated:
         inside.append(arguments[0])
-    elif origin is not typing.Literal:
+    elif origin is not typing.Literal and (origin is None or origin is not but_not_in):
         for one in arguments:  # the parameters of a ``Callable`` are a list
             inside.extend(typing.cast("list[object]", one) if isinstance(one, list) else [one])
     for one in inside:
-        yield from _parts(one, seen)
+        yield from _parts(one, seen, but_not_in)
 
 
 def metadata(tp: object, /) -> tuple[object, ...]:

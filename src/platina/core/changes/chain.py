@@ -39,6 +39,7 @@ from platina.core.changes.writes import own_row
 from platina.core.errors import ChainClosed, UsageError
 from platina.core.schema.types import is_entity_class
 from platina.core.snapshot.moves import in_step, is_moved, mark_moved, moved_now
+from platina.core.snapshot.partial import CountedRows, ExistingRows, FilteredRows
 from platina.core.snapshot.shape import RelationShape, shape_of
 from platina.core.snapshot.storage import (
     OUTDATED,
@@ -209,6 +210,9 @@ class Chain:
             self._handed_out.pop(id(replaced), None)
 
 
+type _Part = CountedRows | ExistingRows | FilteredRows
+
+
 class _Effect:
     """What one step's writes do to the rows the chain shows."""
 
@@ -222,6 +226,12 @@ class _Effect:
         self.written: list[tuple[RowId, tuple[object, ...], frozenset[str]]] = []
         """Rows that may now match another key: the row, its values, and the columns written (all
         of them for a new row)."""
+        self.removed: dict[tuple[RowId, str], int] = {}
+        """How many rows were deleted from a root's owned relation."""
+        self.updated: set[tuple[RowId, str]] = set()
+        """The owned relations with a row that was modified."""
+        self.classes: set[type[object]] = set()
+        """The classes of every row the step wrote."""
         self.replaced: list[object] = []
         """The snapshots whose rows changed: reading one again would be stale."""
         self._touched: set[RowId] = set()
@@ -233,6 +243,7 @@ class _Effect:
 
     def _row(self, write: RowWrite) -> None:
         key = write_id(write)
+        self.classes.add(key[0])
         if isinstance(write, RowInsert):
             self._inserted(key, _values(write.row))
             for added in write.children:
@@ -242,23 +253,30 @@ class _Effect:
         self._touched.add(key)
         if isinstance(write, RowDelete):
             self.deleted.add(key)
+            owned_relations = (one for one in shape_of(key[0]).relations.values() if one.owned)
+            self.classes.update(one.key().owner for one in owned_relations)
             return
         if write.ops:
             self._modified(key, write.row, write.ops)
         for child in write.children:
+            self.classes.add(type(child.item))
+            owned = (key, child.relation.name)
             if isinstance(child, ChildInsert):
                 row = LoadedRow(child.values, token=child.item)
                 item = instance_of(type(child.item), row)
-                self.added.setdefault((key, child.relation.name), []).append(item)
+                self.added.setdefault(owned, []).append(item)
                 self._inserted(child_id(child), child.values)
                 continue
             self.replaced.append(child.item)
             if isinstance(child, ChildDelete):
                 self.deleted.add(child_id(child))
+                self.removed[owned] = self.removed.get(owned, 0) + 1
             else:
+                self.updated.add(owned)
                 self._modified(child_id(child), child.item, child.ops)
 
     def _inserted(self, key: RowId, values: tuple[object, ...]) -> None:
+        self.classes.add(key[0])
         self.written.append((key, values, frozenset(shape_of(key[0]).names)))
 
     def _modified(self, key: RowId, row: object, ops: tuple[Op[Any], ...]) -> None:
@@ -299,10 +317,16 @@ class _Effect:
             if held is None:
                 return None
             return OUTDATED if self._gone(held) else self._entity(held)
-        items = cast(tuple[object, ...], held)
         if shape.owned and key in self.deleted:
-            # They went with their root, whose view stays readable.
-            return tuple(self._renewed(item) for item in items)
+            # Its rows went with it, and its view stays readable.
+            return self._all_renewed(held)
+        if isinstance(held, (CountedRows, ExistingRows, FilteredRows)) and self._part_changed(
+            (key, name), shape, held
+        ):
+            return self._part((key, name), shape, held)
+        if isinstance(held, (CountedRows, ExistingRows)):
+            return held
+        items = cast(tuple[object, ...], held)
         if not shape.owned and self._moved_rows(shape, values[shape_of(cls).key], items):
             return OUTDATED
         kept = tuple(self._entity(item) for item in items if not self._gone(item))
@@ -310,7 +334,28 @@ class _Effect:
         unchanged = len(kept) == len(items) and all(
             new is old for new, old in zip(kept, items, strict=True)
         )
-        return items if unchanged and not added else (*kept, *added)
+        if unchanged and not added:
+            return items
+        rows = (*kept, *added)
+        return _as_held(held, rows)
+
+    def _part_changed(self, owned: tuple[RowId, str], shape: RelationShape, held: _Part) -> bool:
+        """Whether a step may have changed what a partial load says about a relation."""
+        if not shape.owned:
+            return shape.key().owner in self.classes
+        if isinstance(held, FilteredRows):
+            return owned in self.added or owned in self.updated
+        return owned in self.added or owned in self.removed
+
+    def _part(self, owned: tuple[RowId, str], shape: RelationShape, held: _Part) -> object:
+        """A count follows the rows a root adds and deletes, and a row that was added exists. In
+        every other case only the database knows."""
+        added, removed = len(self.added.get(owned, [])), self.removed.get(owned, 0)
+        if shape.owned and isinstance(held, CountedRows):
+            return CountedRows(held.relation, max(0, len(held) + added - removed))
+        if shape.owned and isinstance(held, ExistingRows) and added:
+            return ExistingRows(held.relation, True)
+        return OUTDATED
 
     def _gone(self, held: object) -> bool:
         """Whether the step deleted a related row, itself or with the root that owns it."""
@@ -353,6 +398,12 @@ class _Effect:
         key = row_id(held)
         row = self.on(key, state)
         return held if row is state and key not in self._touched else self._renewed(held, row)
+
+    def _all_renewed(self, held: object) -> object:
+        if not isinstance(held, tuple):
+            return held
+        items = cast(tuple[object, ...], held)
+        return _as_held(items, tuple(self._renewed(item) for item in items))
 
     def _renewed(self, held: object, row: LoadedRow | None = None) -> object:
         state = state_of(held)
@@ -398,10 +449,15 @@ def _frozen(value: object) -> object:
     return instance_of(type(value), state.cell.row) if isinstance(state, ViewRow) else value
 
 
+def _as_held(held: object, items: tuple[object, ...]) -> tuple[object, ...]:
+    """``items`` as the kind of collection ``held`` is: a filtered one stays that."""
+    return FilteredRows(items) if isinstance(held, FilteredRows) else items
+
+
 def _loaded_related(row: LoadedRow) -> Iterator[tuple[object, LoadedRow]]:
     for held in row.relations.values():
         for one in cast(tuple[object, ...], held) if isinstance(held, tuple) else (held,):
-            state = None if one is None or one is OUTDATED else state_of(one)
+            state = state_of(one) if is_entity_class(type(one)) else None
             if isinstance(state, LoadedRow):
                 yield one, state
 
@@ -433,8 +489,8 @@ class _Copies:
             items = cast(tuple[object, ...], held)
             copies = tuple(self._entity(item) for item in items)
             same = all(new is old for new, old in zip(copies, items, strict=True))
-            return items if same else copies
-        return held if held is None or held is OUTDATED else self._entity(held)
+            return items if same else _as_held(items, copies)
+        return self._entity(held) if held is not None and is_entity_class(type(held)) else held
 
     def _entity(self, held: object) -> object:
         if id(held) not in self._made:

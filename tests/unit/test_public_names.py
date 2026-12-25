@@ -68,6 +68,12 @@ CHANGE_NAMES = [
     ("step", "platina.core.model.steps"),
 ]
 
+# #14: load declarations.
+LOAD_NAMES = [
+    ("Load", "platina.core.model.loads"),
+    ("Profile", "platina.core.model.loads"),
+]
+
 # #94: use cases, their options and what the runner fills.
 USECASE_NAMES = [
     ("INJECTED", "platina.core.plan.injected"),
@@ -90,7 +96,8 @@ USECASE_NAMES = [
     + CONSTRAINT_NAMES
     + REPOSITORY_NAMES
     + CHANGE_NAMES
-    + USECASE_NAMES,
+    + USECASE_NAMES
+    + LOAD_NAMES,
 )
 def test_platina_public_name_is_the_core_object(name, module):
     # given
@@ -111,6 +118,7 @@ def test_platina_all_lists_exactly_the_exceptions_and_the_declaration_names():
         | set(dict(REPOSITORY_NAMES))
         | set(dict(CHANGE_NAMES))
         | set(dict(USECASE_NAMES))
+        | set(dict(LOAD_NAMES))
     )
     # when
     public = set(platina.__all__)

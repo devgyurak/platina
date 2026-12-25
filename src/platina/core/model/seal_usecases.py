@@ -5,11 +5,12 @@ the engine runs, by registry name. It raises ``SealError`` at the first violatio
 order, then parameter order:
 
 - every parameter has an annotation that evaluates, with no quoted type left;
-- an injected type (``Now``) has the default ``INJECTED``, and no other parameter has it;
+- an injected type (``Now``) and a dependent load have the default ``INJECTED``, and no other
+  parameter has it;
 - a declared class a parameter names is part of the registry (ADR-0014 point 6);
 - two use cases have two names: the name finds the record, and is what an outbox command keeps.
 
-The loads of a use case, and with them its dependent loads, join with #14.
+The loads of a use case are checked in ``seal_loads``; each record has the plan of their stages.
 """
 
 import annotationlib
@@ -24,17 +25,26 @@ from platina.core.model import annotations
 from platina.core.model.functions import registry_name
 from platina.core.model.locations import location_of
 from platina.core.model.registry import Registry
+from platina.core.model.seal_loads import (
+    LoadedParameter,
+    read_parameter,
+    seal_plan,
+    seal_repositories,
+)
 from platina.core.model.usecases import Usecase, invoke
 from platina.core.plan.injected import InjectedKind, InjectedType, is_injected
 from platina.core.plan.usecases import ParameterInfo, UsecaseRecord
+from platina.core.schema.entities import EntityMap
 from platina.core.schema.types import is_event_class, is_value_class
 
 
-def seal_usecases(registry: Registry, /) -> Mapping[str, UsecaseRecord]:
-    """The record of every use case in ``registry``, by registry name."""
+def seal_usecases(registry: Registry, entities: EntityMap, /) -> Mapping[str, UsecaseRecord]:
+    """The record of every use case in ``registry``, by registry name; ``entities`` is the
+    registry's sealed map."""
+    seal_repositories(registry, entities)
     records: dict[str, UsecaseRecord] = {}
     for declared in registry.usecases:
-        record = _record(registry, declared)
+        record = _record(registry, entities, declared)
         other = records.get(record.name)
         if other is not None:
             _fail(
@@ -48,17 +58,19 @@ def seal_usecases(registry: Registry, /) -> Mapping[str, UsecaseRecord]:
     return types.MappingProxyType(records)
 
 
-def _record(registry: Registry, declared: Usecase[...]) -> UsecaseRecord:
+def _record(registry: Registry, entities: EntityMap, declared: Usecase[...]) -> UsecaseRecord:
     function = declared.__platina_function__
     evaluated = _annotations(declared)
+    parameters = [
+        _parameter(registry, declared, parameter, evaluated)
+        for parameter in declared.__platina_signature__.parameters.values()
+    ]
     return UsecaseRecord(
         name=registry_name(function),
         location=location_of(function),
         options=declared.__platina_options__,
-        parameters=tuple(
-            _parameter(registry, declared, parameter, evaluated)
-            for parameter in declared.__platina_signature__.parameters.values()
-        ),
+        parameters=tuple(info for info, _ in parameters),
+        loads=seal_plan(declared, entities, [loaded for _, loaded in parameters]),
         invoke=partial(invoke, declared),
     )
 
@@ -85,7 +97,7 @@ def _parameter(
     declared: Usecase[...],
     parameter: inspect.Parameter,
     evaluated: dict[str, Any],
-) -> ParameterInfo:
+) -> tuple[ParameterInfo, LoadedParameter]:
     name = parameter.name
     label = f"{declared.__qualname__}'s parameter {name}"
     if name not in evaluated:
@@ -113,27 +125,6 @@ def _parameter(
             "remove the quotes or the `from __future__ import annotations`: annotations are "
             "evaluated lazily, so a name defined later needs neither",
         )
-    injected = _injected(annotation)
-    written = inspect.formatannotation(annotation)
-    if injected is not None and not is_injected(parameter.default):
-        _fail(
-            declared,
-            f"{label} is filled by the runner but does not default to INJECTED",
-            f"write `{name}: {written} = INJECTED`; bind and app.run never take it",
-        )
-    if injected is None and is_injected(parameter.default):
-        _fail(
-            declared,
-            f"{label} defaults to INJECTED, but the runner does not fill a {written}",
-            "remove the default, or declare an injected type (`Now`)",
-        )
-    if injected is None and _has_injected_inside(annotation):
-        _fail(
-            declared,
-            f"{label} has an injected type inside its annotation, {written}",
-            f"write `{name}: Now = INJECTED`: a time that the caller binds would be the same at "
-            "every retry; for a time of the caller, use `datetime`",
-        )
     registered = {*registry.entities, *registry.values, *registry.events}
     for cls in _declared(annotation):
         if cls not in registered:
@@ -146,7 +137,39 @@ def _parameter(
                 else f"list its module, {cls.__module__!r}, in App(modules=[...])",
                 entity=cls,
             )
-    return ParameterInfo(name, annotation, injected)
+    loaded = read_parameter(declared, name, annotation)
+    form = loaded.dependent
+    injected = _injected(annotation)
+    written = inspect.formatannotation(annotation)
+    if injected is not None and not is_injected(parameter.default):
+        _fail(
+            declared,
+            f"{label} is filled by the runner but does not default to INJECTED",
+            f"write `{name}: {written} = INJECTED`; bind and app.run never take it",
+        )
+    if form is not None and not is_injected(parameter.default):
+        lacks = parameter.default is parameter.empty
+        _fail(
+            declared,
+            f"{label} is filled by a dependent load ({form}) but "
+            f"{'has no default' if lacks else 'does not default to INJECTED'}",
+            f"write {name}: {written} = INJECTED (the runner fills it; bind and app.run never "
+            "take it)",
+        )
+    if injected is None and form is None and is_injected(parameter.default):
+        _fail(
+            declared,
+            f"{label} defaults to INJECTED, but the runner does not fill a {written}",
+            "remove the default, or declare an injected type (`Now`) or a dependent load",
+        )
+    if injected is None and _has_injected_inside(annotation):
+        _fail(
+            declared,
+            f"{label} has an injected type inside its annotation, {written}",
+            f"write `{name}: Now = INJECTED`: a time that the caller binds would be the same at "
+            "every retry; for a time of the caller, use `datetime`",
+        )
+    return ParameterInfo(name, annotation, injected or ("load" if form else None)), loaded
 
 
 def _injected(annotation: object) -> InjectedKind | None:

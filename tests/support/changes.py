@@ -10,7 +10,7 @@ annotations.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, cast
 
@@ -46,12 +46,14 @@ from platina.core.changes.record import (
     RowInsert,
     RowUpdate,
 )
+from platina.core.expr.refs import RelationRef
 from platina.core.snapshot.ids import fallback_id, installed
 from platina.core.snapshot.moves import step_scope
+from platina.core.snapshot.partial import CountedRows, FilteredRows
 from platina.core.snapshot.shape import shape_of
 from platina.core.snapshot.storage import LoadedRow, ViewRow, instance_of, state_of
 from tests.support.fields import Money
-from tests.support.relations import Item, User
+from tests.support.relations import Item, Post, User
 
 
 class Cart(Entity, table="carts", aggregate_root=True):
@@ -550,3 +552,30 @@ def new_item() -> Item:
 def rename_with_a_chain_of_its_own(user: User) -> None:
     with chain(user) as (c, user):
         c.run(rename_user, user)
+
+
+# --------------------------------------------------------------------------- partial loads
+
+
+def cart_holding(lines: object, *counts: int) -> Cart:
+    """A loaded cart whose ``lines`` hold what a partial load leaves; ``counts``: the lines of a
+    filtered load."""
+    cart = cart_with(*counts)
+    row = _row(cart)
+    held = FilteredRows(cart.lines) if lines is FilteredRows else lines
+    return instance_of(Cart, replace(row, relations={**row.relations, "lines": held}))
+
+
+def lines_ref() -> RelationRef:
+    return RelationRef(Cart, "lines")
+
+
+def post_with_comments_counted(number: int) -> Post:
+    post = Post.stub(comments=[])
+    counted = CountedRows(RelationRef(Post, "comments"), number)
+    return instance_of(Post, replace(_row(post), relations={"comments": counted}))
+
+
+def line_of(cart: Cart) -> Line:
+    """A loaded line of ``cart`` that another load read."""
+    return Line.stub(cart_id=cart.id, count=1)

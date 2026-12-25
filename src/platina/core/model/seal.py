@@ -204,7 +204,7 @@ class _Seal:
             )
         column_type = self._column_type(cls, name, declared, spec)
         role: ColumnRole = "version" if spec.kind == "version" else "column"
-        return (ColumnInfo(name, (name,), column_type, nullable, role),)
+        return (ColumnInfo(name, (name,), column_type, nullable, role, unique=spec.unique),)
 
     def _column_type(
         self, cls: type, name: str, declared: object, spec: FieldSpec
@@ -302,7 +302,9 @@ class _Seal:
                 f"declare it `{name}: Col[{expected}]` (or name the entity it points to)",
             )
         column_type = self._column_type(cls, name, declared, spec)
-        return ColumnInfo(name, (name,), column_type, nullable, role, references=target)
+        return ColumnInfo(
+            name, (name,), column_type, nullable, role, references=target, unique=spec.unique
+        )
 
     def key_target(self, cls: type, name: str, spec: FieldSpec) -> type:
         """The entity the ``fk`` / ``parent_fk`` lambda of ``cls.name`` returns, checked."""

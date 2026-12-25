@@ -6,9 +6,9 @@ import pytest
 
 from platina import REPEATABLE_READ, Retry, SealError, SourceLocation, UsageError
 from platina.core.model.registry import Registry, collect
-from platina.core.model.seal_usecases import seal_usecases
 from platina.core.plan.options import RunOptions
-from tests.support.changes import Cart, cart_with, shown
+from tests.support.changes import Cart, Line, Tick, cart_with, shown
+from tests.support.fields import Money
 from tests.support.usecases import (
     ACT_LINE,
     NAME,
@@ -17,6 +17,7 @@ from tests.support.usecases import (
     fill,
     filled_with,
     importing_module,
+    seal_declarations,
     seal_module,
     untyped,
     usecase_module,
@@ -93,7 +94,7 @@ def test_a_record_has_the_name_the_place_the_options_and_the_parameters():
 
 def test_a_record_runs_the_function_on_a_value_for_every_parameter():
     # given
-    record = seal_usecases(Registry.of(Cart, fill))[f"{NAME}.fill"]
+    record = seal_declarations(Cart, Line, Tick, Money, fill)[f"{NAME}.fill"]
     # when
     result = record.invoke({"now": NOW, "note": "n", "cart": cart_with(), "count": 7})
     # then
@@ -102,7 +103,7 @@ def test_a_record_runs_the_function_on_a_value_for_every_parameter():
 
 def test_the_records_cannot_be_changed():
     # given
-    records = seal_usecases(Registry.of(Cart, fill))
+    records = seal_declarations(Cart, Line, Tick, Money, fill)
     # when / then
     with pytest.raises(TypeError):
         untyped(records)["x"] = records[f"{NAME}.fill"]
@@ -255,7 +256,7 @@ def test_two_use_cases_of_one_name_are_refused():
     first, second = usecase_module("count: int"), usecase_module("count: int")
     # when
     with pytest.raises(SealError, match=f"two use cases are named {ACT}") as raised:
-        seal_usecases(Registry.of(first.act, second.act))
+        seal_declarations(first.act, second.act)
     # then
     assert isinstance(raised.value.location, SourceLocation)
     assert raised.value.details[0][0] == "Also"

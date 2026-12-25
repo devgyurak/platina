@@ -39,6 +39,8 @@ class ColumnInfo:
     """The entity an ``fk`` / ``parent_fk`` points to."""
     generated: Generated | None = None
     """How the primary key of a new row is filled."""
+    unique: bool = False
+    """Declared ``unique=True``: at most one row has a value, so a Finder can use it."""
 
 
 @dataclass(frozen=True, slots=True)

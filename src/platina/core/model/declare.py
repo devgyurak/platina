@@ -247,6 +247,7 @@ def field(
     spec = col.spec()
     _reject_specifier_kind(cls, name, spec, kinds, kind)
     _reject_server_default(cls, name, spec, kind, allowed=server_default)
+    _reject_unique(cls, name, spec, kind)
     _reject_both_defaults(cls, name, spec)
     _reject_unhashable_default(cls, name, spec)
     return col
@@ -312,6 +313,17 @@ def _reject_server_default(
             entity=cls,
             field=name,
             hint=f"{a(kind)} is complete when it is built: give a default with `column(default=...)`",
+        )
+
+
+def _reject_unique(cls: type[object], name: str, spec: FieldSpec, kind: DeclaringKind) -> None:
+    """Which rows a value may not repeat in is a rule of a table, and only an entity has one."""
+    if spec.unique and kind != "entity":
+        raise UsageError(
+            f"{cls.__qualname__}.{name} has unique=True, which {a(kind)} cannot have",
+            entity=cls,
+            field=name,
+            hint="declare `unique=True` on a column of the entity",
         )
 
 

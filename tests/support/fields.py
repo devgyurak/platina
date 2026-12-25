@@ -133,6 +133,14 @@ def declare_value_with_server_default() -> type[object]:
     return ServerStamped
 
 
+def declare_value_with_a_unique_field() -> type[object]:
+    @value
+    class Code:
+        text: Col[str] = column(unique=True)
+
+    return Code
+
+
 def declare_value_decorated_twice() -> type[object]:
     @value
     @value
