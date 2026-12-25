@@ -202,7 +202,7 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   statement's status tag and row count; rows or the unreadable marker; the fault's SQLSTATE and
   constraint / table names; and, under lost, that a missing result proves nothing. Engine replay
   tests build these as plain data.
-- The sync variant is a hand-kept mirror of the async one until #19; review keeps them in step.
+- The sync variant is generated from the async one by `tools/syncgen.py` (#19).
 - For #17: `Failed` before `COMMIT` is a rollback the engine must send (a client-side fault leaves
   the transaction open); a result whose `rows` is `UnreadableRows` is an error at that position,
   but the commit outcome still reads off the statuses. `SessionUnavailable` is not a
@@ -214,6 +214,16 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   `Lost` the engine needs a new session for its rerun. A string that cannot be encoded (a lone
   surrogate) propagates as `UnicodeEncodeError` with the transaction open; whether the runner turns
   such data errors into a fault is #17's.
+- **Amended with #19 (Proposed, 2026-12-24):** `session()` takes an optional `max_wait`, which
+  shortens the pool's own limit to what is left of the run's budget. Nothing needs `cancel_safe()`:
+  the deadline does not interrupt a round trip under way (ADR-0008). When a connection breaks, the
+  driver drops the pool's idle ones (`drain`), so a run that has to find out whether it committed
+  does not meet one dead connection after another. It does not ask them (`check`): that would wait for
+  the network, outside the run's budget. Returning a connection is shielded from an anyio
+  cancellation (`platina.drivers.shield`). A cancellation of a round trip that is not shielded ends the
+  statement on the server: psycopg's clean-up runs under a shield of at most 2 seconds, and the
+  connection is rolled back and kept, or closed (`InterruptibleConnection`). A data error such as
+  `UnicodeEncodeError` leaves the run as it is, after a rollback.
 - A dumper error on a statement after `COMMIT` in the same pipeline propagates with the data
   committed. The engine's commit batch has no parameters after `COMMIT`, so it cannot reach this
   today; a statement with parameters placed after `COMMIT` would need #17 to treat that

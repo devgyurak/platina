@@ -1,18 +1,20 @@
+# Generated from src/platina/drivers/psycopg/async_.py by tools/syncgen.py. Do not edit.
 """Sync psycopg driver: a pool of autocommit connections, one pipeline per round trip, COPY.
 
-Hand-written mirror of ``async_.py`` until #19 generates it from there; change both together.
-ADR-0013.
+``sync_.py`` is generated from ``async_.py`` by ``tools/syncgen.py``. ADR-0013.
 """
 
 from __future__ import annotations
 
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from functools import partial
+from time import monotonic
 from types import TracebackType
 from typing import Self
 
 import psycopg
-from psycopg import Connection, Cursor
+from psycopg import Cursor
 from psycopg.adapt import AdaptersMap
 from psycopg.rows import TupleRow
 from psycopg_pool import ConnectionPool
@@ -40,6 +42,8 @@ from platina.drivers.psycopg._common import (
     unclean,
     verdict,
 )
+from platina.drivers.psycopg._interrupt import PlainConnection, uninterrupted
+from platina.drivers.shield import unshielded
 
 
 class SyncPsycopgDriver:
@@ -61,14 +65,17 @@ class SyncPsycopgDriver:
         timeout: float = 30.0,
     ) -> None:
         self._timeout = timeout
-        self._pool: ConnectionPool[Connection[TupleRow]] = ConnectionPool(
+        self._pool: ConnectionPool[PlainConnection] = ConnectionPool(
             conninfo,
+            connection_class=PlainConnection,
             min_size=min_size,
             max_size=max_size,
             kwargs=connection_kwargs(adapters),
             timeout=timeout,
             open=False,
         )
+        self._drained_at = 0.0
+        """When a lost connection last made the pool replace its idle ones (``monotonic``)."""
 
     def __enter__(self) -> Self:
         try:
@@ -89,23 +96,41 @@ class SyncPsycopgDriver:
         self._pool.close()
 
     @contextmanager
-    def session(self) -> Generator[Session]:
+    def session(self, max_wait: float | None = None, /) -> Generator[Session]:
         """Lend a connection for one run; it goes back clean on every path (ADR-0013)."""
+        limit = self._timeout if max_wait is None else min(max_wait, self._timeout)
         try:
-            conn = self._pool.getconn()
+            conn = self._pool.getconn(limit)
         except psycopg.Error as e:
             raise SessionUnavailable(fault_of(e)) from e
+        session, lent_at = _SyncPsycopgSession(conn), monotonic()
         try:
-            yield _SyncPsycopgSession(conn)
+            yield session
         finally:
-            _release(self._pool, conn)
+            with unshielded():
+                try:
+                    if session.lost and lent_at > self._drained_at:
+                        # After a failover the idle ones are gone too. Not ``pool.check()``, which
+                        # asks each of them and waits as long as the network takes to answer.
+                        self._drained_at = monotonic()
+                        self._pool.drain()
+                finally:
+                    _release(self._pool, conn)
 
 
 class _SyncPsycopgSession:
-    def __init__(self, conn: Connection[TupleRow]) -> None:
+    def __init__(self, conn: PlainConnection) -> None:
         self._conn = conn
+        self.lost = False
+        """The connection broke, and was not closed by this side."""
 
     def pipeline(self, statements: Sequence[Statement], /) -> Reply:
+        return uninterrupted(self._conn, partial(self._pipeline, statements))
+
+    def copy_in(self, statement: Statement, rows: Sequence[Sequence[object]], /) -> Reply:
+        return uninterrupted(self._conn, partial(self._copy_in, statement, rows))
+
+    def _pipeline(self, statements: Sequence[Statement]) -> Reply:
         conn = self._conn
         cursors: list[Cursor[TupleRow]] = []
         in_block: Exception | None = None
@@ -139,12 +164,13 @@ class _SyncPsycopgSession:
             case Propagate(error):
                 raise error  # a programming error (ADR-0013 decision 3)
             case Abandon(fault):
+                self.lost = conn.broken
                 conn.close()  # nothing more can be known or run on it
                 return Lost(received, fault)
             case reply:
                 return reply
 
-    def copy_in(self, statement: Statement, rows: Sequence[Sequence[object]], /) -> Reply:
+    def _copy_in(self, statement: Statement, rows: Sequence[Sequence[object]]) -> Reply:
         conn = self._conn
         try:
             cursor = conn.cursor()
@@ -153,6 +179,7 @@ class _SyncPsycopgSession:
                     copy.write_row(row)
         except psycopg.Error as e:
             if unclean(conn):
+                self.lost = conn.broken
                 conn.close()
                 return Lost((), fault_of(e))
             return settle((), fault_of(e), lost=False)
@@ -190,13 +217,13 @@ def _rows(cursor: Cursor[TupleRow]) -> tuple[tuple[object, ...], ...] | Unreadab
         return UnreadableRows(any_fault_of(e))
 
 
-def _release(pool: ConnectionPool[Connection[TupleRow]], conn: Connection[TupleRow]) -> None:
+def _release(pool: ConnectionPool[PlainConnection], conn: PlainConnection) -> None:
     """Return ``conn`` idle, or closed so that the pool replaces it - on every path.
 
     Idle: returned as is. In a transaction (open or aborted): rolled back, closed if that fails or
     is interrupted. Anything else (broken, a round trip still active, unknown): closed without a
     ``ROLLBACK``, which could block on a connection in that state. Never ``pool.connection()``:
-    its clean exit commits an open transaction. Shielding this from cancellation is #19's.
+    its clean exit commits an open transaction.
     """
     try:
         if unclean(conn):

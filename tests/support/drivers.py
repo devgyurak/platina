@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractAsyncContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
@@ -36,14 +37,16 @@ from psycopg.adapt import AdaptersMap, Dumper, Loader
 from platina.drivers.interface import (
     AsyncSession,
     AsyncSessionSource,
+    Lost,
     Reply,
     Session,
     SessionSource,
+    SessionUnavailable,
     Statement,
 )
 from platina.drivers.psycopg import AsyncPsycopgDriver, SyncPsycopgDriver
 from tests.support.database import fetch_plain, terminate_backend
-from tests.support.statements import BACKEND_PID, first_value
+from tests.support.statements import BACKEND_PID, TERMINATE_OWN_BACKEND, first_value
 
 type Variant = Literal["sync", "async"]
 
@@ -120,8 +123,8 @@ class _AsyncSource:
     source: AsyncSessionSource
 
     @contextmanager
-    def session(self) -> Iterator[Session]:
-        with _hosted(self.runner, self.source.session()) as session:
+    def session(self, max_wait: float | None = None, /) -> Iterator[Session]:
+        with _hosted(self.runner, self.source.session(max_wait)) as session:
             yield _AsyncSessionFacade(self.runner, session)
 
 
@@ -417,3 +420,59 @@ def pipeline_capturing(session: Session, statements: Sequence[Statement]) -> Rep
         return session.pipeline(statements)
     except Exception as error:
         return error
+
+
+def terminated_sessions(driver: SessionSource, dsn: str, count: int) -> None:
+    """Terminate the backends of ``count`` sessions after giving them back, so the pool holds
+    connections that it does not know to be gone; one session then finds out."""
+    with ExitStack() as held:
+        pids = [backend_pid(held.enter_context(driver.session())) for _ in range(count)]
+    for pid in pids:
+        terminate_backend(dsn, pid)
+    with driver.session() as session:
+        reply = session.pipeline([BACKEND_PID])
+    assert isinstance(reply, Lost), reply
+
+
+def lose_a_connection(driver: SessionSource) -> None:
+    """One session finds its backend gone."""
+    with driver.session() as session:
+        reply = session.pipeline([TERMINATE_OWN_BACKEND])
+    assert isinstance(reply, Lost), reply
+
+
+def renewed_between_two_losses(driver: SessionSource, dsn: str) -> tuple[int, list[int]]:
+    """Two sessions of a pool of two lose their backends, one after the other. The backend that a
+    session gets in between, and those of two sessions afterwards."""
+    with driver.session() as first:
+        with driver.session() as second:
+            reply = second.pipeline([TERMINATE_OWN_BACKEND])
+            assert isinstance(reply, Lost), reply
+        with driver.session() as session:
+            fresh = backend_pid(session)
+        reply = first.pipeline([TERMINATE_OWN_BACKEND])
+        assert isinstance(reply, Lost), reply
+    with driver.session() as one, driver.session() as other:
+        return fresh, [backend_pid(one), backend_pid(other)]
+
+
+def kept_after(driver: SessionSource, loses: Statement) -> int:
+    """How many connections of a pool of two are still in it after ``loses`` cost one of them."""
+    with driver.session() as one, driver.session() as other:
+        before = {backend_pid(one), backend_pid(other)}
+    with driver.session() as session:
+        reply = session.pipeline([loses])
+        assert isinstance(reply, Lost), reply
+    with driver.session() as one, driver.session() as other:
+        return len(before & {backend_pid(one), backend_pid(other)})
+
+
+def seconds_until_unavailable(driver: SessionSource, max_wait: float) -> float:
+    """How long a session that cannot be had took to say so."""
+    began = time.monotonic()
+    try:
+        with driver.session(max_wait):
+            pass
+    except SessionUnavailable:
+        return time.monotonic() - began
+    raise AssertionError("there was a connection")

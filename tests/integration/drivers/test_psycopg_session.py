@@ -14,24 +14,41 @@ import pytest
 from psycopg_pool import PoolClosed
 
 from platina.drivers.interface import Completed, SessionUnavailable, StatementResult
-from tests.support.cancellation import cancel_driver_open, cancel_pipeline_waiting_on_lock
+from platina.drivers.psycopg._interrupt import GRACE
+from tests.support.cancellation import (
+    cancel_copy_waiting_on_lock,
+    cancel_driver_open,
+    cancel_on_a_network_that_does_not_answer,
+    cancel_pipeline_waiting_on_lock,
+    cancel_while_computing,
+    outlast_the_grace,
+)
 from tests.support.database import ITEM_IDS, create_items, fetch_plain
 from tests.support.drivers import (
     Interrupted,
     backend_pid,
     child_adapters,
     fail_inside_session,
+    failing_uuid_adapters,
+    kept_after,
     leave_after_the_backend_died,
+    lose_a_connection,
     pool_warnings,
     register_upper_text,
+    renewed_between_two_losses,
     run_in_session,
+    seconds_until_unavailable,
     session_pid,
+    terminated_sessions,
     upper_text_adapters,
 )
+from tests.support.network import network_to
 from tests.support.statements import BEGIN, SQL, TERMINATE_OWN_BACKEND, insert_item
 
 UNREACHABLE_DSN = "postgresql://platina:platina@localhost:1/platina"
 SELECT_TEXT = SQL("SELECT 'abc'::text")
+
+cancelled_by = pytest.mark.parametrize("how", ["task", "scope"])
 
 # --------------------------------------------------------------------------- release
 
@@ -174,25 +191,67 @@ def test_session_after_a_lost_connection_gets_a_new_backend(driver):
     assert pid != lost_pid
 
 
-def test_async_pipeline_cancelled_while_running_raises_cancelled_error(database_dsn):
+@cancelled_by
+def test_async_pipeline_cancelled_while_running_raises_cancelled_error(database_dsn, how):
     # when
-    scenario = cancel_pipeline_waiting_on_lock(database_dsn)
+    scenario = cancel_pipeline_waiting_on_lock(database_dsn, how)
     # then
     assert type(scenario.outcome) is asyncio.CancelledError
 
 
-def test_async_session_after_a_cancelled_pipeline_runs_statements(database_dsn):
+@cancelled_by
+def test_async_session_after_a_cancelled_pipeline_runs_statements(database_dsn, how):
     # when
-    scenario = cancel_pipeline_waiting_on_lock(database_dsn)
+    scenario = cancel_pipeline_waiting_on_lock(database_dsn, how)
     # then
     assert scenario.next_reply == Completed((StatementResult("SELECT 1", 1, ((1,),)),))
 
 
-def test_async_session_after_a_cancelled_pipeline_reuses_the_cancelled_connection(database_dsn):
+@cancelled_by
+def test_async_session_after_a_cancelled_pipeline_reuses_the_cancelled_connection(
+    database_dsn, how
+):
     # when: psycopg cancels the query on the server and drains it, leaving the connection idle
-    scenario = cancel_pipeline_waiting_on_lock(database_dsn)
+    scenario = cancel_pipeline_waiting_on_lock(database_dsn, how)
     # then: so the release returns it to the pool rather than discarding it (psycopg 3.3 fact)
     assert scenario.next_pid == scenario.cancelled_pid
+
+
+@cancelled_by
+def test_a_cancelled_copy_ends_on_the_server_and_leaves_the_connection(database_dsn, how):
+    # given
+    create_items(database_dsn)
+    # when
+    scenario = cancel_copy_waiting_on_lock(database_dsn, how)
+    # then
+    assert type(scenario.outcome) is asyncio.CancelledError
+    assert scenario.next_pid == scenario.cancelled_pid
+    assert fetch_plain(database_dsn, ITEM_IDS) == [(1,)]
+
+
+@cancelled_by
+def test_a_session_cancelled_between_two_statements_is_rolled_back_and_kept(database_dsn, how):
+    # when
+    scenario = cancel_while_computing(database_dsn, how)
+    # then
+    assert type(scenario.outcome) is asyncio.CancelledError
+    assert scenario.next_pid == scenario.cancelled_pid
+
+
+def test_a_round_trip_that_outlasts_the_grace_ends_as_a_cancellation():
+    # when
+    outcome = outlast_the_grace()
+    # then: with every supported anyio, and not as an error of the driver
+    assert type(outcome) is asyncio.CancelledError
+
+
+@cancelled_by
+def test_a_cancellation_does_not_wait_long_for_a_server_that_cannot_answer(database_dsn, how):
+    # when
+    arrived, seconds = cancel_on_a_network_that_does_not_answer(database_dsn, how)
+    # then: the grace of the driver, with room for a busy machine
+    assert arrived
+    assert seconds < GRACE + 3
 
 
 def test_async_driver_open_cancelled_while_connecting_raises_cancelled_error():
@@ -261,3 +320,59 @@ def test_session_on_an_unreachable_server_raises_session_unavailable(drivers):
         pass
     assert isinstance(raised.value.fault.cause, psycopg.Error)
     assert raised.value.fault.sqlstate is None
+
+
+def test_a_session_waits_no_longer_than_it_is_told(drivers, database_dsn):
+    # given: one connection, lent
+    small = drivers.open(database_dsn, max_size=1)
+    # when
+    with small.session():
+        seconds = seconds_until_unavailable(small, 0.05)
+    # then: far below the driver's own 30 s
+    assert seconds < 10
+
+
+def test_after_a_lost_connection_the_pool_replaces_the_others_that_died(drivers, database_dsn):
+    # given
+    source = drivers.open(database_dsn, min_size=3)
+    terminated_sessions(source, database_dsn, 3)
+    # when
+    reply = run_in_session(source, [SELECT_TEXT])
+    # then
+    assert isinstance(reply, Completed)
+
+
+def test_after_a_lost_connection_the_next_session_does_not_wait_for_the_network(
+    drivers, database_dsn
+):
+    # given: the pool has idle connections that nobody answers for
+    with network_to(database_dsn) as network:
+        source = drivers.open(network.dsn, min_size=3)
+        lose_a_connection(source)
+        network.stop_answering()
+        # when
+        seconds = seconds_until_unavailable(source, 0.2)
+    # then
+    assert seconds < 10
+
+
+@pytest.mark.parametrize(
+    ("loses", "kept"),
+    [(TERMINATE_OWN_BACKEND, 0), (SQL("SELECT gen_random_uuid()"), 1)],
+    ids=["the server ends it", "the driver closes it"],
+)
+def test_only_a_connection_that_broke_renews_the_pool(drivers, database_dsn, loses, kept):
+    # given: a loader that fails after its statement ran, which leaves the state unknown
+    adapters = failing_uuid_adapters("init", "ValueError")
+    source = drivers.open(database_dsn, min_size=2, adapters=adapters)
+    # when / then
+    assert kept_after(source, loses) == kept
+
+
+def test_connections_lent_before_the_pool_was_renewed_do_not_renew_it_again(drivers, database_dsn):
+    # given: two connections die while both are lent
+    source = drivers.open(database_dsn, min_size=2)
+    # when
+    fresh, lent = renewed_between_two_losses(source, database_dsn)
+    # then: the connection made after the first loss is still in the pool
+    assert fresh in lent

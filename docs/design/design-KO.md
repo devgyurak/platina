@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=ba165bbf5be6 translation-sha256=7bf279f0a72c -->
+<!-- i18n: source=docs/design/design.md source-sha256=f1a0c2dfca21 translation-sha256=13322e8008c1 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -600,7 +600,7 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | 단계가 반환할 때, 쓴 행의 `@invariant`가 `False`를 반환([ADR-0016](../adr/0016-when-an-invariant-runs.md)) | `InvariantViolation`, 재시도하지 않음. 메서드가 직접 낸 예외는 그대로 전파 |
 | 23503 / 23001 외래 키 위반 (삭제된 행을 여전히 참조하는 행, 또는 손으로 넘긴 키가 가리키는 행이 없음) | `ForeignKeyViolation`(`DatabaseError`), 재시도 없음 ([ADR-0010](../adr/0010-writes-beyond-set.md)) |
 | 같은 유스케이스 안의 집합 변경·행 변경 겹침 (플래너가 해소하는 삭제의 연쇄는 제외, [ADR-0010](../adr/0010-writes-beyond-set.md)) | `IntraUsecaseConflict` |
-| 취소 (클라이언트 끊김, 바깥 cancel scope) | 로드·계산 중이면 롤백. 커밋 배치는 shield돼서 끝까지 진행 |
+| 취소 (클라이언트 끊김, 바깥 cancel scope) | 로드·계산 중이면 롤백하고, 실행 중인 문장은 서버에서도 끝낸다. 커밋 배치는 shield돼서 끝까지 진행 |
 
 #### Spring/JPA 대응표
 
@@ -932,10 +932,10 @@ ModuleBoundaryError: shop.catalog.usecases.restock 이 billing 모듈의 엔티�
 
 ```python
 async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
-    run_id = RunId.caller(idempotency_key) if idempotency_key else RunId.auto()
-    async with driver.session() as session:                # 풀에서 얻은 autocommit 연결 (ADR-0013)
-        return await drive_async(run_usecase(bound, run_id, policy, PG), session)
-    # 엔진(§10.5)이 명령을 내고, drive_async가 커밋 배치·롤백 구간에 shield를 건다
+    engine = run_usecase(record, arguments, run_id, settings, real_sources(), entities, dialect)
+    return await drive_async(engine, driver, usecase=record.name, budget=settings.budget)
+    # 엔진(§10.5)이 명령을 내고, drive_async는 풀에서 autocommit 연결을 빌려(ADR-0013)
+    # 커밋 배치·롤백 구간에 shield를 건다
 ```
 
 ### 함수 색깔 문제 해소
@@ -1489,7 +1489,7 @@ async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
 
 **드라이버: psycopg 3.3+ 단일**
 - 근거: sync·async 인터페이스를 모두 제공하고(sync 실행기를 1급으로 유지하려면 필수), 파이프라인 모드·COPY·t-string을 지원한다. asyncpg는 빠르지만 async 전용이라 sync 실행기를 만들 수 없다.
-- 의존성: libpq를 번들하지 않은 `psycopg[pool]>=3.3`. 애플리케이션이 `psycopg[binary]`나 시스템 libpq 14+를 설치한다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
+- 의존성: libpq를 번들하지 않은 `psycopg[pool]>=3.3`. 애플리케이션이 `psycopg[binary]`나 시스템 libpq 14+를 설치한다([ADR-0013](../adr/0013-psycopg-driver-replies.md)). 러너 때문에 `anyio`가 더해진다(#19).
 
 **MySQL: 지원 계획 있음, 시점 미정**
 - 결정: 컴파일러의 방언 계층 위에 MySQL(및 MariaDB) 방언을 추가할 계획이다. 시점은 PostgreSQL 구현이 안정화된 뒤 정한다.
@@ -1753,29 +1753,37 @@ def attempt_once():
 
 ```python
 # runners/async_.py  (껍데기: 명령을 IO로 바꾸는 루프. 사실을 보고할 뿐 아무것도 정하지 않는다)
-async def drive_async(gen, session, deadline):
-    reply = None
-    while True:
-        try:
-            cmd = gen.send(reply)
-        except StopIteration as stop:
-            return stop.value
-        if cmd.bounded and deadline.reached(by=cmd_end(cmd)):  # 적용 여부는 Command가 정한다. Sleep은 now + seconds에 끝난다
-            reply = DeadlineReached()
-            continue
-        if isinstance(cmd, (CommitBatch, Rollback)):
-            with anyio.CancelScope(shield=True):              # 커밋 배치·롤백은 취소로 끊기지 않음
-                reply = await execute(session, cmd, deadline.remaining_ms())   # set_config 자리에 바인딩
-        elif isinstance(cmd, Sleep):
-            reply = await anyio.sleep(cmd.seconds)
-        else:
-            reply = await execute(session, cmd, deadline.remaining_ms())
-        # execute()는 드라이버의 응답(Completed / Failed / Lost, ADR-0013)을 받아 사실만 넘기고,
-        # 분류는 엔진이 한다: Failed는 StatementFailed(results=...,
-        # error=database_error(reply.fault, usecase=...), deadline_passed=deadline.passed())가 된다
+async def drive_async(engine, source, *, usecase, budget=None):
+    held = _AsyncHeldSession(source, usecase, Deadline(budget))   # 예산은 여기서부터 센다
+    try:
+        command = next(engine)
+        while True:
+            reply = await held.answer(command)
+            try:
+                command = engine.send(reply)
+            except StopIteration as stop:
+                return stop.value
+    finally:
+        engine.close()
+        await held.release()                                  # 역시 shield 안에서. 아직 열린 것은 드라이버가 롤백한다
+
+# held.answer(command)
+if deadline.stops(command):                                   # 마감 적용 여부는 Command가 정한다. Sleep은 now + seconds에 끝난다
+    return DeadlineReached()
+if isinstance(command, Sleep):
+    await sleep(command.seconds)
+    return Ran()
+session = ...                                                 # 실행의 세션 하나. 연결이 끊긴 뒤에는 새 세션. 연결을 얻지 못하면 ConnectionLost
+statements = deadline.bind(command.statements)                # 남은 밀리초
+if isinstance(command, (CommitBatch, Rollback)):
+    with shielded():                                          # anyio 취소는 이 뒤에 도착한다
+        reply = await session.pipeline(statements)
+else:
+    reply = await session.pipeline(statements)
+return facts(reply)                                           # Completed / Failed / Lost (ADR-0013) -> Ran / StatementFailed / ConnectionLost
 ```
 
-실행기 스케치에서 `execute`는 드라이버의 응답(ADR-0013)을 엔진의 사실로 옮기는 부분을 나타낸다. 드라이버는 문장 에러에 예외를 던지지 않으므로 실행기에는 `except psycopg.Error`가 없다. 위의 응답 타입은 #17이 정했고, 두 루프는 #19가 작성한다.
+드라이버는 문장 에러에 예외를 던지지 않으므로 실행기에는 `except psycopg.Error`가 없다. `facts`가 각 fault에 `database_error(fault, usecase=...)`로 타입을 붙이고, 마감이 지났는지를 덧붙인다.
 
 - **스케치에 없는 엔진의 결정**(#17). 유스케이스가 낸 `RelationNotLoaded`에는 유스케이스 이름과, 각 파라미터가 그 엔티티에 대해 선언한 로드를 덧붙인다(§4.13). 취소된 실행은 제너레이터를 닫고, 엔진은 더 요청하지 않는다. 세션을 반납할 때 롤백된다. `Now`, 새 ID, 지터는 실행기가 넘기는 함수 세 개(`Sources`)에서 온다. 발행된 이벤트는 #23이 저장하기 전까지 `UsageError`로 거부한다.
 - **결과 자체를 알아낼 수 없을 때**(#17; ADR-0008 Decision 6): `ResolveClaim`을 최대 8번 시도한다. 사이의 대기는 100ms에서 시작해 두 배씩, 5초까지 늘고 full jitter를 쓰며 마감을 적용하지 않는다. 한 번도 답을 얻지 못하면 실행 ID를 담은 `OutcomeUnknown`으로 끝난다. 그 실행은 한 번 반영됐거나 전혀 반영되지 않았고, 새 ID로 다시 실행하면 중복될 수 있다. `FreshLsn`의 실패는 에러가 아니다. 실행은 이미 커밋됐기 때문이다. 토큰의 위치가 `None`이 되고, 그런 토큰을 받은 조회는 primary에서 읽는다.
@@ -1784,7 +1792,10 @@ async def drive_async(gen, session, deadline):
 - **실행기는 드라이버 예외를 잡지 않는다.** 드라이버(`platina.drivers`)는 왕복 한 번에 응답 하나를 돌려준다. 모든 문장이 실행됐거나, 문장 *i*가 실패했거나(그 앞의 문장은 실행됐고 뒤의 문장은 실행되지 않았다), 연결이 끊겼거나 깨끗하지 않은 상태로 남아 닫혔다(결과가 있으면 그 문장이 실행됐다는 증거이고, 없으면 아무것도 증명하지 않는다). 엔진은 이 응답에서 커밋 결과를 읽으며, `COMMIT` 결과의 태그를 확인한다(중단된 트랜잭션에서 `COMMIT`은 `ROLLBACK`으로 답한다). 에러는 `platina.drivers.errors.database_error`가 매핑하고, 실행기가 여기에 유스케이스를 넘긴다([ADR-0013](../adr/0013-psycopg-driver-replies.md)).
 - **취소 지점이 명시적이다.** 엔진이 yield하는 곳만이 취소될 수 있는 곳이다.
 - **엔진을 DB 없이 테스트할 수 있다.** 미리 준비한 응답을 `send`하면 된다(§11.4).
-- 실행기 코드 자체는 psycopg와 같은 방식으로 `async_.py`를 원본으로 두고 `sync_.py`를 AST 변환으로 생성한다. 사람이 두 벌을 관리하지 않는다.
+- 실행기 코드 자체는 psycopg와 같은 방식으로 `async_.py`를 원본으로 두고 `sync_.py`를 생성한다. psycopg 드라이버의 두 변형도 마찬가지다. 사람이 두 벌을 관리하지 않는다. `tools/syncgen.py`는 AST가 아니라 토큰을 다룬다. AST로 하면 주석이 사라지기 때문이다(#19). `make sync-gen`이 모듈을 쓰고, 낡은 모듈이 있으면 `make check`가 실패한다.
+- **shield가 막는 것은 anyio의 취소뿐이다**(#19). 네이티브 `task.cancel()`은 커밋 배치를 중단시킨다. psycopg가 문장을 취소하며, 트랜잭션은 그래도 전체가 커밋되거나 전혀 커밋되지 않는다. 취소된 실행의 호출자는 어느 쪽이든 그것을 알 수 없다.
+- **취소된 로드는 서버에서도 끝난다**(#19). 취소된 anyio 스코프는 그 안의 모든 `await`을 중단시키므로 psycopg의 뒷정리까지 끊기고, 문장은 열린 트랜잭션 안에서 계속 돌게 된다. 그래서 psycopg가 뒷정리를 시작하는 순간부터 드라이버가 왕복의 나머지를 shield로 감싼다. 길어야 2초이고, 그 뒤에는 연결을 닫는다. 응답하지 않는 네트워크가 호출자를 붙잡아 두면 안 되기 때문이다. 뒷정리 도중에 들어온 네이티브 `task.cancel()`은 막지 못한다. 이때는 연결이 닫히고, 문장은 스스로 끝날 때까지, 예산이 있는 실행이면 그 `statement_timeout`까지 돈다.
+- **연결이 끊기면 풀이 유휴 연결을 새것으로 바꾼다**(#19). 페일오버 뒤에는 대개 그것들도 끊겨 있고, 그대로 두면 하나마다 커밋 여부를 알아내려는 엔진의 시도를 한 번씩 쓰게 된다. 살아 있는지 묻지 않고 버린다. 물으면 네트워크가 답할 때까지 기다려야 하기 때문이다. 그 전에 빌려 준 연결이 나중에 끊겨도 다시 바꾸지는 않는다.
 
 ### 10.6 SQL 컴파일러: 불변 AST + 방언 능력
 

@@ -176,8 +176,9 @@ class Session(PipelineExecutor, CopyExecutor, Protocol):
 
 
 class SessionSource(Protocol):
-    def session(self) -> AbstractContextManager[Session]:
-        """Acquire a connection; on exit it goes back clean (rolled back) or is discarded."""
+    def session(self, max_wait: float | None = None, /) -> AbstractContextManager[Session]:
+        """Acquire a connection; on exit it goes back clean (rolled back) or is discarded.
+        ``max_wait`` shortens the source's own limit on the wait, in seconds."""
         ...
 
 
@@ -198,6 +199,9 @@ class AsyncSession(AsyncPipelineExecutor, AsyncCopyExecutor, Protocol):
 
 
 class AsyncSessionSource(Protocol):
-    def session(self) -> AbstractAsyncContextManager[AsyncSession]:
-        """Acquire a connection; on exit it goes back clean (rolled back) or is discarded."""
+    def session(
+        self, max_wait: float | None = None, /
+    ) -> AbstractAsyncContextManager[AsyncSession]:
+        """Acquire a connection; on exit it goes back clean (rolled back) or is discarded.
+        ``max_wait`` shortens the source's own limit on the wait, in seconds."""
         ...

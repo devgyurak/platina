@@ -32,7 +32,7 @@ db-psql: ## psql shell on the test database
 	docker compose exec postgres psql -U platina platina
 
 # ------------------------------------------------------------------ quality
-.PHONY: fmt lint typecheck guard agents-sync agents-check
+.PHONY: fmt lint typecheck guard agents-sync agents-check sync-gen sync-check
 fmt: ## Format and autofix (ruff)
 	uv run ruff format .
 	uv run ruff check --fix .
@@ -54,6 +54,12 @@ agents-sync: ## Regenerate .claude/.codex/.pi agent files from .agents/
 
 agents-check: ## Fail if generated agent files drifted from .agents/
 	uv run python -m tools.agentsync --check
+
+sync-gen: ## Regenerate the sync modules (drivers, runners) from their async sources
+	uv run python -m tools.syncgen
+
+sync-check: ## Fail if a generated sync module is out of date
+	uv run python -m tools.syncgen --check
 
 # ------------------------------------------------------------------ tests
 .PHONY: test-unit test-unit-ft test-types test-int test
@@ -78,6 +84,6 @@ test: test-unit test-types test-int ## Unit + type + integration tests
 
 # ------------------------------------------------------------------ gates
 .PHONY: check check-all
-check: lint typecheck guard agents-check test-unit test-types ## Fast gate (no DB)
+check: lint typecheck guard agents-check sync-check test-unit test-types ## Fast gate (no DB)
 
 check-all: check test-unit-ft test-int ## Full gate: + free-threaded unit tests, integration (needs db-up)

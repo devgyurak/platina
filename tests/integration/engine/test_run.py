@@ -24,7 +24,7 @@ def test_a_run_writes_its_changes_and_its_id_in_one_transaction(driver, database
     # given
     given = with_tables(database_dsn, pay())
     # when
-    result = run_on(driver, given.engine(settings=settings))
+    result = run_on(driver, given.engine(settings=settings), settings.budget)
     # then
     rows = stored(database_dsn, given.entities)
     assert rows[given.module.Order][key(11)]["count"] == 4

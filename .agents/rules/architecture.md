@@ -51,8 +51,8 @@ core                                  sans-I/O: model, engine, planner, plan, ch
 ## Engine and runners (design section 10.5)
 - The engine is a generator that yields frozen Command values and receives Replies. A runner is
   a loop that turns Commands into I/O and nothing else - no retry logic, no decisions.
-- `runners/async_.py` is the source; the sync runner is **generated** from it (AST transform,
-  checked in CI) and never edited by hand. Sync and async must be semantically identical.
+- `runners/async_.py` and `drivers/psycopg/async_.py` are the sources; their `sync_.py` is
+  **generated** (`make sync-gen`, checked by `make check`) and never edited by hand. Sync and async must be semantically identical.
 - Commit batches and rollbacks run under a cancellation shield in the runner; the engine yields
   only where cancellation is acceptable.
 
