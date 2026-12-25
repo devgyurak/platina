@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=8c81cebb4b04 translation-sha256=684c8c9e775b -->
+<!-- i18n: source=README.md source-sha256=b1fee0641fe6 translation-sha256=42e71960b01e -->
 # Platina
 
 원문(영어): [README.md](README.md)
@@ -29,9 +29,8 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 
 ## 상태
 
-**설계 확정, 구현은 막 시작함.** 지금은 예외 계층(`platina.PlatinaError`와 하위 클래스),
-내부 psycopg 드라이버, 첫 선언(`Entity`, `@event`, `@value`, `Col` / `Column`, 컬럼 필드 지정자, #9)만 있고,
-위 코드는 목표 문법이며 동작하는 API가 아니다. Platina는 libpq를
+**설계 확정, 구현 진행 중.** 엔티티와 유스케이스, 그 변경은 데이터베이스 없이 선언하고 테스트할 수 있다.
+로드와 커밋은 아직 없으므로 위 코드는 목표 문법이며 동작하는 API가 아니다. Platina는 libpq를
 번들하지 않은 `psycopg[pool]`에 의존한다. 그 옆에 `psycopg[binary]`를 설치하거나 시스템
 libpq 14+를 둔다([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). 실험은
 [`docs/spikes/`](docs/spikes/)에 있고, 그중에는 타입 표면([`docs/spikes/0001-type-surface.md`](docs/spikes/0001-type-surface.md)),

@@ -75,11 +75,10 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
      exposes. A string, not the object: a class pickles by reference, copies atomically and
      carries its own `__module__`/`__qualname__`, but a use case is a wrapper instance that
      `@usecase` put in place of the function: none of that holds for it by default, and the type
-     `errors.py` could give it promises none of it (Context). The name's
-     format is set by the issue that introduces `@usecase` (#94; the registry is ADR-0014's), which needs a stable
-     name anyway because `then` records use cases in the outbox as commands (section 4.6); fixing
-     it here first could create a second name. #8 only stores `usecase` and never renders it, so
-     deferring the format changes nothing in #8's code or tests.
+     `errors.py` could give it promises none of it (Context). The name is
+     the function's module and qualified name, `shop.billing.usecases.pay` (#94). A use case
+     needs a stable name anyway, because `then` records use cases in the outbox as commands
+     (section 4.6).
    - `field` is a string because columns overload `==` to build expressions. It is the attribute
      path relative to `entity`, joined with `.` like ADR-0004's embedded paths. By convention
      `field` is only set together with `entity`; the constructor does not check it.
@@ -270,3 +269,4 @@ stays a string, redefined as the registry name), all findings are taken into thi
   case its caller passes. Same direction.
 - 2026-12-01 - amended in place: the issue that sets the `usecase` name's format is #94; the
   registry is ADR-0014's. Same direction.
+- 2026-12-24 - amended in place with #94, which sets the name's format. Same direction.

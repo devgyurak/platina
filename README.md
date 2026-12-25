@@ -28,11 +28,9 @@ await app.run(pay.bind(order=Order.ref(order_id), wallet=wallets.by_user(user_id
 
 ## Status
 
-**Design settled, implementation just started.** Only the exception hierarchy
-(`platina.PlatinaError` and its subclasses), the internal psycopg driver and the first field
-declarations (`Entity`, `@event`, `@value`, `Col` / `Column` and the column field specifiers,
-#9) exist so far; the
-code above is the target syntax, not a working API. Platina depends on `psycopg[pool]` without a
+**Design settled, implementation under way.** Entities, use cases and their changes can be declared
+and tested without a database; nothing loads or commits yet, so the code above is the target
+syntax, not a working API. Platina depends on `psycopg[pool]` without a
 bundled libpq: install `psycopg[binary]` next to it, or a system libpq 14+
 ([ADR-0013](docs/adr/0013-psycopg-driver-replies.md)). The experiments are in
 [`docs/spikes/`](docs/spikes/), among them the type surface

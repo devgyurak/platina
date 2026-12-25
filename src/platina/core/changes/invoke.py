@@ -16,17 +16,21 @@ from platina.core.snapshot.ids import active_source, fallback_id, installed
 from platina.core.snapshot.moves import step_scope
 
 
-def call_step(name: str, body: Callable[[], object], /) -> StepResult:
-    """Run ``body``, the call of the step ``name``, and give its changes."""
+def call_step(
+    name: str, body: Callable[[], object], /, *, usecase: str | None = None
+) -> StepResult:
+    """Run ``body``, the call of the step ``name``, and give its changes. ``usecase`` is the
+    registry name when the step is a use case."""
     source = nullcontext() if active_source() is not None else installed(fallback_id)
     with source, step_scope(), tracking() as created:
         returned = body()
     if not isinstance(returned, Changes):
         raise UsageError(
             f"{name}(...) returned {type(returned).__qualname__}, not Changes",
+            usecase=usecase,
             hint=_returned_hint(returned),
         )
-    _reject_forgotten(name, returned, created)
+    _reject_forgotten(name, usecase, returned, created)
     return StepResult(returned)
 
 
@@ -38,7 +42,9 @@ def _returned_hint(returned: object) -> str:
     return "return the changes: `return order.set(...) + emit(...)`"
 
 
-def _reject_forgotten(name: str, changes: Changes, created: list[Created]) -> None:
+def _reject_forgotten(
+    name: str, usecase: str | None, changes: Changes, created: list[Created]
+) -> None:
     """A constructed entity that is not written would silently be lost (ADR-0010)."""
     inserted = {id(entity) for entity in inserted_objects(record_of(changes))}
     for made in created:
@@ -47,6 +53,7 @@ def _reject_forgotten(name: str, changes: Changes, created: list[Created]) -> No
         cls = type(made.entity)
         raise UsageError(
             f"{name}(...) built a {cls.__qualname__} and did not insert it",
+            usecase=usecase,
             entity=cls,
             location=made.location,
             hint=f"add `insert({cls.__name__.lower()})` to the returned changes, or `.add(...)` it "

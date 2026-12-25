@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/design.md source-sha256=1aa41491172a translation-sha256=a30e83588d42 -->
+<!-- i18n: source=docs/design/design.md source-sha256=11c759976b4a translation-sha256=24b0177618c0 -->
 # Platina 설계 문서
 
 > **Platina**: 백금(platinum)의 옛 스페인어 이름. 백금이 산에도 녹지 않고 반응하지 않듯, 도메인 코드는 DB와 반응하지 않는다.
@@ -446,6 +446,7 @@ result.value            # Changes.returning(v)로 돌려준 값
 
 - **타입 검사가 ParamSpec만으로 된다.** `Usecase[P]`의 `bind(*args: P.args, **kwargs: P.kwargs)`는 `pay`와 시그니처가 같다. ref가 타입상 엔티티이고, 실행기가 넣어 주는 파라미터(`Now`, `Actor`, `RequestId`)는 기본값 `INJECTED`를 가지므로 `bind`에서 빠진다(그리고 `bind`에 넘길 수 없다).
 - **실행기가 채우는 파라미터는 모두 표시 하나로**(#48): 주입 타입(`Now`, `Actor`, `RequestId`)이나 의존 로드(`Load.when`, `Load.after`, §4.7). seal은 기본값과 선언을 양방향으로 검사한다. 그런 파라미터에 `= INJECTED`가 없는 것도, 다른 파라미터에 `= INJECTED`가 붙은 것도 고칠 방법을 보여 주는 `SealError`다. 실행기가 채우는 파라미터를 `bind`에 명시적으로 넘기면 `UsageError`로 거부한다. 실행기는 시도마다 그 값을 새로 넣는데, 바인딩된 값은 재시도마다 조용히 같은 값이 되기 때문이다(테스트는 테스트 키트로 시계를 고정한다, §11.11). 직접 호출(§4.12)은 모든 파라미터를 넘긴다. 실행기가 채우는 파라미터를 빠뜨리면 함수 본문에 `INJECTED` 센티널을 넘기는 대신 그 파라미터 이름을 담은 `UsageError`로 즉시 실패한다. 이 파라미터들은 기본값이 있으므로, Python 규칙상 호출자가 바인딩하는 파라미터 뒤에 오거나 키워드 전용이어야 한다. 두 검사기 모두에서 `bind`의 파라미터를 생략 가능하게 만드는 방법은 기본값뿐이다. `ParamSpec`은 파라미터를 뺄 수 없다(PEP 612).
+- **`bind`와 직접 호출이 검사하는 것**(#94): `bind`는 `Bound`를 돌려준다. 유스케이스의 레지스트리 이름과 파라미터 이름별 인자(선언된 기본값 포함)를 담은 불변 데이터이고, `repr`은 인자의 이름만 보여 주고 값은 보여 주지 않는다. `bind`에 넘기는 엔티티는 ref다. 실행은 자기 트랜잭션에서 행을 로드하므로, 로드된 스냅샷이나 새 엔티티를 넘기면, 리스트·튜플·집합·`dict` 안에 넣어 넘겨도 `UsageError`다. 레지스트리 이름은 모듈과 qualified name(`shop.billing.usecases.pay`)이고, 모든 에러가 `usecase`로 갖는 문자열이다. 유스케이스의 모든 파라미터에는 이름이 있어야 하고(`*args`·`**kwargs`는 선언할 때 `UsageError`), `@usecase`는 코루틴, 제너레이터, 클래스, 클래스 안의 함수에는 쓸 수 없다. seal은 어노테이션이 없는 파라미터, 다른 타입 안에 든 주입 타입(`Now | None`, `list[Now]`), 이름이 같은 두 유스케이스, 앱에 속하지 않은 선언 클래스(엔티티, 값, 이벤트, `Id[E]`의 `E`)도 거부한다(ADR-0014).
 - 실행 옵션(`idempotency_key`, `after`, `timeout`)은 `app.run`의 키워드라 `bind`의 시그니처와 섞이지 않는다.
 - 주입값은 시도(attempt)마다 새로 넣는다. 재시도하면 `Now`도 갱신된다.
 - 호출자가 멱등 키를 준 실행에서는 `Changes.returning(v)`의 값이 저장되므로 직렬화 가능해야 하고, 바인딩된 인자의 핑거프린트를 남기므로(§4.6) 각 인자에 정규 직렬화가 있어야 한다. 호출자 키와 함께 정규 직렬화가 없는 인자를 받으면 `app.run`이 `UsageError`를 낸다. 자동 ID 실행은 값도 핑거프린트도 저장하지 않으므로 이 조건이 없다.
@@ -465,6 +466,7 @@ result.value            # Changes.returning(v)로 돌려준 값
 def pay(order: PayableOrder, wallet: ChargeableWallet, now: Now = INJECTED) -> Changes: ...
 ```
 
+- 쓰지 않은 옵션은 앱의 기본값(`TxDefaults`, §4.1)을 따른다. `isolation=`은 `Isolation`의 두 멤버인 `SERIALIZABLE`이나 `REPEATABLE_READ`를 받는다. `Retry(max_attempts=4, on_unique=False, base_ms=10, cap_ms=200)`는 키워드 전용이고, `max_attempts=1`이면 한 번만 실행하며, `cap_ms`는 `base_ms` 이상이어야 한다. `timeout=`은 숫자와 단위(`ms`, `s`, `min`)이며 1ms 이상이다. 그 밖의 값은 유스케이스를 선언할 때 `UsageError`다(#94).
 - **탈출구는 READ COMMITTED가 아니라 REPEATABLE READ + `version`이다.** 이는 SSI의 읽기/쓰기 의존성 실패에서의 탈출구일 뿐, 핫 로우에서 생기는 같은 행의 40001에서의 탈출구는 아니다([ADR-0005](../adr/0005-hot-rows-under-serializable.md)). READ COMMITTED에서는 로드 계획의 문장마다 스냅샷이 달라 "로드한 스냅샷은 한 시점의 모습"이라는 전제가 깨진다. REPEATABLE READ는 한 스냅샷을 보장하지만 **write skew는 막지 못한다.**
 
 #### 실행 순서: 왕복 2회
@@ -584,6 +586,7 @@ async with app.read(consistency="snapshot") as r:                    # REPEATABL
 | 호출자 키를 다른 인자로 재사용 (재생 경로에서 핑거프린트 불일치) | `IdempotencyKeyReuse`, 재시도 없음 (#58) |
 | 호출자 키와 함께 정규 직렬화가 없는 인자 | 아무것도 실행하기 전에 `app.run`이 `UsageError` (#58) |
 | COMMIT 중 연결 끊김 | 같은 실행 ID로 재실행 (위 참조) |
+| 실행기가 채우는 파라미터, 로드된 스냅샷, 새 엔티티를 `bind`에 넘김; 실행기가 채우는 파라미터를 빠뜨린 직접 호출; `@usecase`에 맞지 않는 옵션 값(#94) | `UsageError` |
 | ref의 필드 읽기 / ref에 `.set`이나 `.delete()` / ref에 `==`나 `hash()` (ref의 `insert`, `add`, `update`, `remove`) | `UnloadedReference` |
 | 이동된 원본(별칭)으로 필드 읽기 (`==`, `hash()` 포함) | `MovedSnapshotAccess` |
 | 커밋 전 `identity` 키 새 엔티티의 `hash()` | `UsageError` (ADR-0003) |
@@ -923,7 +926,7 @@ ModuleBoundaryError: shop.catalog.usecases.restock 이 billing 모듈의 엔티�
 - **구조적 동시성**: 독립적인 로드를 task group으로 병렬 실행, 실패 시 깔끔한 취소
 
 ```python
-async def run(bound: Bound[P], *, idempotency_key: str | None = None) -> RunResult:
+async def run(bound: Bound, *, idempotency_key: str | None = None) -> RunResult:
     run_id = RunId.caller(idempotency_key) if idempotency_key else RunId.auto()
     async with driver.session() as session:                # 풀에서 얻은 autocommit 연결 (ADR-0013)
         return await drive_async(run_usecase(bound, run_id, policy, PG), session)
@@ -1854,7 +1857,7 @@ ChangeSet
 - 새 엔티티의 **ID 소스**는 `core/snapshot`의 `ContextVar`다(ADR-0002, 읽는 쪽은 #9가 만든다). `installed(source)`는 블록 안에서 소스를 활성화하고, 어떻게 빠져나가든 바깥 소스를 되돌린다. free-threaded 3.14t에서 새 스레드는 부모 컨텍스트의 사본으로 시작하므로(`sys.flags.thread_inherit_context`가 1이고, GIL 빌드에서는 0이다. 3.14.7에서 측정), 스레드를 시작하기 전에 설치한 소스는 3.14t에서는 그 스레드 안에서도 활성이고, GIL 빌드에서는 그렇지 않다. 소스는 동기 호출을 감싸서만 설치하고, 엔진 제너레이터의 `yield`를 가로질러 설치하지 않는다(#17). 그래서 테스트는 소스를 픽스처가 아니라 언제나 테스트 본문 안에서 설치한다.
 - **ref**는 같은 클래스의 "로드되지 않은" 인스턴스다. 식별 정보(PK나 Finder 키)만 갖고, 필드를 읽으면 `UnloadedReference`를 낸다. 실행기가 로드 계획을 만들 때 ref를 수집한다.
 - **새 엔티티**는 아직 값이 없는 컬럼(커밋 전의 `identity` 키, 서버 기본값, `version`, 호출자가 생성한 owned 자식의 부모 키)을 `None`과 구별되는 상태인 값 없음(unset)으로 둔다: 디스크립터는 그런 컬럼을 읽을 때 평범한 `UsageError`(`entity`, `field`, `hint`)를 내고, `__eq__`는 값 없음을 값 없음과만 같다고 보며(#54), `__repr__`은 에러 없이 값 없음으로 보여 준다(#76). 엔진은 호출자가 생성한 객체에 부모 키를 결코 쓰지 않는다. 엔진이 돌려주는 스냅샷(`r.inserted(Item)`, 뒤 `chain` 단계의 뷰)은 변경으로부터 키를 채워 만든다.
-- **단계 호출이 하는 일**(#13): `call_step()`은 사용자의 함수를 단계 스코프 안에서 실행하고, 활성 소스가 없으면(테스트의 직접 호출, ADR-0002 Decision 3) 대체 ID 소스를 설치하며, 함수가 생성한 엔티티를 생성한 줄과 함께 모은다. 함수가 반환하면 `Changes`를 돌려줬는지, 생성한 엔티티를 모두 삽입했는지 검사한다. `@step`은 이를 감싼 얇은 래퍼이고, `@usecase`와 엔진도 같은 함수를 쓴다(#94, #17). `@step`은 평범한 `def`만 받는다. 코루틴, 제너레이터, 클래스는 데코레이터를 적용할 때 `UsageError`다. 호출하면 `StepResult`가 나오고 테스트는 그 `events`를 읽는다. `r.updated`, `r.inserted`, `r.removed`는 테스트 키트와 함께 들어온다(#27).
+- **단계 호출이 하는 일**(#13): `call_step()`은 사용자의 함수를 단계 스코프 안에서 실행하고, 활성 소스가 없으면(테스트의 직접 호출, ADR-0002 Decision 3) 대체 ID 소스를 설치하며, 함수가 생성한 엔티티를 생성한 줄과 함께 모은다. 함수가 반환하면 `Changes`를 돌려줬는지, 생성한 엔티티를 모두 삽입했는지 검사한다. `@step`과 `@usecase`는 이를 감싼 얇은 래퍼라서, 다른 유스케이스 안에서 직접 호출하거나 `c.run`으로 실행한 유스케이스는 바깥 호출의 소스에서 ID를 뽑는다(#12). seal은 각 유스케이스를 `core/plan`의 기록(이름, 위치, 옵션, 파라미터, 모든 파라미터의 값을 받는 `invoke`)으로 바꾸고, 엔진은 이 기록을 실행한다(#94, #17). 둘 다 평범한 `def`만 받는다. 코루틴, 제너레이터, 클래스는 데코레이터를 적용할 때 `UsageError`다. 어노테이션은 데코레이터가 아니라 seal에서 읽으므로, 나중에 정의되는 클래스를 써도 된다. 호출하면 `StepResult`가 나오고 테스트는 그 `events`를 읽는다. `r.updated`, `r.inserted`, `r.removed`는 테스트 키트와 함께 들어온다(#27).
 - **chain 뷰**: `chain(order, wallet)`이 돌려주는 값은 chain의 최신 상태를 가리키는 뷰 객체다(타입상 원래 엔티티). `c.run`에 넘길 때 그 시점의 불변 스냅샷으로 바뀌고, 블록을 벗어나면 최종 상태로 고정되며 `.set`과 `.delete()`는 `ChainClosed`를 낸다.
 - **이동 표시**: `chain(order, ...)`은 현재 단계의 `contextvars` 기록에 "이 스냅샷 객체는 이동됨"을 남긴다. 같은 이름 재바인딩으로 대부분의 원본 참조는 구조적으로 사라지고, 이 표시는 chain 전에 만든 별칭을 막는다. 디스크립터가 필드를 읽을 때와 `__eq__`·`__hash__`가 실행될 때 이 표시를 확인해 `MovedSnapshotAccess`를 낸다. 표시는 단계 스코프별이라, 이미 실행 중인 다른 코루틴·스레드가 같은 스냅샷을 쓰는 데는 영향이 없다. 단계 *안에서 시작한* 것은 컨텍스트를 복사하므로 표시를 그대로 갖지만(스레드는 free-threaded 빌드에서만), 단계는 동기이고 그런 것을 시작할 이유가 없다. 중첩된 단계는 자신을 실행하는 단계의 표시를 이어받아 시작하고, 단계 안에서 남긴 표시는 그 단계가 끝나면 사라진다(`step_scope()`, #11).
 - **읽기 추적**은 정확성 책임에서 빠졌다. "선언했지만 안 쓴 관계" 경고와 `RelationNotLoaded`의 원인 표시용으로 개발·테스트 모드에서만 켠다.

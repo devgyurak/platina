@@ -39,6 +39,7 @@ import annotationlib
 import types
 import typing
 from collections.abc import Callable
+from functools import partial
 from typing import Any, NoReturn, TypeIs
 
 from platina.core.errors import PlatinaError, SealError, SourceLocation, UsageError
@@ -47,6 +48,7 @@ from platina.core.expr.ordering import Ordering
 from platina.core.expr.pred import Pred
 from platina.core.expr.refs import ColumnRef
 from platina.core.model import declare
+from platina.core.model.annotations import is_entity, quoted_type, resolved
 from platina.core.model.event import AGGREGATE
 from platina.core.model.fields import Col, FieldSpec, is_field
 from platina.core.model.layout import Layout, layout_of
@@ -66,7 +68,7 @@ from platina.core.schema.entities import (
     InvariantInfo,
     RelationInfo,
 )
-from platina.core.schema.types import ENTITY_MARKER, Id, is_entity_class, is_value_class
+from platina.core.schema.types import Id, is_value_class
 
 _MAX_IDENTIFIER = 63
 """PostgreSQL's ``NAMEDATALEN - 1``: a longer identifier is truncated silently."""
@@ -191,7 +193,7 @@ class _Seal:
         if spec.kind in ("fk", "parent_fk"):
             return (self._key(cls, name, declared, spec),)
         self._require_id_target(cls, name, base)
-        if spec.kind == "version" and (nullable or _resolved(base) is not int):
+        if spec.kind == "version" and (nullable or resolved(base) is not int):
             _fail(
                 cls,
                 name,
@@ -263,7 +265,7 @@ class _Seal:
         base, nullable = mapping.without_none(declared)
         identity = spec.generated == "identity"
         expected = "Col[int]" if identity else f"Col[Id[{cls.__qualname__}]]"
-        fits = _resolved(base) is int if identity else _id_target(base) is cls
+        fits = resolved(base) is int if identity else _id_target(base) is cls
         if nullable or not fits:
             _fail(
                 cls,
@@ -289,7 +291,7 @@ class _Seal:
             )
         identity = _identity_key(target)
         expected = "int" if identity else f"Id[{target.__qualname__}]"
-        fits = _resolved(base) is int if identity else _id_target(base) is target
+        fits = resolved(base) is int if identity else _id_target(base) is target
         if not fits:
             _fail(
                 cls,
@@ -307,7 +309,7 @@ class _Seal:
         if fn is None:  # an fk always has a target; kept for the type checker
             _fail(cls, name, f"{cls.__qualname__}.{name} has no target", "name the entity")
         target = _call(cls, name, f"{spec.kind}(...)", fn)
-        if not _is_entity(target):
+        if not is_entity(target):
             _fail(
                 cls,
                 name,
@@ -326,7 +328,7 @@ class _Seal:
         target = _id_target(base)
         if target is None:
             return
-        if not _is_entity(target):
+        if not is_entity(target):
             _fail(
                 cls,
                 name,
@@ -362,7 +364,7 @@ class _Seal:
             )
         (target,) = exact
         nullable = spec.kind == "many_to_one" and mapping.without_none(shape)[1]
-        if not _is_entity(target):
+        if not is_entity(target):
             _fail(
                 cls,
                 name,
@@ -556,7 +558,7 @@ class _Seal:
             )
         declared = _col_type(annotations[ref.name])
         base, nullable = mapping.without_none(declared)
-        if _resolved(base) is int:
+        if resolved(base) is int:
             _fail(
                 cls,
                 ref.name,
@@ -578,7 +580,7 @@ class _Seal:
             )
         root_cls: type = root
         self._require(cls, ref.name, root_cls, fn)
-        if _is_entity(root_cls) and _identity_key(root_cls):
+        if is_entity(root_cls) and _identity_key(root_cls):
             _fail(
                 cls,
                 ref.name,
@@ -587,7 +589,7 @@ class _Seal:
                 "declare the root with a uuid7 key",
                 fn,
             )
-        if not _is_entity(root_cls) or not _layout(root_cls).aggregate_root:
+        if not is_entity(root_cls) or not _layout(root_cls).aggregate_root:
             _fail(
                 cls,
                 ref.name,
@@ -622,7 +624,7 @@ class _Seal:
                 else "make the annotation evaluate",
             ) from exc
         for name, annotation in found.items():
-            quoted = _quoted(cls, name, annotation, frozenset())
+            quoted = quoted_type(annotation, partial(_alias_failed, cls, name))
             if quoted is not None:
                 _fail(
                     cls,
@@ -1173,40 +1175,14 @@ def location_of(fn: Callable[..., object], /) -> SourceLocation | None:
     )
 
 
-def _quoted(cls: type[object], name: str, tp: object, resolving: frozenset[int]) -> object | None:
-    """The first quoted type left in the evaluated ``tp``: a ``str`` or a ``ForwardRef``,
-    through generic arguments and ``type`` alias values; ``Literal`` arguments and ``Annotated``
-    metadata are values, not types."""
-    if isinstance(tp, str):
-        return tp
-    if isinstance(tp, annotationlib.ForwardRef):
-        return tp.__forward_arg__
-    origin = typing.get_origin(tp)
-    if origin is typing.Literal:
-        return None
-    if origin is typing.Annotated:
-        return _quoted(cls, name, typing.get_args(tp)[0], resolving)
-    if isinstance(tp, typing.TypeAliasType):
-        if id(tp) in resolving:
-            return None
-        try:
-            value = tp.evaluate_value(annotationlib.Format.VALUE)
-        except Exception as exc:
-            raise SealError(
-                f"{cls.__qualname__}.{name}: the type alias {tp.__name__} cannot be evaluated: "
-                f"it raised {type(exc).__name__}: {exc}",
-                entity=cls,
-                field=name,
-                hint="define the names the alias uses",
-            ) from exc
-        return _quoted(cls, name, value, resolving | {id(tp)})
-    if isinstance(tp, typing.NewType):
-        return _quoted(cls, name, tp.__supertype__, resolving)
-    for arg in typing.get_args(tp):
-        found = _quoted(cls, name, arg, resolving)
-        if found is not None:
-            return found
-    return None
+def _alias_failed(cls: type[object], name: str, alias: str, exc: Exception) -> NoReturn:
+    raise SealError(
+        f"{cls.__qualname__}.{name}: the type alias {alias} cannot be evaluated: "
+        f"it raised {type(exc).__name__}: {exc}",
+        entity=cls,
+        field=name,
+        hint="define the names the alias uses",
+    ) from exc
 
 
 def _layout(cls: type) -> Layout:
@@ -1225,28 +1201,6 @@ def _identity_key(cls: type) -> bool:
     return layout.specs[layout.key].generated == "identity"
 
 
-def _is_entity(tp: object) -> bool:
-    """An entity class: derived from ``Entity``, and not ``Entity`` itself."""
-    return isinstance(tp, type) and is_entity_class(tp) and ENTITY_MARKER not in tp.__dict__
-
-
-def _resolved(tp: object) -> object:
-    """``tp`` read as the type mapping reads it: through ``Annotated``, ``type`` aliases and
-    ``NewType``s."""
-    seen: set[int] = set()
-    while id(tp) not in seen:
-        seen.add(id(tp))
-        if typing.get_origin(tp) is typing.Annotated:
-            tp = typing.get_args(tp)[0]
-        elif isinstance(tp, typing.TypeAliasType):
-            tp = tp.evaluate_value(annotationlib.Format.VALUE)
-        elif isinstance(tp, typing.NewType):
-            tp = tp.__supertype__
-        else:
-            return tp
-    return tp
-
-
 def _col_type(annotation: object) -> object:
     """``T`` of ``Col[T]``."""
     if typing.get_origin(annotation) is Col:
@@ -1256,9 +1210,9 @@ def _col_type(annotation: object) -> object:
 
 def _id_target(base: object) -> object | None:
     """``E`` of ``Id[E]`` (through ``NewType``s), else ``None``."""
-    base = _resolved(base)
+    base = resolved(base)
     if typing.get_origin(base) is Id:
-        target: object = _resolved(typing.get_args(base)[0])
+        target: object = resolved(typing.get_args(base)[0])
         return target
     return None
 

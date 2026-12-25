@@ -127,3 +127,6 @@ The bar for this document: the maintainer reads it and is convinced. Keep it sho
   (maintainer, 2026-11-30). The read side (the active-source `ContextVar`, the fallback sequence,
   the `UsageError` without a source) is built by #9 (decision on #9, 2026-11-30); where a source
   is installed stays with #12 / #17 / #19.
+- 2026-12-24 - the direct-call wrapper of `@usecase` / `@step` installs the fallback source, and only
+  when none is active (#13, #94, #12); installing the engine's source stays with #17 / #19. No
+  change to the decision.
